@@ -372,16 +372,17 @@ impl BackendState {
         }
         let mut artists: HashSet<String> = HashSet::new();
 
-        let track_key = |t: &TrackItem| -> String {
-            if !t.video_id.trim().is_empty() {
+        fn try_push_unique(
+            out: &mut Vec<TrackItem>,
+            seen: &mut HashSet<String>,
+            artists: &mut HashSet<String>,
+            t: &TrackItem,
+        ) -> bool {
+            let k = if !t.video_id.trim().is_empty() {
                 t.video_id.trim().to_lowercase()
             } else {
                 format!("{}::{}", t.title.to_lowercase(), t.artist.to_lowercase())
-            }
-        };
-
-        let mut push_unique = |t: &TrackItem| -> bool {
-            let k = track_key(t);
+            };
             let a = t.artist.trim().to_lowercase();
             if seen.contains(&k) || (!a.is_empty() && artists.contains(&a)) {
                 return false;
@@ -394,7 +395,7 @@ impl BackendState {
             tc.thumbnail_url = upgrade_artwork_url(&tc.thumbnail_url, &tc.video_id);
             out.push(tc);
             true
-        };
+        }
 
         // Interleave discovered similar-genre tracks with user playlist & liked favorites
         let mut favorites: Vec<&TrackItem> = Vec::new();
@@ -407,13 +408,13 @@ impl BackendState {
                 break;
             }
             if let Some(dt) = self.discovered_tracks.get(i) {
-                push_unique(dt);
+                try_push_unique(&mut out, &mut seen, &mut artists, dt);
             }
             if out.len() >= limit {
                 break;
             }
             if let Some(ft) = favorites.get(i) {
-                push_unique(ft);
+                try_push_unique(&mut out, &mut seen, &mut artists, ft);
             }
         }
         // Fallback if still under limit
@@ -422,7 +423,7 @@ impl BackendState {
                 if out.len() >= limit {
                     break;
                 }
-                push_unique(t);
+                try_push_unique(&mut out, &mut seen, &mut artists, t);
             }
         }
         out
