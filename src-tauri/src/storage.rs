@@ -202,6 +202,8 @@ pub struct FreqProfileStore {
     pub cached_buffet: CachedBuffet,
     #[serde(default)]
     pub taste_onboarding_done: bool,
+    #[serde(default)]
+    pub last_seen_version: String,
 }
 
 impl Default for FreqProfileStore {
@@ -234,6 +236,7 @@ impl Default for FreqProfileStore {
             suppressed_artists: Vec::new(),
             cached_buffet: CachedBuffet::default(),
             taste_onboarding_done: false,
+            last_seen_version: String::new(),
         }
     }
 }

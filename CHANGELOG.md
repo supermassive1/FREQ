@@ -1,5 +1,10 @@
 # FREQ Release Changelog
 
+## [v0.4.22] — 2026-12-26
+### Permanent Volume Lock & Post-Update Release Notes Modal
+* **Root-Cause Volume Fix Across All Tracks (`player.rs`):** Fixed the cross-frame WebView2 injection bug where `FALLBACK_BRIDGE_JS` was running inside the `youtube.com/embed` child iframe and overwriting volume back to 75%/100%, and added native `HTMLMediaElement.prototype.volume` / `muted` setter interception plus `yt-player-volume` `localStorage` sync on `music.youtube.com` so YouTube can no longer blast 100% volume on track switches or mid-song.
+* **Post-Update "What's New" Release Notes Modal (`storage.rs`, `main.rs`, `app.js`, `styles.css`):** Added `last_seen_version` tracking in `freq-profile.json` and embedded `CHANGELOG.md` directly in the binary. Whenever FREQ updates (including across multiple skipped versions, e.g. `v0.4.20` → `v0.4.25`), a "What's New" modal automatically displays all new features and fixes since your previous version, and can also be reopened anytime from **Settings → View What's New**.
+
 ## [v0.4.20] — 2026-12-26
 ### Rust Compilation Fix for Home Buffet & Similar Artists
 * **Restored Missing `BackendState` Methods (`main.rs`):** Re-added `similar_artists_for_style` and `build_quick_picks_buffet` inside `impl BackendState` (fixing `rustc` `E0599` errors on `Self::similar_artists_for_style` and `self.build_quick_picks_buffet`), while keeping the genre-safe `artist_thumb_lookup` and `disliked_video_ids` filtering from `v0.4.17`.

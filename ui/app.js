@@ -21,6 +21,7 @@
   let lastSeenTrackVid = "";
   let nowPlayingGlow = false;
   let isDraggingVolume = false;
+  let releaseNotesShown = false;
   let commentsCache = {};
   let searchTimer = null;
   let lastSearchResult = null;
@@ -125,6 +126,11 @@
   }
 
   function closeLauncher() {
+    setTimeout(() => {
+      if (state?.release_notes?.should_prompt && !releaseNotesShown && $("modal-backdrop").classList.contains("hidden")) {
+        openReleaseNotesModal(true);
+      }
+    }, 350);
     launcherOpen = false;
     launcherResolved = true;
     $("launcher-screen").classList.add("hidden");
@@ -991,6 +997,7 @@
           </p>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <button id="settings-check-updates" class="btn-secondary">Check for Updates</button>
+            <button id="settings-view-changelog" class="btn-secondary">View What's New</button>
             ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary">Update to v${esc(state.update_info.latest_version)} &amp; Relaunch</button>` : ""}
           </div>
         </div>
@@ -1035,6 +1042,7 @@
     $("settings-tune-buffet")?.addEventListener("click", () => {
       openTasteModal();
     });
+    $("settings-view-changelog")?.addEventListener("click", () => openReleaseNotesModal(false));
     $("settings-check-updates")?.addEventListener("click", () => {
       updateDismissed = false;
       invoke("check_for_updates", { manual: true });
@@ -1242,6 +1250,77 @@
         };
       });
     }
+  }
+
+  function formatMarkdownInline(text) {
+    let s = esc(text);
+    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    return s;
+  }
+
+  function openReleaseNotesModal(markSeenOnClose = true) {
+    const rn = state?.release_notes;
+    if (!rn || !rn.sections || !rn.sections.length) return;
+    releaseNotesShown = true;
+
+    const upgradeLabel = rn.previous_version && rn.previous_version !== rn.current_version
+      ? `Updated from v${rn.previous_version} → v${rn.current_version}`
+      : `FREQ v${rn.current_version}`;
+
+    const sectionsHtml = rn.sections.map((sec) => {
+      let bodyHtml = "";
+      let inList = false;
+      for (const rawLine of sec.lines) {
+        if (rawLine.startsWith("### ")) {
+          if (inList) { bodyHtml += "</ul>"; inList = false; }
+          bodyHtml += `<div class="rn-subhead">${esc(rawLine.slice(4))}</div>`;
+        } else if (rawLine.startsWith("* ") || rawLine.startsWith("- ")) {
+          if (!inList) { bodyHtml += `<ul class="rn-list">`; inList = true; }
+          bodyHtml += `<li>${formatMarkdownInline(rawLine.slice(2))}</li>`;
+        } else {
+          if (inList) { bodyHtml += "</ul>"; inList = false; }
+          bodyHtml += `<p style="font-size:13px;color:var(--text-muted);margin:4px 0">${formatMarkdownInline(rawLine)}</p>`;
+        }
+      }
+      if (inList) bodyHtml += "</ul>";
+      return `
+        <div class="rn-section">
+          <div class="rn-section-title">${esc(sec.header)}</div>
+          ${bodyHtml}
+        </div>
+      `;
+    }).join("");
+
+    const card = $("modal-card");
+    card.style.maxWidth = "640px";
+    card.innerHTML = `
+      <div class="modal-header">
+        <div>
+          <h2 style="margin:0">What's New in FREQ</h2>
+          <div class="rn-header-meta">
+            <span class="rn-badge">${esc(upgradeLabel)}</span>
+            <span style="font-size:12px;color:var(--text-muted)">Transparent changelog of new features &amp; fixes</span>
+          </div>
+        </div>
+        <button class="icon-btn" id="rn-close-x" aria-label="Close">✕</button>
+      </div>
+      <div class="rn-scroll">${sectionsHtml}</div>
+      <div class="modal-actions" style="margin-top:16px;justify-content:flex-end">
+        <button class="btn-primary" id="rn-got-it">Got It</button>
+      </div>
+    `;
+    $("modal-backdrop").classList.remove("hidden");
+
+    const closeFn = () => {
+      card.style.maxWidth = "";
+      closeModal();
+      if (markSeenOnClose && rn.should_prompt) {
+        invoke("dismiss_release_notes");
+      }
+    };
+    $("rn-close-x").onclick = closeFn;
+    $("rn-got-it").onclick = closeFn;
   }
 
   function openAccountModal() {
@@ -1608,7 +1687,16 @@
         openAccountModal();
       }
 
-      // Check GitHub Releases for updates on startup and every 30 minutes
+      // Show "What's New" Release Notes pop-up automatically when updated to a new version
+      if (state.release_notes?.should_prompt && !releaseNotesShown && (state.remember_platform || launcherResolved)) {
+        setTimeout(() => {
+          if ($("modal-backdrop").classList.contains("hidden")) {
+            openReleaseNotesModal(true);
+          }
+        }, 650);
+      }
+
+      // Check GitHub Releases for updates on startup and every 60 seconds (temporary testing interval)
       setTimeout(() => invoke("check_for_updates", { manual: false }), 2500);
       setInterval(() => invoke("check_for_updates", { manual: false }), 60 * 1000);
     }

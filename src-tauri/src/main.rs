@@ -81,6 +81,105 @@ pub struct ToastPayload {
     pub is_error: bool,
 }
 
+const EMBEDDED_CHANGELOG: &str = include_str!("../../CHANGELOG.md");
+
+#[derive(Clone, Serialize)]
+pub struct ReleaseNoteSection {
+    pub version: String,
+    pub header: String,
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ReleaseNotesPayload {
+    pub previous_version: String,
+    pub current_version: String,
+    pub should_prompt: bool,
+    pub sections: Vec<ReleaseNoteSection>,
+}
+
+fn parse_semver_tuple(raw: &str) -> Option<(u32, u32, u32)> {
+    let cleaned = raw.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
+    let first_part = cleaned.split(|c: char| c.is_whitespace() || c == '–' || c == '-' || c == ']').next()?;
+    let mut nums = first_part.split('.').filter_map(|p| p.parse::<u32>().ok());
+    let major = nums.next()?;
+    let minor = nums.next().unwrap_or(0);
+    let patch = nums.next().unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+fn parse_changelog_sections(md: &str) -> Vec<ReleaseNoteSection> {
+    let mut sections: Vec<ReleaseNoteSection> = Vec::new();
+    let mut cur_ver = String::new();
+    let mut cur_header = String::new();
+    let mut cur_lines: Vec<String> = Vec::new();
+
+    for line in md.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("## [") {
+            if !cur_ver.is_empty() {
+                sections.push(ReleaseNoteSection {
+                    version: cur_ver.clone(),
+                    header: cur_header.clone(),
+                    lines: cur_lines.clone(),
+                });
+            }
+            cur_lines.clear();
+            cur_header = trimmed.trim_start_matches("## ").to_string();
+            cur_ver = trimmed
+                .strip_prefix("## [")
+                .and_then(|rest| rest.split(']').next())
+                .unwrap_or("")
+                .trim()
+                .trim_start_matches(|c: char| c == 'v' || c == 'V')
+                .to_string();
+            continue;
+        }
+        if !cur_ver.is_empty() && !trimmed.is_empty() && trimmed != "---" {
+            cur_lines.push(trimmed.to_string());
+        }
+    }
+    if !cur_ver.is_empty() {
+        sections.push(ReleaseNoteSection {
+            version: cur_ver,
+            header: cur_header,
+            lines: cur_lines,
+        });
+    }
+    sections
+}
+
+fn build_release_notes_payload(last_seen: &str, current: &str) -> ReleaseNotesPayload {
+    let all_sections = parse_changelog_sections(EMBEDDED_CHANGELOG);
+    let prev_trimmed = last_seen.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
+    let cur_trimmed = current.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
+    let should_prompt = prev_trimmed != cur_trimmed;
+
+    let mut chosen: Vec<ReleaseNoteSection> = Vec::new();
+    if let Some(prev_tuple) = parse_semver_tuple(prev_trimmed) {
+        let cur_tuple = parse_semver_tuple(cur_trimmed);
+        for sec in &all_sections {
+            if let Some(st) = parse_semver_tuple(&sec.version) {
+                let newer_than_prev = st > prev_tuple;
+                let not_future = cur_tuple.map(|ct| st <= ct).unwrap_or(true);
+                if newer_than_prev && not_future {
+                    chosen.push(sec.clone());
+                }
+            }
+        }
+    }
+    if chosen.is_empty() {
+        chosen = all_sections.into_iter().take(3).collect();
+    }
+
+    ReleaseNotesPayload {
+        previous_version: prev_trimmed.to_string(),
+        current_version: cur_trimmed.to_string(),
+        should_prompt,
+        sections: chosen,
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub struct AppSnapshot {
     pub version: String,
@@ -115,6 +214,7 @@ pub struct AppSnapshot {
     pub taste_onboarding_done: bool,
     pub recent_searches: Vec<String>,
     pub update_info: Option<updater::UpdateInfo>,
+    pub release_notes: ReleaseNotesPayload,
     pub scrobbles: Vec<ScrobbleEntry>,
     pub providers: Vec<ProviderSummary>,
     pub home: DynamicHomeData,
@@ -953,6 +1053,10 @@ impl BackendState {
             taste_onboarding_done: self.store.taste_onboarding_done,
             recent_searches: self.store.search_history.iter().rev().take(10).map(|s| s.query.clone()).collect(),
             update_info: self.update_info.clone(),
+            release_notes: build_release_notes_payload(
+                &self.store.last_seen_version,
+                env!("CARGO_PKG_VERSION"),
+            ),
             scrobbles: self.store.scrobbles.clone(),
             providers: provider::catalog_providers(),
             home: self.build_dynamic_home(),
@@ -1796,6 +1900,17 @@ fn get_track_comments(state: State<'_, SharedState>, video_id: String) -> Result
 }
 
 #[tauri::command]
+fn dismiss_release_notes(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.last_seen_version = env!("CARGO_PKG_VERSION").to_string();
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
 fn save_taste_seeds(app: AppHandle, state: State<'_, SharedState>, seeds: Vec<String>) -> Result<(), String> {
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
@@ -2033,7 +2148,8 @@ fn main() {
             install_update,
             search_dropdown,
             get_track_comments,
-            save_taste_seeds
+            save_taste_seeds,
+            dismiss_release_notes
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");

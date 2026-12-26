@@ -95,7 +95,10 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
     function applyVolume() {
       if (player && playerReady && player.setVolume) {
         try {
-          if (player.isMuted && player.isMuted() && pendingVolume > 0) {
+          player.setVolume(pendingVolume);
+          if (pendingVolume <= 0) {
+            if (player.mute) player.mute();
+          } else if (player.isMuted && player.isMuted()) {
             player.unMute();
           }
           player.setVolume(pendingVolume);
@@ -175,8 +178,9 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
               } catch (e) {}
             } else if (event.data === 1) {
               try {
-                player.setVolume(pendingVolume);
+                applyVolume();
                 setTimeout(function () { applyVolume(); }, 60);
+                setTimeout(function () { applyVolume(); }, 250);
               } catch (e) {}
             }
             var cur = 0;
@@ -285,7 +289,11 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     window.alert = function () {};
   } catch (e) {}
 
-  if (!window.location || !window.location.hostname || !window.location.hostname.includes("youtube.com")) {
+  // CRITICAL: Never run inside cross-origin YouTube embed <iframe> inside player.html!
+  if (window.top !== window.self) {
+    return;
+  }
+  if (!window.location || window.location.hostname !== "music.youtube.com") {
     return;
   }
 
@@ -331,6 +339,62 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   var transitionGuardUntil = Date.now() + 1400;
   var expectedVideoId = "";
   var endedSentForVid = "";
+  var freqInternalWrite = false;
+  var origVolDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "volume");
+  var origMutedDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted");
+
+  function syncYtPlayerVolumeStorage(vol01) {
+    try {
+      var pct = Math.max(0, Math.min(100, Math.round(vol01 * 100)));
+      localStorage.setItem("freq_target_vol", String(vol01));
+      localStorage.setItem("freq_vol_pct", String(pct));
+      var now = Date.now();
+      var ytPayload = JSON.stringify({
+        data: JSON.stringify({ volume: pct, muted: pct <= 0 }),
+        expiration: now + 30 * 24 * 3600 * 1000,
+        creation: now
+      });
+      localStorage.setItem("yt-player-volume", ytPayload);
+    } catch (e) {}
+  }
+  syncYtPlayerVolumeStorage(targetVolume);
+
+  // Intercept native HTMLMediaElement.prototype.volume & muted setters BEFORE YouTube Music scripts run
+  // so YouTube Music can NEVER set video.volume = 1.0 on song transitions or mid-track!
+  try {
+    if (origVolDesc && origVolDesc.set && origVolDesc.get) {
+      Object.defineProperty(HTMLMediaElement.prototype, "volume", {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          return origVolDesc.get.call(this);
+        },
+        set: function (val) {
+          if (freqInternalWrite) {
+            return origVolDesc.set.call(this, Math.max(0, Math.min(1, Number(val))));
+          }
+          // Any external write by YouTube Music is clamped to targetVolume
+          return origVolDesc.set.call(this, targetVolume);
+        }
+      });
+    }
+    if (origMutedDesc && origMutedDesc.set && origMutedDesc.get) {
+      Object.defineProperty(HTMLMediaElement.prototype, "muted", {
+        configurable: true,
+        enumerable: true,
+        get: function () {
+          return origMutedDesc.get.call(this);
+        },
+        set: function (val) {
+          if (freqInternalWrite) {
+            return origMutedDesc.set.call(this, Boolean(val));
+          }
+          return origMutedDesc.set.call(this, targetVolume <= 0.001);
+        }
+      });
+    }
+  } catch (e) {}
+
   try {
     expectedVideoId = new URLSearchParams(window.location.search).get("v") || "";
   } catch (e) {}
@@ -351,34 +415,37 @@ const FALLBACK_BRIDGE_JS: &str = r##"
 
   logFb("Fallback bridge active on " + window.location.pathname + window.location.search + " targetVol=" + Math.round(targetVolume * 100) + "%");
 
+  function applyMediaVolume(v, volVal) {
+    if (!v) return;
+    var c = Math.max(0, Math.min(1, Number(volVal)));
+    freqInternalWrite = true;
+    try {
+      if (origMutedDesc && origMutedDesc.set) {
+        origMutedDesc.set.call(v, c <= 0.001);
+      } else {
+        v.muted = (c <= 0.001);
+      }
+      if (origVolDesc && origVolDesc.set) {
+        origVolDesc.set.call(v, c <= 0.001 ? 0 : c);
+      } else {
+        v.volume = (c <= 0.001 ? 0 : c);
+      }
+    } catch (e) {
+    } finally {
+      freqInternalWrite = false;
+    }
+  }
+
   try {
     var origPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {
-      try {
-        if (this.volume > targetVolume + 0.01) {
-          this.volume = 0;
-        }
-      } catch (e) {}
+      applyMediaVolume(this, targetVolume);
       return origPlay.apply(this, arguments);
     };
   } catch (e) {}
 
   function getVideo() {
     return document.querySelector("video");
-  }
-
-  function applyMediaVolume(v, volVal) {
-    if (!v) return;
-    var c = Math.max(0, Math.min(1, Number(volVal)));
-    try {
-      if (c <= 0.001) {
-        v.muted = true;
-        v.volume = 0;
-      } else {
-        v.muted = false;
-        v.volume = c;
-      }
-    } catch (e) {}
   }
 
   function smoothRampVolume(v) {
@@ -437,14 +504,11 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     if (!v || hookedVideo === v) return;
     hookedVideo = v;
     logFb("Attached <video> element readyState=" + v.readyState + " paused=" + v.paused + " src=" + (v.currentSrc ? "present" : "empty"));
-    try {
-      v.volume = 0;
-      v.muted = (targetVolume <= 0.001);
-    } catch (e) {}
+    applyMediaVolume(v, targetVolume);
 
     v.addEventListener("loadstart", function () {
-      transitionGuardUntil = Date.now() + 3000;
-      try { v.volume = 0; } catch (e) {}
+      transitionGuardUntil = Date.now() + 1400;
+      applyMediaVolume(v, 0);
     });
     v.addEventListener("loadedmetadata", function () {
       logFb("<video> loadedmetadata duration=" + (Number(v.duration) || 0).toFixed(1) + "s");
@@ -515,13 +579,10 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     loadVideo: function (videoId, volumePct) {
       var pct = Math.max(0, Math.min(100, Math.round(Number(volumePct))));
       targetVolume = pct / 100.0;
-      transitionRampUntil = Date.now() + 1400;
+      transitionGuardUntil = Date.now() + 1400;
       expectedVideoId = String(videoId || "").trim();
       endedSentForVid = "";
-      try {
-        localStorage.setItem("freq_target_vol", String(targetVolume));
-        localStorage.setItem("freq_vol_pct", String(pct));
-      } catch (e) {}
+      syncYtPlayerVolumeStorage(targetVolume);
       if (videoId) {
         var volInt = Math.round(targetVolume * 100);
         window.location.href = "https://music.youtube.com/watch?v=" + encodeURIComponent(videoId) + "#freq_vol=" + volInt;
@@ -556,10 +617,7 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       var pct = Math.max(0, Math.min(100, Math.round(Number(volumePct))));
       targetVolume = pct / 100.0;
       transitionGuardUntil = 0;
-      try {
-        localStorage.setItem("freq_target_vol", String(targetVolume));
-        localStorage.setItem("freq_vol_pct", String(pct));
-      } catch (e) {}
+      syncYtPlayerVolumeStorage(targetVolume);
       var v = getVideo();
       if (v) {
         isRamping = false;
