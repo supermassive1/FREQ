@@ -25,7 +25,7 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.24"
+            $ver = "0.4.25"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT

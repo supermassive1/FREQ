@@ -4,7 +4,7 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
-## [v0.4.24] — 2026-12-26
+## [v0.4.25] — 2026-12-26
 ### Keyboard Media Controls & Mute Button
 * **Dedicated Media Key Support:** Your keyboard's **Play/Pause**, **Previous**, **Next**, and **Stop** buttons now control FREQ seamlessly—even when the app is minimized or in the background.
 * **Keyboard Volume Knob & Mute:** When FREQ is your active window, turning your keyboard's volume knob or pressing **Volume Up / Down / Mute** adjusts FREQ's in-app volume directly (and switches back to normal Windows volume when you're in another app).

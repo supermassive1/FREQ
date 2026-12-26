@@ -2081,6 +2081,7 @@ fn main() {
     };
 
     let cached_discovered = store.cached_buffet.discovered_tracks.clone();
+    let initial_pre_mute = if store.volume > 0.01 { store.volume } else { 0.75 };
     let shared_state: SharedState = Arc::new(Mutex::new(BackendState {
         store,
         player,
@@ -2100,7 +2101,7 @@ fn main() {
         scrobbled_this_track: false,
         shuffle: false,
         repeat_one: false,
-        pre_mute_volume: if store.volume > 0.01 { store.volume } else { 0.75 },
+        pre_mute_volume: initial_pre_mute,
         status: initial_status,
         lyrics_cache: HashMap::new(),
         lyrics_is_synced: false,
