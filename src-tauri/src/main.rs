@@ -805,7 +805,11 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
         guard.listened_sec = 0.0;
         guard.scrobbled_this_track = false;
         let t = guard.tracks[idx].clone();
-        if t.video_id.trim().is_empty() {
+        logger::log_event("QUEUE", &format!("select_track idx={idx}: '{} — {}' video_id='{}'", t.artist, t.title, t.video_id));
+        let vid_trimmed = t.video_id.trim();
+        let valid_yt_id = vid_trimmed.len() == 11
+            && vid_trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !valid_yt_id {
             guard.is_playing = false;
             guard.status = format!("Resolving YouTube ID for '{} — {}'...", t.artist, t.title);
             Some((t.artist, t.title, guard.store.yt_auth.clone(), guard.is_signed_in()))
@@ -1394,10 +1398,14 @@ fn main() {
                 while let Ok(ev) = player_rx.recv() {
                     match ev {
                         PlayerEvent::Ready => {
+                            logger::log_event("PLAYER", "Engine reported Ready");
                             if let Ok(mut guard) = state_bg.lock() {
                                 let vol = guard.store.volume;
                                 guard.player.set_volume(vol);
                             }
+                        }
+                        PlayerEvent::DebugLog { category, message } => {
+                            logger::log_event(&category, &message);
                         }
                         PlayerEvent::State { playing, current_time, duration } => {
                             let mut should_scrobble = None;
@@ -1463,29 +1471,56 @@ fn main() {
                             }
                         }
                         PlayerEvent::SessionSignedIn => {
-                            if let Ok(mut guard) = state_bg.lock() {
-                                guard.store.yt_auth.yt_session_connected = true;
-                                let _ = guard.store.save();
-                                guard.player.close_session_login();
-                                guard.status = "YouTube Music paid audio session connected!".to_string();
+                            let should_handle = if let Ok(mut guard) = state_bg.lock() {
+                                if guard.player.login_window_open || !guard.store.yt_auth.yt_session_connected {
+                                    guard.store.yt_auth.yt_session_connected = true;
+                                    let _ = guard.store.save();
+                                    guard.player.close_session_login();
+                                    guard.status = "YouTube Music paid audio session connected!".to_string();
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            if should_handle {
+                                logger::log_event("AUTH", "SessionSignedIn handled; saved & closed login window.");
+                                emit_snapshot(&app_handle, &state_bg);
+                                emit_toast(&app_handle, "Audio session connected!".to_string(), false);
                             }
-                            emit_snapshot(&app_handle, &state_bg);
-                            emit_toast(&app_handle, "Audio session connected!".to_string(), false);
                         }
                         PlayerEvent::FallbackActive { video_id } => {
-                            logger::log_event("FALLBACK", &format!("FallbackActive {video_id}"));
+                            logger::log_event("FALLBACK", &format!("FallbackActive video_id={video_id}"));
                         }
-                        PlayerEvent::Error { code } => {
-                            if code == 101 || code == 150 {
+                        PlayerEvent::Error { code, detail } => {
+                            let (track_title, track_artist, track_vid) = if let Ok(guard) = state_bg.lock() {
+                                let t = guard.current_track();
+                                (t.title, t.artist, t.video_id)
+                            } else {
+                                (String::new(), String::new(), String::new())
+                            };
+                            logger::log_error_always(&format!(
+                                "YouTube PlayerEvent::Error code={code} detail='{detail}' track='{track_artist} — {track_title}' video_id='{track_vid}'"
+                            ));
+                            if code == 101 || code == 150 || code == 153 {
                                 if let Ok(mut guard) = state_bg.lock() {
                                     let t = guard.current_track();
                                     if !t.video_id.trim().is_empty() {
                                         let vol = guard.store.volume;
+                                        guard.status = format!("Embed restricted ({code}) — switching to YouTube Music fallback...");
                                         guard.player.load_fallback(&t.video_id, vol);
                                     }
                                 }
+                                emit_snapshot(&app_handle, &state_bg);
                             } else {
-                                emit_toast(&app_handle, format!("YouTube player error ({code})."), true);
+                                let reason = match code {
+                                    2 => format!("Invalid YouTube video ID '{}' (Error 2)", track_vid),
+                                    5 => "HTML5 player playback error (Error 5)".to_string(),
+                                    100 => "Track not found or private (Error 100)".to_string(),
+                                    _ => format!("YouTube player error ({code})"),
+                                };
+                                emit_toast(&app_handle, reason, true);
                             }
                         }
                     }

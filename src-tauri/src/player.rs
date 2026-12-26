@@ -49,6 +49,27 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
     var player = null;
     var playerReady = false;
     var pendingVideoId = params.get("v") || null;
+    var activeVideoId = pendingVideoId || "";
+    var lastLoggedState = -99;
+
+    function postIpc(payload) {
+      try {
+        if (window.ipc && window.ipc.postMessage) {
+          window.ipc.postMessage(JSON.stringify(payload));
+        }
+      } catch (e) {}
+    }
+
+    function logJs(msg) {
+      postIpc({ type: "debug_log", category: "IFRAME_JS", message: String(msg) });
+    }
+
+    window.addEventListener("error", function (e) {
+      logJs("window.error: " + (e.message || "unknown") + " at " + (e.filename || "") + ":" + (e.lineno || 0));
+    });
+    window.addEventListener("unhandledrejection", function (e) {
+      logJs("unhandledrejection: " + (e.reason ? String(e.reason) : "unknown"));
+    });
 
     function readInitialVolume() {
       var fromParam = params.get("vol");
@@ -76,16 +97,10 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
             player.unMute();
           }
           player.setVolume(pendingVolume);
-        } catch (e) {}
-      }
-    }
-
-    function postIpc(payload) {
-      try {
-        if (window.ipc && window.ipc.postMessage) {
-          window.ipc.postMessage(JSON.stringify(payload));
+        } catch (e) {
+          logJs("applyVolume failed: " + e);
         }
-      } catch (e) {}
+      }
     }
 
     function startProgressLoop() {
@@ -112,6 +127,7 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
     }
 
     function onYouTubeIframeAPIReady() {
+      logJs("onYouTubeIframeAPIReady origin=" + window.location.origin + " pendingVideoId=" + (pendingVideoId || "<none>"));
       player = new YT.Player('player', {
         height: '100%',
         width: '100%',
@@ -127,16 +143,23 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
           onReady: function () {
             playerReady = true;
             applyVolume();
+            logJs("YT.Player onReady vol=" + pendingVolume + " pendingVideoId=" + (pendingVideoId || "<none>"));
             postIpc({ type: "ready" });
             startProgressLoop();
             if (pendingVideoId) {
               var vid = pendingVideoId;
               pendingVideoId = null;
+              activeVideoId = vid;
+              logJs("YT.Player loading initial videoId=" + vid);
               player.loadVideoById(vid);
               applyVolume();
             }
           },
           onStateChange: function (event) {
+            if (event.data !== lastLoggedState) {
+              lastLoggedState = event.data;
+              logJs("YT.Player onStateChange state=" + event.data + " videoId=" + activeVideoId);
+            }
             if (event.data === 3 || event.data === 5) {
               try {
                 if (player.mute) player.mute();
@@ -165,7 +188,9 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
             }
           },
           onError: function (event) {
-            postIpc({ type: "error", code: Number(event.data) || -1 });
+            var code = Number(event.data) || -1;
+            logJs("YT.Player onError code=" + code + " videoId=" + activeVideoId + " href=" + window.location.href);
+            postIpc({ type: "error", code: code, detail: "videoId=" + activeVideoId });
           }
         }
       });
@@ -175,15 +200,23 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
       loadVideo: function (videoId, volumePct) {
         pendingVolume = Math.max(0, Math.min(100, Math.round(volumePct)));
         try { localStorage.setItem("freq_vol_pct", String(pendingVolume)); } catch (e) {}
-        if (!videoId) return;
+        if (!videoId || String(videoId).trim().length < 5) {
+          logJs("loadVideo ignored invalid videoId=" + JSON.stringify(videoId));
+          return;
+        }
+        activeVideoId = String(videoId).trim();
         if (player && playerReady && player.loadVideoById) {
           try {
+            logJs("freqPlayer.loadVideo(" + activeVideoId + ", vol=" + pendingVolume + ")");
             if (player.mute) player.mute();
             player.setVolume(pendingVolume);
-            player.loadVideoById(videoId);
-          } catch (e) {}
+            player.loadVideoById(activeVideoId);
+          } catch (e) {
+            logJs("loadVideoById threw: " + e);
+          }
         } else {
-          pendingVideoId = videoId;
+          logJs("freqPlayer.loadVideo queued pendingVideoId=" + activeVideoId);
+          pendingVideoId = activeVideoId;
         }
       },
       play: function () {
@@ -191,7 +224,7 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
           try {
             applyVolume();
             player.playVideo();
-          } catch (e) {}
+          } catch (e) { logJs("playVideo threw: " + e); }
         }
       },
       pause: function () {
@@ -213,6 +246,7 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
 
     var tag = document.createElement('script');
     tag.src = "https://www.youtube.com/iframe_api";
+    tag.onerror = function () { logJs("Failed to load https://www.youtube.com/iframe_api"); };
     var firstScriptTag = document.getElementsByTagName('script')[0];
     firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
   </script>
@@ -243,6 +277,18 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     return;
   }
 
+  function postIpc(payload) {
+    try {
+      if (window.ipc && window.ipc.postMessage) {
+        window.ipc.postMessage(JSON.stringify(payload));
+      }
+    } catch (e) {}
+  }
+
+  function logFb(msg) {
+    postIpc({ type: "debug_log", category: "FALLBACK_JS", message: String(msg) });
+  }
+
   function readSavedVolume() {
     try {
       var hash = window.location.hash || "";
@@ -267,6 +313,9 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   var rampTimer = null;
   var isRamping = false;
   var reportedSignedIn = false;
+  var lastPausedState = null;
+
+  logFb("Fallback bridge active on " + window.location.pathname + window.location.search + " targetVol=" + Math.round(targetVolume * 100) + "%");
 
   try {
     var origPlay = HTMLMediaElement.prototype.play;
@@ -279,14 +328,6 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       return origPlay.apply(this, arguments);
     };
   } catch (e) {}
-
-  function postIpc(payload) {
-    try {
-      if (window.ipc && window.ipc.postMessage) {
-        window.ipc.postMessage(JSON.stringify(payload));
-      }
-    } catch (e) {}
-  }
 
   function getVideo() {
     return document.querySelector("video");
@@ -352,6 +393,7 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   function attachVideo(v) {
     if (!v || hookedVideo === v) return;
     hookedVideo = v;
+    logFb("Attached <video> element readyState=" + v.readyState + " paused=" + v.paused + " src=" + (v.currentSrc ? "present" : "empty"));
     try {
       v.volume = 0;
       v.muted = (targetVolume <= 0.001);
@@ -361,10 +403,17 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       try { v.volume = 0; } catch (e) {}
     });
     v.addEventListener("loadedmetadata", function () {
+      logFb("<video> loadedmetadata duration=" + (Number(v.duration) || 0).toFixed(1) + "s");
       smoothRampVolume(v);
     });
     v.addEventListener("playing", function () {
+      logFb("<video> playing at " + (Number(v.currentTime) || 0).toFixed(1) + "s vol=" + Math.round(targetVolume * 100) + "%");
       smoothRampVolume(v);
+    });
+    v.addEventListener("error", function () {
+      var code = v.error ? v.error.code : -1;
+      var msg = v.error ? v.error.message : "";
+      logFb("<video> error code=" + code + " msg=" + msg);
     });
     v.addEventListener("volumechange", function () {
       if (!isRamping && v.volume > targetVolume + 0.015) {
@@ -372,16 +421,22 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       }
     });
     v.addEventListener("ended", function () {
+      logFb("<video> ended");
       postIpc({ type: "ended" });
     });
 
     try {
       if (v.paused) {
-        v.play().catch(function () {});
+        var p = v.play();
+        if (p && p.catch) {
+          p.catch(function (err) { logFb("<video> autoplay play() rejected: " + err); });
+        }
       } else {
         smoothRampVolume(v);
       }
-    } catch (e) {}
+    } catch (e) {
+      logFb("attachVideo play threw: " + e);
+    }
   }
 
   try {
@@ -409,7 +464,7 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     } catch (e) {}
   }
   checkSignedInNow();
-  setInterval(checkSignedInNow, 150);
+  setInterval(checkSignedInNow, 250);
 
   window.freqPlayer = {
     loadVideo: function (videoId, volumePct) {
@@ -425,7 +480,10 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       if (v) {
         try {
           if (v.volume > targetVolume + 0.015) v.volume = 0;
-          v.play().catch(function () {});
+          var p = v.play();
+          if (p && p.catch) {
+            p.catch(function (err) { logFb("freqPlayer.play rejected: " + err); });
+          }
           smoothRampVolume(v);
         } catch (e) {}
       }
@@ -463,6 +521,10 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     var cur = Number(v.currentTime) || 0;
     var dur = Number(v.duration) || 0;
     if (!isFinite(dur)) dur = 0;
+    if (lastPausedState !== v.paused) {
+      lastPausedState = v.paused;
+      logFb("<video> state paused=" + v.paused + " t=" + cur.toFixed(1) + "/" + dur.toFixed(1));
+    }
     postIpc({
       type: "progress",
       state: v.paused ? 2 : 1,
@@ -507,7 +569,15 @@ pub enum PlayerEvent {
         duration: f32,
     },
     Ended,
-    Error { code: i32 },
+    Error {
+        code: i32,
+        #[serde(default)]
+        detail: String,
+    },
+    DebugLog {
+        category: String,
+        message: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -518,6 +588,9 @@ struct RawIpcMessage {
     current_time: Option<f32>,
     duration: Option<f32>,
     code: Option<i32>,
+    detail: Option<String>,
+    category: Option<String>,
+    message: Option<String>,
 }
 
 fn webview_data_dir() -> Option<PathBuf> {
@@ -576,8 +649,19 @@ pub fn run_engine_process() {
 
     let player_url = match spawn_local_player_server() {
         Ok(url) => url,
-        Err(_) => return,
+        Err(e) => {
+            emit_event_stdout(&PlayerEvent::DebugLog {
+                category: "ENGINE_ERR".to_string(),
+                message: e,
+            });
+            return;
+        }
     };
+
+    emit_event_stdout(&PlayerEvent::DebugLog {
+        category: "ENGINE".to_string(),
+        message: format!("Local player server ready at {player_url}"),
+    });
 
     let event_loop = EventLoopBuilder::<PlayerCmd>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -594,7 +678,13 @@ pub fn run_engine_process() {
 
     let window = match wb.build(&event_loop) {
         Ok(w) => w,
-        Err(_) => return,
+        Err(e) => {
+            emit_event_stdout(&PlayerEvent::DebugLog {
+                category: "ENGINE_ERR".to_string(),
+                message: format!("Window build failed: {e}"),
+            });
+            return;
+        }
     };
 
     let awaiting_session_login = Arc::new(AtomicBool::new(false));
@@ -602,6 +692,7 @@ pub fn run_engine_process() {
     let nav_awaiting = Arc::clone(&awaiting_session_login);
     let nav_saw_auth = Arc::clone(&saw_google_auth);
     let nav_proxy = proxy.clone();
+    let ipc_awaiting = Arc::clone(&awaiting_session_login);
 
     let mut web_context = WebContext::new(webview_data_dir());
     let webview = match WebViewBuilder::with_web_context(&mut web_context)
@@ -609,6 +700,10 @@ pub fn run_engine_process() {
         .with_autoplay(true)
         .with_initialization_script(FALLBACK_BRIDGE_JS)
         .with_navigation_handler(move |url: String| {
+            emit_event_stdout(&PlayerEvent::DebugLog {
+                category: "ENGINE_NAV".to_string(),
+                message: format!("Navigating to {url}"),
+            });
             if nav_awaiting.load(Ordering::Relaxed) {
                 if url.contains("accounts.google.com") || url.contains("accounts.youtube.com") {
                     nav_saw_auth.store(true, Ordering::Relaxed);
@@ -626,7 +721,14 @@ pub fn run_engine_process() {
             if let Ok(msg) = serde_json::from_str::<RawIpcMessage>(body) {
                 match msg.kind.as_str() {
                     "ready" => emit_event_stdout(&PlayerEvent::Ready),
-                    "session_signed_in" => emit_event_stdout(&PlayerEvent::SessionSignedIn),
+                    "session_signed_in" => {
+                        // CRITICAL FIX: Only emit SessionSignedIn when the user actually opened
+                        // the session login flow. During normal fallback playback on music.youtube.com,
+                        // emitting this caused main.rs to call close_session_login() and kill audio!
+                        if ipc_awaiting.load(Ordering::Relaxed) {
+                            emit_event_stdout(&PlayerEvent::SessionSignedIn);
+                        }
+                    }
                     "state" | "progress" => {
                         let st = msg.state.unwrap_or(-1);
                         let playing = st == 1 || st == 3;
@@ -639,6 +741,11 @@ pub fn run_engine_process() {
                     "ended" => emit_event_stdout(&PlayerEvent::Ended),
                     "error" => emit_event_stdout(&PlayerEvent::Error {
                         code: msg.code.unwrap_or(-1),
+                        detail: msg.detail.unwrap_or_default(),
+                    }),
+                    "debug_log" => emit_event_stdout(&PlayerEvent::DebugLog {
+                        category: msg.category.unwrap_or_else(|| "ENGINE_JS".to_string()),
+                        message: msg.message.unwrap_or_default(),
                     }),
                     _ => {}
                 }
@@ -647,7 +754,13 @@ pub fn run_engine_process() {
         .build(&window)
     {
         Ok(wv) => wv,
-        Err(_) => return,
+        Err(e) => {
+            emit_event_stdout(&PlayerEvent::DebugLog {
+                category: "ENGINE_ERR".to_string(),
+                message: format!("WebView build failed: {e}"),
+            });
+            return;
+        }
     };
 
     let stdin_proxy = proxy.clone();
@@ -683,6 +796,7 @@ pub fn run_engine_process() {
                 ..
             } => {
                 window.set_visible(false);
+                awaiting_session_login.store(false, Ordering::Relaxed);
             }
             Event::UserEvent(cmd) => match cmd {
                 PlayerCmd::LoadVideo {
@@ -906,7 +1020,7 @@ impl YouTubePlayerBridge {
     }
 
     pub fn load_fallback(&mut self, video_id: &str, volume: f32) {
-        logger::log_event("FALLBACK", &format!("LoadFallback video_id={video_id}"));
+        logger::log_event("FALLBACK", &format!("LoadFallback video_id={video_id} vol={:.0}%", volume * 100.0));
         self.send_cmd(PlayerCmd::LoadFallback {
             video_id: video_id.to_string(),
             volume_pct: volume.clamp(0.0, 1.0) * 100.0,
@@ -914,14 +1028,17 @@ impl YouTubePlayerBridge {
     }
 
     pub fn play(&mut self) {
+        logger::log_event("PLAYER", "Play");
         self.send_cmd(PlayerCmd::Play);
     }
 
     pub fn pause(&mut self) {
+        logger::log_event("PLAYER", "Pause");
         self.send_cmd(PlayerCmd::Pause);
     }
 
     pub fn seek_to(&mut self, sec: f32) {
+        logger::log_event("PLAYER", &format!("SeekTo {sec:.1}s"));
         self.send_cmd(PlayerCmd::SeekTo { sec });
     }
 
@@ -933,13 +1050,17 @@ impl YouTubePlayerBridge {
 
     pub fn open_session_login(&mut self, volume: f32) {
         self.login_window_open = true;
+        logger::log_event("AUTH", "Opening YouTube Music Audio Session login window");
         self.send_cmd(PlayerCmd::OpenSessionLogin {
             volume_pct: volume.clamp(0.0, 1.0) * 100.0,
         });
     }
 
     pub fn close_session_login(&mut self) {
-        self.login_window_open = false;
+        if self.login_window_open {
+            self.login_window_open = false;
+            logger::log_event("AUTH", "Closing Audio Session login window -> returning to headless mode");
+        }
         self.send_cmd(PlayerCmd::CloseSessionLogin);
     }
 }
