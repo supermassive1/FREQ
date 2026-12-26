@@ -1,0 +1,38 @@
+name: Build FREQ Windows
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Install Tauri CLI v2
+        uses: taiki-e/install-action@cargo-binstall
+      - run: cargo binstall tauri-cli --version "^2" -y
+
+      - name: Build FREQ (Tauri v2 release)
+        working-directory: src-tauri
+        run: cargo tauri build --no-bundle
+
+      - name: Upload freq.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: freq-v0.4.0-windows-x64
+          path: src-tauri/target/release/freq.exe
+          if-no-files-found: error
