@@ -30,7 +30,7 @@ use storage::{
     CachedCommunityPlaylist, FreqProfileStore, ScrobbleEntry, StageEffect, ThemeMode, TrackItem,
     UiSkin,
 };
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType};
 
 #[derive(Clone, Serialize)]
 pub struct DynamicHomeCard {
@@ -324,21 +324,32 @@ impl BackendState {
         if low.is_empty() {
             return String::new();
         }
+        // 1. Match subscribed channels for this specific artist
         for a in &self.subscribed_artists {
-            if a.name.to_lowercase() == low && !a.thumbnail_url.trim().is_empty() {
-                return a.thumbnail_url.clone();
+            let an = a.name.trim().to_lowercase();
+            if !an.is_empty() && (an == low || an.contains(&low) || low.contains(&an)) && !a.thumbnail_url.trim().is_empty() {
+                return upgrade_artwork_url(&a.thumbnail_url, "");
             }
         }
-        for t in self.tracks.iter().chain(self.liked_tracks.iter()) {
-            if t.artist.to_lowercase() == low {
+        // 2. Match tracks in active queue, liked music, playlist tracks, or discovered tracks
+        for t in self.tracks
+            .iter()
+            .chain(self.liked_tracks.iter())
+            .chain(self.playlist_tracks.iter())
+            .chain(self.discovered_tracks.iter())
+        {
+            let ta = clean_artist_name(&t.artist).to_lowercase();
+            if !ta.is_empty() && (ta == low || ta.contains(&low) || low.contains(&ta)) {
                 let u = upgrade_artwork_url(&t.thumbnail_url, &t.video_id);
                 if !u.is_empty() {
                     return u;
                 }
             }
         }
+        // 3. Match scrobbles for THIS specific artist only (never grab an unrelated artist's cover)
         for s in self.store.scrobbles.iter().rev() {
-            if s.artist.to_lowercase() == low {
+            let sa = clean_artist_name(&s.artist).to_lowercase();
+            if !sa.is_empty() && (sa == low || sa.contains(&low) || low.contains(&sa)) {
                 let u = upgrade_artwork_url(&s.thumbnail_url, &s.video_id);
                 if !u.is_empty() {
                     return u;
@@ -346,89 +357,6 @@ impl BackendState {
             }
         }
         String::new()
-    }
-
-    fn similar_artists_for_style(seed_artist: &str, genres: &[String]) -> Vec<&'static str> {
-        let a_low = seed_artist.to_lowercase();
-        let g_joined = genres.join(" ").to_lowercase();
-        if a_low.contains("midnight") || a_low.contains("fm-84") || a_low.contains("gunship") || g_joined.contains("synth") {
-            return vec!["FM-84", "GUNSHIP", "Timecop1983", "Kavinsky", "Kalax", "Perturbator"];
-        }
-        if a_low.contains("emmure") || a_low.contains("structures") || a_low.contains("acacia strain") || g_joined.contains("metal") || g_joined.contains("core") {
-            return vec!["After the Burial", "Whitechapel", "Veil of Maya", "Kublai Khan TX", "Counterparts", "Fit For An Autopsy"];
-        }
-        if a_low.contains("pharoe") || a_low.contains("outkast") || a_low.contains("ludacris") || a_low.contains("jay-z") || g_joined.contains("hip") || g_joined.contains("rap") {
-            return vec!["MF DOOM", "Black Thought", "Freddie Gibbs", "JID", "Mos Def", "Gang Starr"];
-        }
-        if a_low.contains("magdalena bay") || g_joined.contains("indie") || g_joined.contains("pop") {
-            return vec!["Caroline Polachek", "Beach House", "Chairlift", "Japanese Breakfast", "Men I Trust", "Clairo"];
-        }
-        vec!["Tycho", "Bonobo", "Tame Impala", "Khruangbin", "Kaytranada", "Four Tet"]
-    }
-
-    fn build_quick_picks_buffet(&self, exclude_keys: &HashSet<String>, limit: usize) -> Vec<TrackItem> {
-        let mut out: Vec<TrackItem> = Vec::new();
-        let mut seen: HashSet<String> = exclude_keys.clone();
-        for d in &self.store.disliked_video_ids {
-            seen.insert(d.trim().to_lowercase());
-        }
-        let mut artists: HashSet<String> = HashSet::new();
-
-        fn try_push_unique(
-            out: &mut Vec<TrackItem>,
-            seen: &mut HashSet<String>,
-            artists: &mut HashSet<String>,
-            t: &TrackItem,
-        ) -> bool {
-            let k = if !t.video_id.trim().is_empty() {
-                t.video_id.trim().to_lowercase()
-            } else {
-                format!("{}::{}", t.title.to_lowercase(), t.artist.to_lowercase())
-            };
-            let a = t.artist.trim().to_lowercase();
-            if seen.contains(&k) || (!a.is_empty() && artists.contains(&a)) {
-                return false;
-            }
-            seen.insert(k);
-            if !a.is_empty() {
-                artists.insert(a);
-            }
-            let mut tc = t.clone();
-            tc.thumbnail_url = upgrade_artwork_url(&tc.thumbnail_url, &tc.video_id);
-            out.push(tc);
-            true
-        }
-
-        // Interleave discovered similar-genre tracks with user playlist & liked favorites
-        let mut favorites: Vec<&TrackItem> = Vec::new();
-        for t in self.playlist_tracks.iter().chain(self.liked_tracks.iter()) {
-            favorites.push(t);
-        }
-        let max_len = self.discovered_tracks.len().max(favorites.len());
-        for i in 0..max_len {
-            if out.len() >= limit {
-                break;
-            }
-            if let Some(dt) = self.discovered_tracks.get(i) {
-                try_push_unique(&mut out, &mut seen, &mut artists, dt);
-            }
-            if out.len() >= limit {
-                break;
-            }
-            if let Some(ft) = favorites.get(i) {
-                try_push_unique(&mut out, &mut seen, &mut artists, ft);
-            }
-        }
-        // Fallback if still under limit
-        if out.len() < limit {
-            for t in self.tracks.iter().chain(self.liked_tracks.iter()) {
-                if out.len() >= limit {
-                    break;
-                }
-                try_push_unique(&mut out, &mut seen, &mut artists, t);
-            }
-        }
-        out
     }
 
     fn collect_artwork_pool(&self) -> Vec<String> {
@@ -883,9 +811,7 @@ impl BackendState {
                 self.hydrate_home_cards(&mut grp.items[1..], &art_pool, 3 + gi * 5, "");
             }
         }
-        for (gi, grp) in similar_to_shelves.iter_mut().enumerate() {
-            self.hydrate_home_cards(&mut grp.items, &art_pool, 7 + gi * 6, "");
-        }
+        let _ = &similar_to_shelves;
         self.hydrate_home_cards(&mut daily_and_essentials, &art_pool, 2, "FREQ Mix");
         self.hydrate_home_cards(&mut curated_and_community, &art_pool, 5, "Community");
         self.hydrate_home_cards(&mut podcasts_shelf, &art_pool, 9, "Podcast");
@@ -1703,10 +1629,18 @@ fn check_for_updates(app: AppHandle, state: State<'_, SharedState>, manual: bool
                 guard.update_info = Some(info);
             }
             emit_snapshot(&app, &shared);
-            if manual {
+            if avail {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.request_user_attention(Some(UserAttentionType::Critical));
+                }
+                logger::log_event("UPDATER", "Update check found a newer release; flashing taskbar & showing toast.");
+                emit_toast(
+                    &app,
+                    format!("{note} Click 'Update and Relaunch.' at the top or in Settings."),
+                    false,
+                );
+            } else if manual {
                 emit_toast(&app, note, false);
-            } else if avail {
-                logger::log_event("UPDATER", "Background update check found a newer release.");
             }
         }
         Err(err) => {
@@ -1729,6 +1663,9 @@ fn install_update(app: AppHandle, state: State<'_, SharedState>) -> Result<(), S
             .ok_or_else(|| "No update info available.".to_string())?;
         (info.asset_api_url, info.download_url, guard.store.github_token.clone())
     };
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.request_user_attention(None);
+    }
     emit_toast(&app, "Downloading update and preparing relaunch...".to_string(), false);
     thread::spawn(move || {
         match updater::download_and_relaunch(&asset_api_url, &download_url, &saved_token) {

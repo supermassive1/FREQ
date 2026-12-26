@@ -1,5 +1,16 @@
 # FREQ Release Changelog
 
+## [v0.4.18] — 2026-12-26 (Temporary Testing Polling & Taskbar Attention)
+### Temporary Testing Changes (Easy to Revert Later)
+* **1-Minute GitHub Release Polling & Everywhere Toast (`app.js`, `main.rs`):** Reduced the background update poll interval from 30 minutes to **60 seconds** (`60 * 1000` ms) and automatically pops the toast notification (`An update is available (vX.Y.Z) — click 'Update and Relaunch' in the top bar or Settings.`) whenever a new release is detected—even if the user is on the Platform Launcher, Lyrics Stage, or any sub-view.
+* **Windows Taskbar Icon Attention Flash (`main.rs`):** When a new GitHub release is detected while the window isn't focused, calls `window.request_user_attention(Some(UserAttentionType::Critical))` on the main window so the FREQ icon on the Windows taskbar flashes/illuminates until focused, and clears attention (`None`) once focused or when updating.
+
+## [v0.4.17] — 2026-12-26
+### Volume Control, Similar-Artist Artwork Matching & Faster CI
+* **Full-App Dynamic Volume Enforcement (`player.rs`):** Fixed volume staying stuck at 100% by adding an explicit `freq_vol_pct` localStorage key, ensuring `readSavedVolume()` checks both `freq_vol_pct` (0–100) and `freq_target_vol` (0–1), keeping a short 1.4s transition ramp on new video loads while immediately honoring manual slider adjustments across the entire app, and clamping any YouTube drift or mute overrides back to the user's chosen level.
+* **Accurate Similar-Artist Artwork (`main.rs`):** Stopped circular "Similar to `<Artist>`" cards from borrowing unrelated hip-hop/scrobble thumbnails (such as Dr. Dre or Outkast on metalcore bands). Each similar artist now looks up matching artist/genre tracks first and falls back to a clean artist monogram badge instead of an unrelated band's cover.
+* **Streamlined GitHub Actions Workflow (`.github/workflows/build-windows.yml`):** Coupled `tauri-cli` installation into a single `taiki-e/install-action@tauri-cli` step and removed the redundant duplicate `Upload freq.exe artifact` step so builds complete faster.
+
 All notable infrastructure, playback engine, discovery, and interface updates for **FREQ** (native Rust + Tauri v2 desktop streaming client).
 
 ---

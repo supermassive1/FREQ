@@ -308,7 +308,14 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       if (m && !isNaN(Number(m[1]))) {
         var v = Math.max(0, Math.min(1, Number(m[1]) / 100.0));
         localStorage.setItem("freq_target_vol", String(v));
+        localStorage.setItem("freq_vol_pct", String(Math.round(v * 100)));
         return v;
+      }
+    } catch (e) {}
+    try {
+      var pctSaved = localStorage.getItem("freq_vol_pct");
+      if (pctSaved !== null && !isNaN(Number(pctSaved))) {
+        return Math.max(0, Math.min(1, Number(pctSaved) / 100.0));
       }
     } catch (e) {}
     try {
@@ -321,7 +328,7 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   }
 
   var targetVolume = readSavedVolume();
-  var transitionGuardUntil = Date.now() + 3000;
+  var transitionGuardUntil = Date.now() + 1400;
   var expectedVideoId = "";
   var endedSentForVid = "";
   try {
@@ -360,37 +367,51 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     return document.querySelector("video");
   }
 
+  function applyMediaVolume(v, volVal) {
+    if (!v) return;
+    var c = Math.max(0, Math.min(1, Number(volVal)));
+    try {
+      if (c <= 0.001) {
+        v.muted = true;
+        v.volume = 0;
+      } else {
+        v.muted = false;
+        v.volume = c;
+      }
+    } catch (e) {}
+  }
+
   function smoothRampVolume(v) {
     if (!v) return;
     if (rampTimer) {
       clearInterval(rampTimer);
       rampTimer = null;
     }
+    if (targetVolume <= 0.001) {
+      isRamping = false;
+      applyMediaVolume(v, 0);
+      return;
+    }
     isRamping = true;
+    var steps = 8;
+    var step = 0;
     try {
-      v.muted = (targetVolume <= 0.001);
-      var startVol = Math.min(v.volume, targetVolume);
-      if (v.volume > targetVolume + 0.01) {
-        startVol = 0;
-        v.volume = 0;
-      }
-      var steps = 10;
-      var step = 0;
+      var startVol = Math.min(v.volume || 0, targetVolume);
       rampTimer = setInterval(function () {
         step++;
         var t = step / steps;
         var nextVol = startVol + (targetVolume - startVol) * t;
-        try {
-          v.volume = Math.max(0, Math.min(1, nextVol));
-        } catch (e) {}
+        applyMediaVolume(v, nextVol);
         if (step >= steps) {
           clearInterval(rampTimer);
           rampTimer = null;
           isRamping = false;
+          applyMediaVolume(v, targetVolume);
         }
-      }, 18);
+      }, 35);
     } catch (e) {
       isRamping = false;
+      applyMediaVolume(v, targetVolume);
     }
   }
 
@@ -398,28 +419,16 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     if (!v || isRamping) return;
     try {
       if (targetVolume <= 0.001) {
-        if (!v.muted) v.muted = true;
-        if (v.volume !== 0) v.volume = 0;
+        if (!v.muted || Math.abs(v.volume) > 0.001) {
+          applyMediaVolume(v, 0);
+        }
         return;
       }
-      var inTransition = Date.now() < transitionGuardUntil;
       if (v.muted) {
         v.muted = false;
-        if (inTransition) {
-          v.volume = 0;
-          smoothRampVolume(v);
-        } else {
-          v.volume = targetVolume;
-        }
-        return;
       }
-      if (Math.abs(v.volume - targetVolume) > 0.01) {
-        if (inTransition && v.volume > targetVolume + 0.05) {
-          v.volume = 0;
-          smoothRampVolume(v);
-        } else {
-          v.volume = targetVolume;
-        }
+      if (Math.abs(v.volume - targetVolume) > 0.012) {
+        applyMediaVolume(v, targetVolume);
       }
     } catch (e) {}
   }
@@ -453,9 +462,8 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       logFb("<video> error code=" + code + " msg=" + msg);
     });
     v.addEventListener("volumechange", function () {
-      if (!isRamping && Math.abs(v.volume - targetVolume) > 0.01) {
-        v.muted = (targetVolume <= 0.001);
-        v.volume = targetVolume;
+      if (!isRamping && Math.abs(v.volume - targetVolume) > 0.012) {
+        applyMediaVolume(v, targetVolume);
       }
     });
     v.addEventListener("ended", function () {
@@ -505,11 +513,15 @@ const FALLBACK_BRIDGE_JS: &str = r##"
 
   window.freqPlayer = {
     loadVideo: function (videoId, volumePct) {
-      targetVolume = Math.max(0, Math.min(1, Number(volumePct) / 100.0));
-      transitionGuardUntil = Date.now() + 3000;
+      var pct = Math.max(0, Math.min(100, Math.round(Number(volumePct))));
+      targetVolume = pct / 100.0;
+      transitionRampUntil = Date.now() + 1400;
       expectedVideoId = String(videoId || "").trim();
       endedSentForVid = "";
-      try { localStorage.setItem("freq_target_vol", String(targetVolume)); } catch (e) {}
+      try {
+        localStorage.setItem("freq_target_vol", String(targetVolume));
+        localStorage.setItem("freq_vol_pct", String(pct));
+      } catch (e) {}
       if (videoId) {
         var volInt = Math.round(targetVolume * 100);
         window.location.href = "https://music.youtube.com/watch?v=" + encodeURIComponent(videoId) + "#freq_vol=" + volInt;
@@ -541,15 +553,18 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       }
     },
     setVolume: function (volumePct) {
-      targetVolume = Math.max(0, Math.min(1, Number(volumePct) / 100.0));
+      var pct = Math.max(0, Math.min(100, Math.round(Number(volumePct))));
+      targetVolume = pct / 100.0;
       transitionGuardUntil = 0;
-      try { localStorage.setItem("freq_target_vol", String(targetVolume)); } catch (e) {}
+      try {
+        localStorage.setItem("freq_target_vol", String(targetVolume));
+        localStorage.setItem("freq_vol_pct", String(pct));
+      } catch (e) {}
       var v = getVideo();
       if (v) {
         isRamping = false;
         if (rampTimer) { clearInterval(rampTimer); rampTimer = null; }
-        v.muted = (targetVolume <= 0.001);
-        v.volume = targetVolume;
+        applyMediaVolume(v, targetVolume);
       }
     }
   };

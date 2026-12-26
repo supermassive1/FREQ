@@ -25,7 +25,7 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.16"
+            $ver = "0.4.17"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
@@ -68,8 +68,7 @@ jobs:
           cache-on-failure: true
 
       - name: Install Tauri CLI v2
-        uses: taiki-e/install-action@cargo-binstall
-      - run: cargo binstall tauri-cli --version "^2" -y
+        uses: taiki-e/install-action@tauri-cli
 
       - name: Build FREQ (Tauri v2 release + MSI/NSIS installers)
         working-directory: src-tauri
@@ -84,13 +83,6 @@ jobs:
           if (Test-Path "CHANGELOG.md") { $filesToZip += "CHANGELOG.md" }
           Compress-Archive -Path $filesToZip -DestinationPath $zipName -Force
           echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
-
-      - name: Upload freq.exe artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: freq-v${{ steps.meta.outputs.version }}-windows-x64
-          path: src-tauri/target/release/freq.exe
-          if-no-files-found: error
 
       - name: Publish GitHub Release (Portable ZIP, MSI, Setup.exe, Changelog & Auto-Updater Binary)
         uses: softprops/action-gh-release@v2

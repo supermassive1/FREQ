@@ -1610,7 +1610,7 @@
 
       // Check GitHub Releases for updates on startup and every 30 minutes
       setTimeout(() => invoke("check_for_updates", { manual: false }), 2500);
-      setInterval(() => invoke("check_for_updates", { manual: false }), 30 * 60 * 1000);
+      setInterval(() => invoke("check_for_updates", { manual: false }), 60 * 1000);
     }
   }
 
