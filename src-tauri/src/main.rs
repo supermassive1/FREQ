@@ -3,6 +3,7 @@
 mod api;
 mod logger;
 mod lyrics;
+mod media_keys;
 mod platform;
 mod player;
 mod provider;
@@ -255,6 +256,7 @@ struct BackendState {
     scrobbled_this_track: bool,
     shuffle: bool,
     repeat_one: bool,
+    pre_mute_volume: f32,
     status: String,
     lyrics_cache: HashMap<String, (bool, Vec<(f32, String)>)>,
     lyrics_is_synced: bool,
@@ -1579,10 +1581,139 @@ fn seek_to(app: AppHandle, state: State<'_, SharedState>, sec: f32) -> Result<()
 #[tauri::command]
 fn set_volume(state: State<'_, SharedState>, volume: f32) -> Result<(), String> {
     let mut guard = state.lock().map_err(|e| e.to_string())?;
-    guard.store.volume = volume.clamp(0.0, 1.0);
-    let vol = guard.store.volume;
+    let vol = volume.clamp(0.0, 1.0);
+    guard.store.volume = vol;
+    if vol > 0.01 {
+        guard.pre_mute_volume = vol;
+    }
     guard.player.set_volume(vol);
     let _ = guard.store.save();
+    Ok(())
+}
+
+fn toggle_play_pause_internal(app: AppHandle, state: SharedState) {
+    let need_select = {
+        let mut guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let track = guard.current_track();
+        guard.is_playing = !guard.is_playing;
+        if guard.is_playing {
+            if !track.video_id.trim().is_empty() {
+                guard.player.play();
+                guard.status = format!("Playing: {} — {}", track.artist, track.title);
+                None
+            } else {
+                guard.is_playing = false;
+                Some(guard.current_idx)
+            }
+        } else {
+            guard.player.pause();
+            guard.status = "Paused".to_string();
+            None
+        }
+    };
+    if let Some(idx) = need_select {
+        select_track_internal(app, state, idx);
+    } else {
+        emit_snapshot(&app, &state);
+    }
+}
+
+fn pause_playback_internal(app: AppHandle, state: SharedState) {
+    if let Ok(mut guard) = state.lock() {
+        guard.is_playing = false;
+        guard.player.pause();
+        guard.status = "Paused".to_string();
+    }
+    emit_snapshot(&app, &state);
+}
+
+fn next_track_internal(app: AppHandle, state: SharedState) {
+    let next_idx = {
+        let mut guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if guard.tracks.is_empty() {
+            return;
+        }
+        if guard.repeat_one {
+            guard.position_sec = 0.0;
+            guard.listened_sec = 0.0;
+            guard.scrobbled_this_track = false;
+            guard.is_playing = true;
+            guard.player.seek_to(0.0);
+            guard.player.play();
+            None
+        } else if guard.shuffle {
+            Some((guard.current_idx + 2) % guard.tracks.len())
+        } else {
+            Some((guard.current_idx + 1) % guard.tracks.len())
+        }
+    };
+    if let Some(idx) = next_idx {
+        select_track_internal(app, state, idx);
+    } else {
+        emit_snapshot(&app, &state);
+    }
+}
+
+fn prev_track_internal(app: AppHandle, state: SharedState) {
+    let prev_idx = {
+        let guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if guard.tracks.is_empty() {
+            return;
+        }
+        if guard.current_idx == 0 {
+            guard.tracks.len() - 1
+        } else {
+            guard.current_idx - 1
+        }
+    };
+    select_track_internal(app, state, prev_idx);
+}
+
+fn adjust_volume_internal(app: AppHandle, state: SharedState, delta: f32) {
+    if let Ok(mut guard) = state.lock() {
+        let next = ((guard.store.volume + delta) * 100.0).round() / 100.0;
+        let clamped = next.clamp(0.0, 1.0);
+        guard.store.volume = clamped;
+        if clamped > 0.01 {
+            guard.pre_mute_volume = clamped;
+        }
+        guard.player.set_volume(clamped);
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+}
+
+fn toggle_mute_internal(app: AppHandle, state: SharedState) {
+    if let Ok(mut guard) = state.lock() {
+        let next = if guard.store.volume > 0.005 {
+            guard.pre_mute_volume = guard.store.volume;
+            0.0
+        } else {
+            if guard.pre_mute_volume > 0.01 {
+                guard.pre_mute_volume
+            } else {
+                0.75
+            }
+        };
+        guard.store.volume = next;
+        guard.player.set_volume(next);
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+}
+
+#[tauri::command]
+fn toggle_mute(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    toggle_mute_internal(app, state.inner().clone());
     Ok(())
 }
 
@@ -1969,6 +2100,7 @@ fn main() {
         scrobbled_this_track: false,
         shuffle: false,
         repeat_one: false,
+        pre_mute_volume: if store.volume > 0.01 { store.volume } else { 0.75 },
         status: initial_status,
         lyrics_cache: HashMap::new(),
         lyrics_is_synced: false,
@@ -2117,6 +2249,39 @@ fn main() {
                 }
             });
 
+            let media_rx = media_keys::spawn_listener();
+            let app_for_keys = app.handle().clone();
+            let state_for_keys = Arc::clone(&state_for_events);
+            let _ = thread::Builder::new()
+                .name("media-keys-dispatch".to_string())
+                .spawn(move || {
+                    while let Ok(action) = media_rx.recv() {
+                        match action {
+                            media_keys::MediaKeyAction::PlayPause => {
+                                toggle_play_pause_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
+                            }
+                            media_keys::MediaKeyAction::Stop => {
+                                pause_playback_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
+                            }
+                            media_keys::MediaKeyAction::NextTrack => {
+                                next_track_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
+                            }
+                            media_keys::MediaKeyAction::PrevTrack => {
+                                prev_track_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
+                            }
+                            media_keys::MediaKeyAction::VolumeUp => {
+                                adjust_volume_internal(app_for_keys.clone(), Arc::clone(&state_for_keys), 0.05);
+                            }
+                            media_keys::MediaKeyAction::VolumeDown => {
+                                adjust_volume_internal(app_for_keys.clone(), Arc::clone(&state_for_keys), -0.05);
+                            }
+                            media_keys::MediaKeyAction::VolumeMute => {
+                                toggle_mute_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
+                            }
+                        }
+                    }
+                });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2149,7 +2314,8 @@ fn main() {
             search_dropdown,
             get_track_comments,
             save_taste_seeds,
-            dismiss_release_notes
+            dismiss_release_notes,
+            toggle_mute
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");

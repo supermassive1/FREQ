@@ -319,6 +319,15 @@
     if (volPctEl) {
       volPctEl.textContent = `${Math.round(volVal * 100)}%`;
     }
+    const muteBtn = $("btn-mute");
+    const volIcon = $("vol-icon");
+    if (muteBtn && volIcon) {
+      const isMuted = volVal <= 0.005;
+      muteBtn.classList.toggle("muted", isMuted);
+      volIcon.innerHTML = isMuted
+        ? `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>`
+        : `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>`;
+    }
     $("btn-shuffle").classList.toggle("active", !!state.shuffle);
     $("btn-repeat").classList.toggle("active", !!state.repeat_one);
     $("btn-lyrics-stage").classList.toggle("active", stageOpen);
@@ -1300,7 +1309,7 @@
           <h2 style="margin:0">What's New in FREQ</h2>
           <div class="rn-header-meta">
             <span class="rn-badge">${esc(upgradeLabel)}</span>
-            <span style="font-size:12px;color:var(--text-muted)">Transparent changelog of new features &amp; fixes</span>
+            <span style="font-size:12px;color:var(--text-muted)">Here's what's new and improved in this update</span>
           </div>
         </div>
         <button class="icon-btn" id="rn-close-x" aria-label="Close">✕</button>
@@ -1310,15 +1319,26 @@
         <button class="btn-primary" id="rn-got-it">Got It</button>
       </div>
     `;
-    $("modal-backdrop").classList.remove("hidden");
+    const backdrop = $("modal-backdrop");
+    backdrop.classList.remove("hidden");
 
+    const onBackdropClick = (e) => {
+      if (e.target === backdrop) closeFn();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") closeFn();
+    };
     const closeFn = () => {
+      backdrop.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onKeyDown);
       card.style.maxWidth = "";
-      closeModal();
-      if (markSeenOnClose && rn.should_prompt) {
-        invoke("dismiss_release_notes");
+      backdrop.classList.add("hidden");
+      if (markSeenOnClose && rn.should_prompt && invoke) {
+        Promise.resolve(invoke("dismiss_release_notes")).catch(() => {});
       }
     };
+    backdrop.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onKeyDown);
     $("rn-close-x").onclick = closeFn;
     $("rn-got-it").onclick = closeFn;
   }
@@ -1610,6 +1630,7 @@
     $("mini-now-playing").onclick = () => openLyricsStage();
 
 
+    $("btn-mute")?.addEventListener("click", () => invoke("toggle_mute"));
     const volSlider = $("vol-slider");
     volSlider.addEventListener("pointerdown", () => { isDraggingVolume = true; });
     volSlider.addEventListener("pointerup", () => { isDraggingVolume = false; });
@@ -1640,6 +1661,7 @@
     window.addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT") return;
       if (e.code === "Space") { e.preventDefault(); invoke("toggle_play_pause"); }
+      else if (e.key === "m" || e.key === "M") { e.preventDefault(); invoke("toggle_mute"); }
       else if (e.key === "/") { e.preventDefault(); $("search-input").focus(); }
       else if (e.key === "Escape") {
         if (!$("modal-backdrop").classList.contains("hidden")) $("modal-backdrop").classList.add("hidden");

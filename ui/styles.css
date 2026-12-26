@@ -1989,3 +1989,13 @@ body[data-theme="AppleMusic"] .lyrics-stage {
   background: var(--bg-hover);
   color: var(--text);
 }
+
+.mute-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex-shrink: 0;
+}
+.mute-btn.muted {
+  color: var(--accent);
+}
