@@ -18,6 +18,12 @@
   let launcherOpen = false;
   let launcherResolved = false;
   let updateDismissed = false;
+  let lastSeenTrackVid = "";
+  let nowPlayingGlow = false;
+  let commentsCache = {};
+  let searchTimer = null;
+  let lastSearchResult = null;
+  const STARTER_GENRES = ["Metalcore", "Hip-Hop", "Synthwave", "Indie Rock", "Electronic", "Lo-Fi", "Hard Rock", "Pop", "Jazz", "R&B", "Classic Rock", "Ambient"];
   let lastActiveLyricIdx = -1;
   let toastTimer = null;
   let lastStageFrameMs = 0; // Hard 60 FPS cap (>= 16.6ms)
@@ -191,6 +197,21 @@
     if (!state) return;
     document.body.dataset.theme = state.theme_mode || "Ambient";
     $("app-version").textContent = `v${state.version}`;
+    const curT = currentTrack();
+    const curVidNow = curT?.video_id || "";
+    if (curVidNow && curVidNow !== lastSeenTrackVid) {
+      if (lastSeenTrackVid !== "" && activeTab !== "nowplaying") {
+        nowPlayingGlow = true;
+      }
+      lastSeenTrackVid = curVidNow;
+    }
+    if (activeTab === "nowplaying") {
+      nowPlayingGlow = false;
+    }
+    const npNavBtn = document.querySelector('.nav-item[data-tab="nowplaying"]');
+    if (npNavBtn) {
+      npNavBtn.classList.toggle("np-glow", nowPlayingGlow && activeTab !== "nowplaying");
+    }
 
     const fullyConnected = state.signed_in && state.yt_session_connected;
     const dot = $("status-dot");
@@ -356,6 +377,46 @@
       `;
     }
 
+    // Discovered for You (Live similar-genre tracks seeded by recent listening history)
+    if (h.discovered_for_you && h.discovered_for_you.length) {
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">SIMILAR TO YOUR RECENT LISTENING</div>
+              <h2 class="shelf-title sm">Discovered for You</h2>
+            </div>
+          </div>
+          <div class="card-row">
+            ${h.discovered_for_you.map((t, i) => renderCard(
+              { thumb: t.thumbnail_url, title: t.title, sub: `Song • ${cleanArtist(t.artist)}` },
+              { active: curVid && t.video_id === curVid, attrs: `data-play-disc="${i}"` }
+            )).join("")}
+          </div>
+        </section>
+      `;
+    }
+
+    // Live Community Playlists (seeded by your searches, history & taste profile)
+    if (h.community_playlists_live && h.community_playlists_live.length) {
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">CURATED FROM YOUTUBE COMMUNITY</div>
+              <h2 class="shelf-title sm">Community Playlists for You</h2>
+            </div>
+          </div>
+          <div class="card-row">
+            ${h.community_playlists_live.map((pl) => renderCard(
+              { thumb: pl.thumbnail_url, title: pl.title, sub: `${pl.channel} • Seeded by ${pl.seed_label}` },
+              { attrs: `data-open-pl="${esc(pl.id)}" data-open-pl-title="${esc(pl.title)}"` }
+            )).join("")}
+          </div>
+        </section>
+      `;
+    }
+
     // Your Playlists
     if (state.playlists.length) {
       html += `
@@ -488,6 +549,12 @@
         if (track) invoke("play_or_inject_track", { track });
       });
     });
+    main.querySelectorAll("[data-play-disc]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const track = h.discovered_for_you[Number(el.dataset.playDisc)];
+        if (track) invoke("play_or_inject_track", { track });
+      });
+    });
     main.querySelectorAll("[data-home-pl-id]").forEach((el) => {
       el.addEventListener("click", () => {
         invoke("load_playlist_tracks", {
@@ -591,9 +658,27 @@
     });
   }
 
+  async function ensureCommentsLoaded(vid) {
+    if (!vid || commentsCache[vid]) return;
+    commentsCache[vid] = { loading: true, error: null, items: [] };
+    if (activeTab === "nowplaying") renderNowPlaying();
+    try {
+      const items = await invoke("get_track_comments", { videoId: vid });
+      commentsCache[vid] = { loading: false, error: null, items: items || [] };
+    } catch (err) {
+      commentsCache[vid] = { loading: false, error: String(err), items: [] };
+    }
+    if (activeTab === "nowplaying") renderNowPlaying();
+  }
+
   function renderNowPlaying() {
     const main = $("main-view");
     const t = currentTrack();
+    const vid = t?.video_id || "";
+    if (vid && state.signed_in && !commentsCache[vid]) {
+      ensureCommentsLoaded(vid);
+    }
+    const cState = vid ? commentsCache[vid] : null;
     const len = state.tracks.length;
     const upNext = [];
     for (let i = 1; i < Math.min(len, 16); i++) {
@@ -608,31 +693,86 @@
         </div>
         <button class="more-btn" id="btn-np-stage">Open Lyrics Stage</button>
       </div>
-      <div class="stats-grid" style="grid-template-columns: 1.2fr 1fr;">
-        <div class="panel-box" style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:32px">
-          <div style="width:280px;height:280px;border-radius:14px;overflow:hidden;margin-bottom:18px;box-shadow:0 16px 40px rgba(0,0,0,.5)">
+      <div class="stats-grid" style="grid-template-columns: 1.15fr 1fr; align-items: start;">
+        <div class="panel-box" style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px">
+          <div style="width:260px;height:260px;border-radius:14px;overflow:hidden;margin-bottom:18px;box-shadow:0 16px 40px rgba(0,0,0,.5)">
             ${t ? artHtml(t.thumbnail_url, t.title, false) : ""}
           </div>
-          <h2 style="font-size:22px">${esc(t?.title || "No Track")}</h2>
-          <p style="color:var(--text-muted);margin-top:4px">${esc(t ? formatTrackSub(t) : "")}</p>
+          <h2 style="font-size:22px;margin-bottom:4px">${esc(t?.title || "No Track Selected")}</h2>
+          <p style="color:var(--text-muted);font-size:14px">${esc(t ? formatTrackSub(t) : "")}</p>
+          ${t ? `
+            <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;justify-content:center">
+              <button class="btn-secondary" id="np-like">👍 Like</button>
+              <button class="btn-secondary" id="np-dislike">👎 Dislike</button>
+              <button class="btn-secondary" id="np-add-pl">+ Add to Playlist</button>
+              <button class="btn-secondary" id="np-similar">✨ Similar Mix</button>
+            </div>
+          ` : ""}
         </div>
         <div class="panel-box">
           <h3 style="margin-bottom:12px">Up Next</h3>
-          <div class="track-list">
+          <div class="track-list" style="max-height:360px;overflow-y:auto">
             ${upNext.map(({ idx, t: item }) => `
               <div class="track-row" data-idx="${idx}">
                 <div class="track-thumb">${artHtml(item.thumbnail_url, item.title, false)}</div>
                 <div class="track-info">
                   <div class="track-title">${esc(item.title)}</div>
-                  <div class="track-sub">${esc(item.artist)}</div>
+                  <div class="track-sub">${esc(cleanArtist(item.artist))}</div>
                 </div>
               </div>
             `).join("")}
           </div>
         </div>
       </div>
+
+      <div class="panel-box" style="margin-top:20px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+          <div>
+            <div class="shelf-kicker">YOUTUBE COMMUNITY</div>
+            <h3 style="margin-top:2px">Comments</h3>
+          </div>
+          ${vid ? `<button class="btn-secondary" id="np-reload-comments" style="font-size:12px;padding:6px 12px">Refresh Comments</button>` : ""}
+        </div>
+        ${!vid ? `<p style="color:var(--text-muted);font-size:13px">Play a track to load YouTube comments.</p>`
+          : cState?.loading ? `<p style="color:var(--text-muted);font-size:13px">Loading top YouTube comments...</p>`
+          : cState?.error ? `<p style="color:var(--text-muted);font-size:13px">${esc(cState.error)}</p>`
+          : (cState?.items && cState.items.length) ? `
+            <div class="comments-list">
+              ${cState.items.map((c) => `
+                <div class="comment-item">
+                  <div class="comment-avatar">
+                    ${c.author_avatar ? `<img src="${esc(c.author_avatar)}" alt="" loading="lazy" />` : esc((c.author || "Y").slice(0, 1).toUpperCase())}
+                  </div>
+                  <div class="comment-body">
+                    <div class="comment-head">
+                      <span class="comment-author">${esc(c.author)}</span>
+                      <span class="comment-date">${esc(c.published_at)}</span>
+                      ${c.like_count ? `<span class="comment-likes">• 👍 ${c.like_count}</span>` : ""}
+                    </div>
+                    <div class="comment-text">${esc(c.text)}</div>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          ` : `<p style="color:var(--text-muted);font-size:13px">No comments found for this track.</p>`}
+      </div>
     `;
     $("btn-np-stage")?.addEventListener("click", () => openLyricsStage());
+    $("np-like")?.addEventListener("click", () => invoke("rate_track", { rating: "like" }));
+    $("np-dislike")?.addEventListener("click", () => invoke("rate_track", { rating: "dislike" }));
+    $("np-add-pl")?.addEventListener("click", () => openAddPlaylistModal());
+    $("np-similar")?.addEventListener("click", () => {
+      if (t) {
+        const artist = cleanArtist(t.artist) || t.title;
+        invoke("search_and_play", { query: `${artist} similar bands official audio`, label: `Similar to ${artist}` });
+      }
+    });
+    $("np-reload-comments")?.addEventListener("click", () => {
+      if (vid) {
+        delete commentsCache[vid];
+        ensureCommentsLoaded(vid);
+      }
+    });
     main.querySelectorAll("[data-idx]").forEach((row) => {
       row.addEventListener("click", () => invoke("select_track", { idx: Number(row.dataset.idx) }));
     });
@@ -775,7 +915,10 @@
             <input type="checkbox" id="settings-remember-plat" ${state.remember_platform ? "checked" : ""} />
             <span>Remember my platform choice on startup</span>
           </label>
-          <button id="settings-open-launcher" class="btn-secondary">Open Platform Launcher</button>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button id="settings-open-launcher" class="btn-secondary">Open Platform Launcher</button>
+            <button id="settings-tune-buffet" class="btn-secondary">Tune My Music Buffet</button>
+          </div>
         </div>
 
         <div class="panel-box">
@@ -825,6 +968,9 @@
     });
     $("settings-open-launcher")?.addEventListener("click", () => {
       openLauncher();
+    });
+    $("settings-tune-buffet")?.addEventListener("click", () => {
+      openTasteModal();
     });
     $("settings-check-updates")?.addEventListener("click", () => {
       updateDismissed = false;
@@ -1144,14 +1290,137 @@
     $("btn-account").onclick = () => openAccountModal();
     $("btn-sync-sidebar").onclick = () => state?.signed_in ? invoke("bootstrap_profile") : openAccountModal();
 
+    function openTasteModal() {
+      const selected = new Set((state?.taste_seeds || []).map((s) => s.toLowerCase()));
+      const chipsEl = $("taste-genre-chips");
+      chipsEl.innerHTML = STARTER_GENRES.map((g) => `
+        <button type="button" class="mood-chip ${selected.has(g.toLowerCase()) ? "active" : ""}" data-taste-chip="${esc(g)}">${esc(g)}</button>
+      `).join("");
+      chipsEl.querySelectorAll("[data-taste-chip]").forEach((btn) => {
+        btn.onclick = () => btn.classList.toggle("active");
+      });
+      $("modal-taste").classList.remove("hidden");
+    }
+
+    $("btn-save-taste").onclick = () => {
+      const chosen = [];
+      $("taste-genre-chips").querySelectorAll(".mood-chip.active").forEach((b) => chosen.push(b.dataset.tasteChip));
+      const custom = ($("taste-custom-input").value || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const seeds = [...new Set([...chosen, ...custom])];
+      $("modal-taste").classList.add("hidden");
+      invoke("save_taste_seeds", { seeds });
+      showToast("Building your personalized music buffet...", false);
+    };
+
+    function hideSearchDropdown() {
+      $("search-dropdown").classList.add("hidden");
+    }
+
+    function renderSearchDropdown(res, loading = false) {
+      const dd = $("search-dropdown");
+      if (loading) {
+        dd.innerHTML = `<div class="sd-empty">Searching YouTube Music...</div>`;
+        dd.classList.remove("hidden");
+        return;
+      }
+      if (!res || (!res.artists.length && !res.tracks.length)) {
+        dd.innerHTML = `<div class="sd-empty">No results found.</div>`;
+        dd.classList.remove("hidden");
+        return;
+      }
+      lastSearchResult = res;
+      let html = "";
+      if (res.artists.length) {
+        html += `<div class="sd-section-label">Artists</div>`;
+        html += res.artists.map((a, i) => `
+          <button type="button" class="sd-row" data-sd-artist="${i}">
+            <div class="sd-thumb round">${artHtml(a.thumbnail_url, a.name, true)}</div>
+            <div class="sd-meta">
+              <div class="sd-title">${esc(a.name)}</div>
+              <div class="sd-sub">Artist • Click to play top mix</div>
+            </div>
+          </button>
+        `).join("");
+      }
+      if (res.tracks.length) {
+        html += `<div class="sd-section-label">Most Popular Songs</div>`;
+        html += res.tracks.map((item, i) => `
+          <button type="button" class="sd-row" data-sd-track="${i}">
+            <div class="sd-thumb">${artHtml(item.track.thumbnail_url, item.track.title, false)}</div>
+            <div class="sd-meta">
+              <div class="sd-title">${esc(item.track.title)}</div>
+              <div class="sd-sub">${esc(cleanArtist(item.track.artist))}</div>
+            </div>
+            ${item.view_label ? `<span class="sd-badge">${esc(item.view_label)}</span>` : ""}
+          </button>
+        `).join("");
+      }
+      dd.innerHTML = html;
+      dd.classList.remove("hidden");
+
+      dd.querySelectorAll("[data-sd-artist]").forEach((btn) => {
+        btn.onclick = () => {
+          const a = lastSearchResult.artists[Number(btn.dataset.sdArtist)];
+          if (a) {
+            hideSearchDropdown();
+            invoke("search_and_play", { query: `${a.name} official audio`, label: `Artist: ${a.name}` });
+            activeTab = "nowplaying";
+            renderAll();
+          }
+        };
+      });
+      dd.querySelectorAll("[data-sd-track]").forEach((btn) => {
+        btn.onclick = () => {
+          const item = lastSearchResult.tracks[Number(btn.dataset.sdTrack)];
+          if (item) {
+            hideSearchDropdown();
+            invoke("play_or_inject_track", { track: item.track });
+          }
+        };
+      });
+    }
+
+    async function runSearchDropdown(q) {
+      if (!q || q.length < 2) {
+        hideSearchDropdown();
+        return;
+      }
+      if (!state?.signed_in) {
+        showToast("Sign in to YouTube Music to search.", true);
+        return;
+      }
+      renderSearchDropdown(null, true);
+      try {
+        const res = await invoke("search_dropdown", { query: q });
+        renderSearchDropdown(res, false);
+      } catch (err) {
+        $("search-dropdown").innerHTML = `<div class="sd-empty">${esc(String(err))}</div>`;
+      }
+    }
+
+    $("search-input").addEventListener("input", (e) => {
+      const q = e.target.value.trim();
+      if (searchTimer) clearTimeout(searchTimer);
+      if (q.length < 2) {
+        hideSearchDropdown();
+        return;
+      }
+      searchTimer = setTimeout(() => runSearchDropdown(q), 380);
+    });
+
     $("search-form").onsubmit = (e) => {
       e.preventDefault();
+      if (searchTimer) clearTimeout(searchTimer);
       const q = $("search-input").value.trim();
       if (!q) return;
-      invoke("search_and_play", { query: `${q} official audio`, label: `Search: ${q}` });
-      activeTab = "home";
-      renderAll();
+      runSearchDropdown(q);
     };
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".search-wrap")) {
+        hideSearchDropdown();
+      }
+    });
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.onclick = () => { activeTab = btn.dataset.tab; renderAll(); };
@@ -1228,6 +1497,9 @@
         openLauncher();
       } else if (state.signed_in) {
         invoke("bootstrap_profile");
+        if (!state.taste_onboarding_done && (!state.scrobbles || state.scrobbles.length === 0) && (!state.taste_seeds || state.taste_seeds.length === 0)) {
+          setTimeout(() => openTasteModal(), 900);
+        }
       } else if (!state.onboarding_dismissed) {
         openAccountModal();
       }

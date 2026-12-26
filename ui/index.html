@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FREQ v0.4.6</title>
+  <title>FREQ v0.4.8</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-theme="Ambient">
@@ -30,19 +30,22 @@
             <svg viewBox="0 0 24 24" width="12" height="12" fill="#fff"><polygon points="8,5 19,12 8,19"></polygon></svg>
           </span>
           <span class="brand-name">FREQ</span>
-          <span class="brand-ver" id="app-version">v0.4.6</span>
+          <span class="brand-ver" id="app-version">v0.4.8</span>
         </div>
       </div>
 
       <!-- CENTERED SEARCH BAR -->
       <div class="top-center">
-        <form id="search-form" class="search-pill" role="search">
-          <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round">
-            <circle cx="11" cy="11" r="7"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input id="search-input" type="search" placeholder="Search songs, albums, artists, podcasts..." aria-label="Search songs, albums, artists, podcasts" autocomplete="off" />
-        </form>
+        <div class="search-wrap">
+          <form id="search-form" class="search-pill" role="search">
+            <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="search-input" type="search" placeholder="Search songs, albums, artists, podcasts..." aria-label="Search songs, albums, artists, podcasts" autocomplete="off" />
+          </form>
+          <div id="search-dropdown" class="search-dropdown hidden" role="listbox" aria-label="Search results"></div>
+        </div>
       </div>
 
       <!-- TOP RIGHT: REFRESH + STATUS DOT + ACCOUNT PROFILE -->
@@ -215,7 +218,7 @@
             <svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><polygon points="8,5 19,12 8,19"></polygon></svg>
           </span>
           <span class="launcher-title">FREQ</span>
-          <span class="launcher-ver" id="launcher-version">v0.4.6</span>
+          <span class="launcher-ver" id="launcher-version">v0.4.8</span>
         </div>
         <p class="launcher-sub">Choose your streaming platform to launch</p>
       </div>
@@ -237,6 +240,25 @@
   <!-- MODALS -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
     <div id="modal-card" class="modal-card" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div id="modal-taste" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tune Your Buffet">
+    <div class="modal-card" style="max-width:560px">
+      <div class="modal-header">
+        <h2>Tune Your Music Buffet</h2>
+        <button class="icon-btn" data-close-modal="modal-taste">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">Pick a few genres or type favorite bands so FREQ can pull YouTube community playlists and similar artists right away.</p>
+        <div id="taste-genre-chips" class="chip-row" style="margin-bottom:14px"></div>
+        <label class="field-label" for="taste-custom-input">Favorite Bands / Artists (comma-separated)</label>
+        <input id="taste-custom-input" class="text-input" placeholder="e.g. Structures, Emmure, The Midnight, Deftones..." />
+        <div class="modal-actions" style="margin-top:16px">
+          <button id="btn-save-taste" class="btn-primary">Build My Buffet</button>
+          <button class="btn-secondary" data-close-modal="modal-taste">Skip for Now</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- TOAST -->

@@ -127,6 +127,32 @@ fn default_true() -> bool {
     true
 }
 
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHistoryEntry {
+    pub query: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CachedCommunityPlaylist {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub thumbnail_url: String,
+    pub seed_label: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CachedBuffet {
+    #[serde(default)]
+    pub updated_at: u64,
+    #[serde(default)]
+    pub community_playlists: Vec<CachedCommunityPlaylist>,
+    #[serde(default)]
+    pub discovered_tracks: Vec<TrackItem>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FreqProfileStore {
     pub default_platform: Option<Platform>,
@@ -161,6 +187,18 @@ pub struct FreqProfileStore {
     pub scrobbles: Vec<ScrobbleEntry>,
     pub artist_counts: HashMap<String, u64>,
     pub genre_counts: HashMap<String, u64>,
+    #[serde(default)]
+    pub search_history: Vec<SearchHistoryEntry>,
+    #[serde(default)]
+    pub taste_seeds: Vec<String>,
+    #[serde(default)]
+    pub disliked_video_ids: Vec<String>,
+    #[serde(default)]
+    pub suppressed_artists: Vec<String>,
+    #[serde(default)]
+    pub cached_buffet: CachedBuffet,
+    #[serde(default)]
+    pub taste_onboarding_done: bool,
 }
 
 impl Default for FreqProfileStore {
@@ -187,6 +225,12 @@ impl Default for FreqProfileStore {
             scrobbles: Vec::new(),
             artist_counts: HashMap::new(),
             genre_counts: HashMap::new(),
+            search_history: Vec::new(),
+            taste_seeds: Vec::new(),
+            disliked_video_ids: Vec::new(),
+            suppressed_artists: Vec::new(),
+            cached_buffet: CachedBuffet::default(),
+            taste_onboarding_done: false,
         }
     }
 }
@@ -259,5 +303,35 @@ impl FreqProfileStore {
         });
 
         self.save()
+    }
+
+    pub fn record_search(&mut self, query: &str, now_unix: u64) {
+        let q = query.trim();
+        if q.len() < 2 {
+            return;
+        }
+        self.search_history.retain(|e| !e.query.eq_ignore_ascii_case(q));
+        self.search_history.push(SearchHistoryEntry {
+            query: q.to_string(),
+            timestamp: now_unix,
+        });
+        if self.search_history.len() > 60 {
+            let drain_n = self.search_history.len() - 60;
+            self.search_history.drain(0..drain_n);
+        }
+    }
+
+    pub fn record_dislike(&mut self, video_id: &str, artist: &str) {
+        let vid = video_id.trim();
+        if !vid.is_empty() && !self.disliked_video_ids.iter().any(|x| x.eq_ignore_ascii_case(vid)) {
+            self.disliked_video_ids.push(vid.to_string());
+        }
+        let a = artist.trim();
+        if !a.is_empty() && !a.eq_ignore_ascii_case("YouTube Music") {
+            let count = self.disliked_video_ids.len();
+            if count > 200 {
+                self.disliked_video_ids.drain(0..(count - 200));
+            }
+        }
     }
 }

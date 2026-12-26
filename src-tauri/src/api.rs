@@ -891,3 +891,334 @@ pub fn fetch_channel_tracks(token: &str, channel_id: &str, channel_name: &str) -
     }
     fetch_suggested_music(token, &format!("{} official audio", channel_name))
 }
+
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchArtistResult {
+    pub channel_id: String,
+    pub name: String,
+    pub thumbnail_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RankedTrackResult {
+    pub track: TrackItem,
+    pub view_count: u64,
+    pub view_label: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchDropdownResult {
+    pub query: String,
+    pub artists: Vec<SearchArtistResult>,
+    pub tracks: Vec<RankedTrackResult>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct VideoComment {
+    pub author: String,
+    pub author_avatar: String,
+    pub text: String,
+    pub like_count: u64,
+    pub published_at: String,
+}
+
+fn format_compact_views(n: u64) -> String {
+    if n >= 1_000_000_000 {
+        format!("{:.1}B views", n as f64 / 1_000_000_000.0)
+    } else if n >= 1_000_000 {
+        format!("{:.1}M views", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}K views", n as f64 / 1_000.0)
+    } else if n > 0 {
+        format!("{n} views")
+    } else {
+        String::new()
+    }
+}
+
+pub fn fetch_community_playlists(
+    token: &str,
+    query: &str,
+    seed_label: &str,
+) -> Result<Vec<crate::storage::CachedCommunityPlaylist>, String> {
+    let encoded = urlencoding::encode(query);
+    let url = format!(
+        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=playlist&maxResults=6&q={encoded}"
+    );
+    let resp = ureq::get(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|e| format!("Community playlist search failed: {e}"))?;
+    let val: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("Community playlist JSON error: {e}"))?;
+
+    let mut out = Vec::new();
+    if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
+        for item in items {
+            let pid = item
+                .pointer("/id/playlistId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if pid.is_empty() {
+                continue;
+            }
+            let title = decode_html_entities(
+                item.pointer("/snippet/title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Community Playlist"),
+            );
+            let channel = clean_artist_name(
+                item.pointer("/snippet/channelTitle")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("YouTube Community"),
+            );
+            let thumb = item
+                .pointer("/snippet/thumbnails/high/url")
+                .or_else(|| item.pointer("/snippet/thumbnails/medium/url"))
+                .or_else(|| item.pointer("/snippet/thumbnails/default/url"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            out.push(crate::storage::CachedCommunityPlaylist {
+                id: pid.to_string(),
+                title,
+                channel,
+                thumbnail_url: thumb,
+                seed_label: seed_label.to_string(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+pub fn search_music_ranked(token: &str, query: &str) -> Result<SearchDropdownResult, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(SearchDropdownResult {
+            query: String::new(),
+            artists: Vec::new(),
+            tracks: Vec::new(),
+        });
+    }
+    let encoded_q = urlencoding::encode(trimmed);
+    let encoded_music = urlencoding::encode(&format!("{trimmed} official audio"));
+
+    // 1. Search top matching artist channels (up to 3)
+    let mut artists: Vec<SearchArtistResult> = Vec::new();
+    let ch_url = format!(
+        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=3&q={encoded_q}"
+    );
+    if let Ok(resp) = ureq::get(&ch_url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+    {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
+                for item in items {
+                    let cid = item
+                        .pointer("/id/channelId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let name = clean_artist_name(
+                        item.pointer("/snippet/title")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(""),
+                    );
+                    if cid.is_empty() || name.is_empty() {
+                        continue;
+                    }
+                    let thumb = item
+                        .pointer("/snippet/thumbnails/medium/url")
+                        .or_else(|| item.pointer("/snippet/thumbnails/default/url"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    artists.push(SearchArtistResult {
+                        channel_id: cid.to_string(),
+                        name,
+                        thumbnail_url: thumb,
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Search top music videos (category 10 = Music)
+    let vid_url = format!(
+        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=10&q={encoded_music}"
+    );
+    let resp = ureq::get(&vid_url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|e| format!("Search failed: {e}"))?;
+    let val: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("Search JSON parse failed: {e}"))?;
+
+    let mut raw_tracks: Vec<TrackItem> = Vec::new();
+    let mut video_ids: Vec<String> = Vec::new();
+    if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
+        for item in items {
+            let vid = item
+                .pointer("/id/videoId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if vid.len() != 11 {
+                continue;
+            }
+            let title = decode_html_entities(
+                item.pointer("/snippet/title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Unknown Track"),
+            );
+            let artist = clean_artist_name(
+                item.pointer("/snippet/channelTitle")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("YouTube Music"),
+            );
+            let thumb_raw = item
+                .pointer("/snippet/thumbnails/high/url")
+                .or_else(|| item.pointer("/snippet/thumbnails/medium/url"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let thumb = upgrade_artwork_url(thumb_raw, vid);
+            video_ids.push(vid.to_string());
+            raw_tracks.push(TrackItem {
+                id: format!("yt-{vid}"),
+                video_id: vid.to_string(),
+                title,
+                artist,
+                album: String::new(),
+                genre: "YouTube Music".to_string(),
+                thumbnail_url: thumb,
+                duration_sec: 210,
+                lyrics: Vec::new(),
+            });
+        }
+    }
+
+    // 3. Batch-fetch viewCount statistics (costs only 1 quota unit!) to sort descending by popularity
+    let mut view_map: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    if !video_ids.is_empty() {
+        let ids_joined = video_ids.join(",");
+        let stats_url = format!(
+            "https://www.googleapis.com/youtube/v3/videos?part=statistics&id={ids_joined}"
+        );
+        if let Ok(sresp) = ureq::get(&stats_url)
+            .set("Authorization", &format!("Bearer {token}"))
+            .call()
+        {
+            if let Ok(sval) = sresp.into_json::<serde_json::Value>() {
+                if let Some(sitems) = sval.get("items").and_then(|v| v.as_array()) {
+                    for si in sitems {
+                        let id = si.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                        let vc = si
+                            .pointer("/statistics/viewCount")
+                            .and_then(|v| v.as_str())
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .unwrap_or(0);
+                        if !id.is_empty() {
+                            view_map.insert(id.to_string(), vc);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut ranked: Vec<RankedTrackResult> = raw_tracks
+        .into_iter()
+        .map(|track| {
+            let vc = view_map.get(&track.video_id).copied().unwrap_or(0);
+            RankedTrackResult {
+                view_label: format_compact_views(vc),
+                view_count: vc,
+                track,
+            }
+        })
+        .collect();
+
+    ranked.sort_by(|a, b| b.view_count.cmp(&a.view_count));
+
+    Ok(SearchDropdownResult {
+        query: trimmed.to_string(),
+        artists,
+        tracks: ranked,
+    })
+}
+
+pub fn fetch_video_comments(token: &str, video_id: &str) -> Result<Vec<VideoComment>, String> {
+    let vid = video_id.trim();
+    if vid.len() != 11 {
+        return Ok(Vec::new());
+    }
+    let url = format!(
+        "https://www.googleapis.com/youtube/v3/commentThreads?part=snippet&videoId={vid}&order=relevance&maxResults=15&textFormat=plainText"
+    );
+    let resp = match ureq::get(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .call()
+    {
+        Ok(r) => r,
+        Err(ureq::Error::Status(403, _)) => {
+            return Err("Comments are disabled for this track on YouTube.".to_string());
+        }
+        Err(e) => return Err(format!("Could not load YouTube comments: {e}")),
+    };
+    let val: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("Failed to parse comments JSON: {e}"))?;
+
+    let mut out = Vec::new();
+    if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
+        for item in items {
+            let sn = match item.pointer("/snippet/topLevelComment/snippet") {
+                Some(s) => s,
+                None => continue,
+            };
+            let author = sn
+                .get("authorDisplayName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("YouTube Listener")
+                .to_string();
+            let avatar = sn
+                .get("authorProfileImageUrl")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let text = sn
+                .get("textDisplay")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let like_count = sn
+                .get("likeCount")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let published_at = sn
+                .get("publishedAt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .split('T')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            if !text.is_empty() {
+                out.push(VideoComment {
+                    author,
+                    author_avatar: avatar,
+                    text,
+                    like_count,
+                    published_at,
+                });
+            }
+        }
+    }
+    Ok(out)
+}
