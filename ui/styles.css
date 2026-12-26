@@ -1565,3 +1565,89 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ================= NOW PLAYING SYMMETRIC LAYOUT ================= */
+.np-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+@media (max-width: 920px) {
+  .np-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.np-hero-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 24px;
+  min-height: 430px;
+}
+.np-art-frame {
+  width: clamp(170px, 20vw, 224px);
+  height: clamp(170px, 20vw, 224px);
+  border-radius: 14px;
+  overflow: hidden;
+  margin-bottom: 18px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  flex-shrink: 0;
+}
+.np-track-title {
+  font-size: 21px;
+  line-height: 1.25;
+  margin-bottom: 4px;
+  max-width: 100%;
+  word-break: break-word;
+}
+.np-track-sub {
+  color: var(--text-muted);
+  font-size: 13.5px;
+  max-width: 100%;
+}
+.np-actions-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 340px;
+  margin-top: 20px;
+}
+.np-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.np-queue-card {
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+  min-height: 430px;
+  max-height: 490px;
+}
+.np-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+.np-queue-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.sd-badge.album {
+  background: rgba(255, 0, 51, 0.2);
+  color: #ff6b86;
+  font-weight: 700;
+}

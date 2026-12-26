@@ -672,13 +672,19 @@
 
   async function ensureCommentsLoaded(vid) {
     if (!vid || commentsCache[vid]) return;
-    commentsCache[vid] = { loading: true, error: null, items: [] };
+    commentsCache[vid] = { loading: true, error: null, needsReauth: false, sourceNote: "", items: [] };
     if (activeTab === "nowplaying") renderNowPlaying();
     try {
-      const items = await invoke("get_track_comments", { videoId: vid });
-      commentsCache[vid] = { loading: false, error: null, items: items || [] };
+      const res = await invoke("get_track_comments", { videoId: vid });
+      commentsCache[vid] = {
+        loading: false,
+        error: res?.error || null,
+        needsReauth: !!res?.needs_reauth,
+        sourceNote: res?.source_note || "",
+        items: res?.comments || []
+      };
     } catch (err) {
-      commentsCache[vid] = { loading: false, error: String(err), items: [] };
+      commentsCache[vid] = { loading: false, error: String(err), needsReauth: false, sourceNote: "", items: [] };
     }
     if (activeTab === "nowplaying") renderNowPlaying();
   }
@@ -693,7 +699,7 @@
     const cState = vid ? commentsCache[vid] : null;
     const len = state.tracks.length;
     const upNext = [];
-    for (let i = 1; i < Math.min(len, 16); i++) {
+    for (let i = 1; i < Math.min(len, 24); i++) {
       const idx = (state.current_idx + i) % len;
       upNext.push({ idx, t: state.tracks[idx] });
     }
@@ -705,26 +711,29 @@
         </div>
         <button class="more-btn" id="btn-np-stage">Open Lyrics Stage</button>
       </div>
-      <div class="stats-grid" style="grid-template-columns: 1.15fr 1fr; align-items: start;">
-        <div class="panel-box" style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:28px">
-          <div style="width:260px;height:260px;border-radius:14px;overflow:hidden;margin-bottom:18px;box-shadow:0 16px 40px rgba(0,0,0,.5)">
+      <div class="np-grid">
+        <div class="panel-box np-hero-card">
+          <div class="np-art-frame">
             ${t ? artHtml(t.thumbnail_url, t.title, false) : ""}
           </div>
-          <h2 style="font-size:22px;margin-bottom:4px">${esc(t?.title || "No Track Selected")}</h2>
-          <p style="color:var(--text-muted);font-size:14px">${esc(t ? formatTrackSub(t) : "")}</p>
+          <h2 class="np-track-title">${esc(t?.title || "No Track Selected")}</h2>
+          <p class="np-track-sub">${esc(t ? formatTrackSub(t) : "")}</p>
           ${t ? `
-            <div style="display:flex;gap:10px;margin-top:16px;flex-wrap:wrap;justify-content:center">
-              <button class="btn-secondary" id="np-like">👍 Like</button>
-              <button class="btn-secondary" id="np-dislike">👎 Dislike</button>
-              <button class="btn-secondary" id="np-add-pl">+ Add to Playlist</button>
-              <button class="btn-secondary" id="np-similar">✨ Similar Mix</button>
+            <div class="np-actions-grid">
+              <button class="btn-secondary np-action-btn" id="np-like">👍 Like</button>
+              <button class="btn-secondary np-action-btn" id="np-dislike">👎 Dislike</button>
+              <button class="btn-secondary np-action-btn" id="np-add-pl">+ Add to Playlist</button>
+              <button class="btn-secondary np-action-btn" id="np-similar">✨ Similar Mix</button>
             </div>
           ` : ""}
         </div>
-        <div class="panel-box">
-          <h3 style="margin-bottom:12px">Up Next</h3>
-          <div class="track-list" style="max-height:360px;overflow-y:auto">
-            ${upNext.map(({ idx, t: item }) => `
+        <div class="panel-box np-queue-card">
+          <div class="np-queue-header">
+            <h3>Up Next</h3>
+            <span class="sd-badge">${upNext.length} queued</span>
+          </div>
+          <div class="track-list np-queue-list">
+            ${upNext.length ? upNext.map(({ idx, t: item }) => `
               <div class="track-row" data-idx="${idx}">
                 <div class="track-thumb">${artHtml(item.thumbnail_url, item.title, false)}</div>
                 <div class="track-info">
@@ -732,21 +741,27 @@
                   <div class="track-sub">${esc(cleanArtist(item.artist))}</div>
                 </div>
               </div>
-            `).join("")}
+            `).join("") : `<p style="color:var(--text-muted);font-size:13px">Queue is empty.</p>`}
           </div>
         </div>
       </div>
 
       <div class="panel-box" style="margin-top:20px">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:12px;flex-wrap:wrap">
           <div>
             <div class="shelf-kicker">YOUTUBE COMMUNITY</div>
-            <h3 style="margin-top:2px">Comments</h3>
+            <h3 style="margin-top:2px">Comments ${cState?.sourceNote ? `<span style="font-size:12px;font-weight:500;color:var(--text-muted);margin-left:8px">• ${esc(cState.sourceNote)}</span>` : ""}</h3>
           </div>
           ${vid ? `<button class="btn-secondary" id="np-reload-comments" style="font-size:12px;padding:6px 12px">Refresh Comments</button>` : ""}
         </div>
         ${!vid ? `<p style="color:var(--text-muted);font-size:13px">Play a track to load YouTube comments.</p>`
           : cState?.loading ? `<p style="color:var(--text-muted);font-size:13px">Loading top YouTube comments...</p>`
+          : cState?.needsReauth ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+              <p style="color:var(--text-muted);font-size:13px">${esc(cState.error)}</p>
+              <button class="btn-primary" id="np-reauth-comments" style="font-size:12.5px;padding:8px 14px">Reconnect Google Account</button>
+            </div>
+          `
           : cState?.error ? `<p style="color:var(--text-muted);font-size:13px">${esc(cState.error)}</p>`
           : (cState?.items && cState.items.length) ? `
             <div class="comments-list">
@@ -778,6 +793,10 @@
         const artist = cleanArtist(t.artist) || t.title;
         invoke("search_and_play", { query: `${artist} similar bands official audio`, label: `Similar to ${artist}` });
       }
+    });
+    $("np-reauth-comments")?.addEventListener("click", () => {
+      commentsCache = {};
+      invoke("start_google_signin");
     });
     $("np-reload-comments")?.addEventListener("click", () => {
       if (vid) {
@@ -1323,41 +1342,84 @@
         dd.classList.remove("hidden");
         return;
       }
-      if (!res || (!res.artists.length && !res.tracks.length)) {
+      const hasPlaylists = res && res.playlists && res.playlists.length > 0;
+      const hasArtists = res && res.artists && res.artists.length > 0;
+      const hasTracks = res && res.tracks && res.tracks.length > 0;
+      if (!res || (!hasPlaylists && !hasArtists && !hasTracks)) {
         dd.innerHTML = `<div class="sd-empty">No results found.</div>`;
         dd.classList.remove("hidden");
         return;
       }
       lastSearchResult = res;
-      let html = "";
-      if (res.artists.length) {
-        html += `<div class="sd-section-label">Artists</div>`;
-        html += res.artists.map((a, i) => `
-          <button type="button" class="sd-row" data-sd-artist="${i}">
-            <div class="sd-thumb round">${artHtml(a.thumbnail_url, a.name, true)}</div>
-            <div class="sd-meta">
-              <div class="sd-title">${esc(a.name)}</div>
-              <div class="sd-sub">Artist • Click to play top mix</div>
-            </div>
-          </button>
-        `).join("");
-      }
-      if (res.tracks.length) {
-        html += `<div class="sd-section-label">Most Popular Songs</div>`;
-        html += res.tracks.map((item, i) => `
-          <button type="button" class="sd-row" data-sd-track="${i}">
-            <div class="sd-thumb">${artHtml(item.track.thumbnail_url, item.track.title, false)}</div>
-            <div class="sd-meta">
-              <div class="sd-title">${esc(item.track.title)}</div>
-              <div class="sd-sub">${esc(cleanArtist(item.track.artist))}</div>
-            </div>
-            ${item.view_label ? `<span class="sd-badge">${esc(item.view_label)}</span>` : ""}
-          </button>
-        `).join("");
-      }
+
+      const renderPlaylistsSection = () => {
+        if (!hasPlaylists) return "";
+        return `
+          <div class="sd-section-label">Albums &amp; Playlists</div>
+          ${res.playlists.map((pl, i) => `
+            <button type="button" class="sd-row" data-sd-playlist="${i}">
+              <div class="sd-thumb">${artHtml(pl.thumbnail_url, pl.title, false)}</div>
+              <div class="sd-meta">
+                <div class="sd-title">${esc(pl.title)}</div>
+                <div class="sd-sub">${esc(pl.channel)} • Click to load full tracklist</div>
+              </div>
+              <span class="sd-badge ${pl.is_album_match ? "album" : ""}">${pl.is_album_match ? "Album" : "Playlist"}</span>
+            </button>
+          `).join("")}
+        `;
+      };
+
+      const renderArtistsSection = () => {
+        if (!hasArtists) return "";
+        return `
+          <div class="sd-section-label">Artists</div>
+          ${res.artists.map((a, i) => `
+            <button type="button" class="sd-row" data-sd-artist="${i}">
+              <div class="sd-thumb round">${artHtml(a.thumbnail_url, a.name, true)}</div>
+              <div class="sd-meta">
+                <div class="sd-title">${esc(a.name)}</div>
+                <div class="sd-sub">Artist • Click to play top mix</div>
+              </div>
+            </button>
+          `).join("")}
+        `;
+      };
+
+      const renderTracksSection = () => {
+        if (!hasTracks) return "";
+        return `
+          <div class="sd-section-label">Most Popular Songs</div>
+          ${res.tracks.map((item, i) => `
+            <button type="button" class="sd-row" data-sd-track="${i}">
+              <div class="sd-thumb">${artHtml(item.track.thumbnail_url, item.track.title, false)}</div>
+              <div class="sd-meta">
+                <div class="sd-title">${esc(item.track.title)}</div>
+                <div class="sd-sub">${esc(cleanArtist(item.track.artist))}</div>
+              </div>
+              ${item.view_label ? `<span class="sd-badge">${esc(item.view_label)}</span>` : ""}
+            </button>
+          `).join("")}
+        `;
+      };
+
+      let html = res.album_intent
+        ? renderPlaylistsSection() + renderTracksSection() + renderArtistsSection()
+        : renderArtistsSection() + renderPlaylistsSection() + renderTracksSection();
+
       dd.innerHTML = html;
       dd.classList.remove("hidden");
 
+      dd.querySelectorAll("[data-sd-playlist]").forEach((btn) => {
+        btn.onclick = () => {
+          const pl = lastSearchResult.playlists[Number(btn.dataset.sdPlaylist)];
+          if (pl) {
+            hideSearchDropdown();
+            invoke("load_playlist_tracks", { playlistId: pl.playlist_id, playlistTitle: pl.title });
+            activeTab = "nowplaying";
+            renderAll();
+          }
+        };
+      });
       dd.querySelectorAll("[data-sd-artist]").forEach((btn) => {
         btn.onclick = () => {
           const a = lastSearchResult.artists[Number(btn.dataset.sdArtist)];

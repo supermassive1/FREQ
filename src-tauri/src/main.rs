@@ -12,7 +12,7 @@ mod updater;
 use api::{
     add_video_to_youtube_playlist, ensure_valid_access_token, fetch_channel_tracks,
     fetch_community_playlists, fetch_liked_music, fetch_listenbrainz_fresh_releases, fetch_playlist_tracks,
-    fetch_video_comments, search_music_ranked, SearchDropdownResult, VideoComment,
+    fetch_video_comments_with_fallback, search_music_ranked, SearchDropdownResult, TrackCommentsResponse,
     fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists, now_unix_secs,
     open_folder_in_file_manager, rate_youtube_video, resolve_video_id_recursive,
     run_oauth_loopback_flow, upgrade_artwork_url, FreshRelease, SubscribedArtist,
@@ -1613,7 +1613,9 @@ fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result<Searc
     if q.len() < 2 {
         return Ok(SearchDropdownResult {
             query: q,
+            album_intent: false,
             artists: Vec::new(),
+            playlists: Vec::new(),
             tracks: Vec::new(),
         });
     }
@@ -1628,13 +1630,14 @@ fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result<Searc
 }
 
 #[tauri::command]
-fn get_track_comments(state: State<'_, SharedState>, video_id: String) -> Result<Vec<VideoComment>, String> {
-    let mut auth = {
+fn get_track_comments(state: State<'_, SharedState>, video_id: String) -> Result<TrackCommentsResponse, String> {
+    let (mut auth, artist, title) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
-        guard.store.yt_auth.clone()
+        let t = guard.current_track();
+        (guard.store.yt_auth.clone(), t.artist, t.title)
     };
     let token = ensure_valid_access_token(&mut auth)?;
-    fetch_video_comments(&token, &video_id)
+    Ok(fetch_video_comments_with_fallback(&token, &video_id, &artist, &title))
 }
 
 #[tauri::command]
