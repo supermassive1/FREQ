@@ -20,6 +20,7 @@
   let updateDismissed = false;
   let lastSeenTrackVid = "";
   let nowPlayingGlow = false;
+  let isDraggingVolume = false;
   let commentsCache = {};
   let searchTimer = null;
   let lastSearchResult = null;
@@ -304,7 +305,14 @@
       $("mini-sub").textContent = formatTrackSub(t);
     }
 
-    $("vol-slider").value = String(state.volume ?? 0.75);
+    const volVal = state.volume ?? 0.75;
+    if (!isDraggingVolume) {
+      $("vol-slider").value = String(volVal);
+    }
+    const volPctEl = $("vol-pct");
+    if (volPctEl) {
+      volPctEl.textContent = `${Math.round(volVal * 100)}%`;
+    }
     $("btn-shuffle").classList.toggle("active", !!state.shuffle);
     $("btn-repeat").classList.toggle("active", !!state.repeat_one);
     $("btn-lyrics-stage").classList.toggle("active", stageOpen);
@@ -1512,7 +1520,17 @@
     $("mini-now-playing").onclick = () => openLyricsStage();
 
 
-    $("vol-slider").oninput = (e) => invoke("set_volume", { volume: Number(e.target.value) });
+    const volSlider = $("vol-slider");
+    volSlider.addEventListener("pointerdown", () => { isDraggingVolume = true; });
+    volSlider.addEventListener("pointerup", () => { isDraggingVolume = false; });
+    volSlider.addEventListener("change", () => { isDraggingVolume = false; });
+    volSlider.oninput = (e) => {
+      const val = Number(e.target.value);
+      if (state) state.volume = val;
+      const pctEl = $("vol-pct");
+      if (pctEl) pctEl.textContent = `${Math.round(val * 100)}%`;
+      invoke("set_volume", { volume: val });
+    };
 
     $("scrub-bar").onclick = (e) => {
       const t = currentTrack();

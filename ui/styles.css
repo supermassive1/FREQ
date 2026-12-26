@@ -1898,3 +1898,14 @@ body[data-theme="AppleMusic"] .lyrics-stage {
   top: 62px;
   bottom: 0;
 }
+
+/* ================= VOLUME PERCENTAGE INDICATOR ================= */
+.vol-pct {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+  user-select: none;
+}

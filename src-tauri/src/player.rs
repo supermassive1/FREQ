@@ -89,6 +89,8 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
 
     var pendingVolume = readInitialVolume();
     var progressTimer = null;
+    var endedSentForVid = "";
+    var transitionGuardUntil = Date.now() + 3000;
 
     function applyVolume() {
       if (player && playerReady && player.setVolume) {
@@ -111,10 +113,16 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
           var st = player.getPlayerState();
           var cur = player.getCurrentTime ? player.getCurrentTime() : 0;
           var dur = player.getDuration ? player.getDuration() : 0;
-          if (st === 1 || st === 3) {
+          if ((st === 1 || st === 3) && Date.now() < transitionGuardUntil) {
             if (player.getVolume && Math.abs(player.getVolume() - pendingVolume) > 1) {
               applyVolume();
             }
+          }
+          if (dur > 5 && cur > 0 && (dur - cur) <= 0.35 && activeVideoId && endedSentForVid !== activeVideoId) {
+            endedSentForVid = activeVideoId;
+            logJs("YT.Player near-end detected for " + activeVideoId);
+            postIpc({ type: "ended" });
+            return;
           }
           postIpc({
             type: "progress",
@@ -183,7 +191,8 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
               current_time: Number(cur) || 0,
               duration: Number(dur) || 0
             });
-            if (event.data === 0) {
+            if (event.data === 0 && (!activeVideoId || endedSentForVid !== activeVideoId)) {
+              endedSentForVid = activeVideoId || "__ended__";
               postIpc({ type: "ended" });
             }
           },
@@ -205,6 +214,8 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
           return;
         }
         activeVideoId = String(videoId).trim();
+        endedSentForVid = "";
+        transitionGuardUntil = Date.now() + 3000;
         if (player && playerReady && player.loadVideoById) {
           try {
             logJs("freqPlayer.loadVideo(" + activeVideoId + ", vol=" + pendingVolume + ")");
@@ -239,6 +250,7 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
       },
       setVolume: function (volumePct) {
         pendingVolume = Math.max(0, Math.min(100, Math.round(volumePct)));
+        transitionGuardUntil = 0;
         try { localStorage.setItem("freq_vol_pct", String(pendingVolume)); } catch (e) {}
         applyVolume();
       }
@@ -309,6 +321,21 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   }
 
   var targetVolume = readSavedVolume();
+  var transitionGuardUntil = Date.now() + 3000;
+  var expectedVideoId = "";
+  var endedSentForVid = "";
+  try {
+    expectedVideoId = new URLSearchParams(window.location.search).get("v") || "";
+  } catch (e) {}
+
+  function fireEndedOnce(reason, v) {
+    var key = expectedVideoId || "__ended__";
+    if (endedSentForVid === key) return;
+    endedSentForVid = key;
+    try { if (v && !v.paused) v.pause(); } catch (e) {}
+    logFb("Track ended (" + reason + ") expected=" + expectedVideoId);
+    postIpc({ type: "ended" });
+  }
   var hookedVideo = null;
   var rampTimer = null;
   var isRamping = false;
@@ -368,7 +395,7 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   }
 
   function enforceVolume(v) {
-    if (!v || isRamping) return;
+    if (!v || isRamping || Date.now() >= transitionGuardUntil) return;
     try {
       if (targetVolume <= 0.001) {
         v.muted = true;
@@ -400,6 +427,7 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     } catch (e) {}
 
     v.addEventListener("loadstart", function () {
+      transitionGuardUntil = Date.now() + 3000;
       try { v.volume = 0; } catch (e) {}
     });
     v.addEventListener("loadedmetadata", function () {
@@ -408,7 +436,9 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     });
     v.addEventListener("playing", function () {
       logFb("<video> playing at " + (Number(v.currentTime) || 0).toFixed(1) + "s vol=" + Math.round(targetVolume * 100) + "%");
-      smoothRampVolume(v);
+      if (Date.now() < transitionGuardUntil) {
+        smoothRampVolume(v);
+      }
     });
     v.addEventListener("error", function () {
       var code = v.error ? v.error.code : -1;
@@ -416,13 +446,12 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       logFb("<video> error code=" + code + " msg=" + msg);
     });
     v.addEventListener("volumechange", function () {
-      if (!isRamping && v.volume > targetVolume + 0.015) {
+      if (!isRamping && Date.now() < transitionGuardUntil && v.volume > targetVolume + 0.015) {
         v.volume = targetVolume;
       }
     });
     v.addEventListener("ended", function () {
-      logFb("<video> ended");
-      postIpc({ type: "ended" });
+      fireEndedOnce("video_ended", v);
     });
 
     try {
@@ -469,6 +498,9 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   window.freqPlayer = {
     loadVideo: function (videoId, volumePct) {
       targetVolume = Math.max(0, Math.min(1, Number(volumePct) / 100.0));
+      transitionGuardUntil = Date.now() + 3000;
+      expectedVideoId = String(videoId || "").trim();
+      endedSentForVid = "";
       try { localStorage.setItem("freq_target_vol", String(targetVolume)); } catch (e) {}
       if (videoId) {
         var volInt = Math.round(targetVolume * 100);
@@ -502,6 +534,7 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     },
     setVolume: function (volumePct) {
       targetVolume = Math.max(0, Math.min(1, Number(volumePct) / 100.0));
+      transitionGuardUntil = 0;
       try { localStorage.setItem("freq_target_vol", String(targetVolume)); } catch (e) {}
       var v = getVideo();
       if (v) {
@@ -518,9 +551,26 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     if (!v) return;
     attachVideo(v);
     enforceVolume(v);
+
+    // Detect if YouTube Music auto-advanced internally to a different video
+    try {
+      var curUrlVid = new URLSearchParams(window.location.search).get("v") || "";
+      if (expectedVideoId && curUrlVid && curUrlVid !== expectedVideoId) {
+        fireEndedOnce("ytm_autoplay_switch_to_" + curUrlVid, v);
+        return;
+      }
+    } catch (e) {}
+
     var cur = Number(v.currentTime) || 0;
     var dur = Number(v.duration) || 0;
     if (!isFinite(dur)) dur = 0;
+
+    // Detect natural track end before YouTube Music hijacks the queue
+    if (dur > 5 && cur > 0 && (v.ended || (dur - cur) <= 0.45)) {
+      fireEndedOnce("near_end_" + cur.toFixed(1) + "/" + dur.toFixed(1), v);
+      return;
+    }
+
     if (lastPausedState !== v.paused) {
       lastPausedState = v.paused;
       logFb("<video> state paused=" + v.paused + " t=" + cur.toFixed(1) + "/" + dur.toFixed(1));
