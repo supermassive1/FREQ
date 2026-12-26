@@ -1,5 +1,9 @@
 # FREQ Release Changelog
 
+## [v0.4.19] — 2026-12-26
+### CI Workflow & Tauri CLI Compatibility Fix
+* **Restored Reliable Tauri CLI v2 Install (`.github/workflows/build-windows.yml`):** Replaced `taiki-e/install-action@tauri-cli` (which failed with exit code 1) with `cargo install tauri-cli --version "^2" --locked` (using `swatinem/rust-cache@v2` so `tauri-cli` is cached alongside Rust dependencies after the first run), restoring reliable cloud builds and GitHub Release uploads.
+
 ## [v0.4.18] — 2026-12-26 (Temporary Testing Polling & Taskbar Attention)
 ### Temporary Testing Changes (Easy to Revert Later)
 * **1-Minute GitHub Release Polling & Everywhere Toast (`app.js`, `main.rs`):** Reduced the background update poll interval from 30 minutes to **60 seconds** (`60 * 1000` ms) and automatically pops the toast notification (`An update is available (vX.Y.Z) — click 'Update and Relaunch' in the top bar or Settings.`) whenever a new release is detected—even if the user is on the Platform Launcher, Lyrics Stage, or any sub-view.
