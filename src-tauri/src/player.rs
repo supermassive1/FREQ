@@ -1,0 +1,955 @@
+use crate::logger;
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::thread;
+use tao::dpi::{LogicalPosition, LogicalSize};
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(target_os = "windows")]
+use tao::platform::windows::WindowBuilderExtWindows;
+use tao::window::WindowBuilder;
+use wry::{WebContext, WebViewBuilder};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+const PLAYER_HTML: &str = r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>FREQ Audio Engine</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #11141d;
+      color: #f5f6fa;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    #player {
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div id="player"></div>
+  <script>
+    var params = new URLSearchParams(window.location.search);
+    var player = null;
+    var playerReady = false;
+    var pendingVideoId = params.get("v") || null;
+
+    function readInitialVolume() {
+      var fromParam = params.get("vol");
+      if (fromParam !== null && !isNaN(Number(fromParam))) {
+        var v = Math.max(0, Math.min(100, Math.round(Number(fromParam))));
+        try { localStorage.setItem("freq_vol_pct", String(v)); } catch (e) {}
+        return v;
+      }
+      try {
+        var saved = localStorage.getItem("freq_vol_pct");
+        if (saved !== null && !isNaN(Number(saved))) {
+          return Math.max(0, Math.min(100, Math.round(Number(saved))));
+        }
+      } catch (e) {}
+      return 75;
+    }
+
+    var pendingVolume = readInitialVolume();
+    var progressTimer = null;
+
+    function applyVolume() {
+      if (player && playerReady && player.setVolume) {
+        try {
+          if (player.isMuted && player.isMuted() && pendingVolume > 0) {
+            player.unMute();
+          }
+          player.setVolume(pendingVolume);
+        } catch (e) {}
+      }
+    }
+
+    function postIpc(payload) {
+      try {
+        if (window.ipc && window.ipc.postMessage) {
+          window.ipc.postMessage(JSON.stringify(payload));
+        }
+      } catch (e) {}
+    }
+
+    function startProgressLoop() {
+      if (progressTimer) return;
+      progressTimer = setInterval(function () {
+        if (!player || !playerReady || !player.getPlayerState) return;
+        try {
+          var st = player.getPlayerState();
+          var cur = player.getCurrentTime ? player.getCurrentTime() : 0;
+          var dur = player.getDuration ? player.getDuration() : 0;
+          if (st === 1 || st === 3) {
+            if (player.getVolume && Math.abs(player.getVolume() - pendingVolume) > 1) {
+              applyVolume();
+            }
+          }
+          postIpc({
+            type: "progress",
+            state: st,
+            current_time: Number(cur) || 0,
+            duration: Number(dur) || 0
+          });
+        } catch (e) {}
+      }, 400);
+    }
+
+    function onYouTubeIframeAPIReady() {
+      player = new YT.Player('player', {
+        height: '100%',
+        width: '100%',
+        playerVars: {
+          autoplay: 1,
+          controls: 1,
+          enablejsapi: 1,
+          origin: window.location.origin,
+          playsinline: 1,
+          rel: 0
+        },
+        events: {
+          onReady: function () {
+            playerReady = true;
+            applyVolume();
+            postIpc({ type: "ready" });
+            startProgressLoop();
+            if (pendingVideoId) {
+              var vid = pendingVideoId;
+              pendingVideoId = null;
+              player.loadVideoById(vid);
+              applyVolume();
+            }
+          },
+          onStateChange: function (event) {
+            if (event.data === 3 || event.data === 5) {
+              try {
+                if (player.mute) player.mute();
+                player.setVolume(pendingVolume);
+              } catch (e) {}
+            } else if (event.data === 1) {
+              try {
+                player.setVolume(pendingVolume);
+                setTimeout(function () { applyVolume(); }, 60);
+              } catch (e) {}
+            }
+            var cur = 0;
+            var dur = 0;
+            try {
+              cur = player.getCurrentTime ? player.getCurrentTime() : 0;
+              dur = player.getDuration ? player.getDuration() : 0;
+            } catch (e) {}
+            postIpc({
+              type: "state",
+              state: event.data,
+              current_time: Number(cur) || 0,
+              duration: Number(dur) || 0
+            });
+            if (event.data === 0) {
+              postIpc({ type: "ended" });
+            }
+          },
+          onError: function (event) {
+            postIpc({ type: "error", code: Number(event.data) || -1 });
+          }
+        }
+      });
+    }
+
+    window.freqPlayer = {
+      loadVideo: function (videoId, volumePct) {
+        pendingVolume = Math.max(0, Math.min(100, Math.round(volumePct)));
+        try { localStorage.setItem("freq_vol_pct", String(pendingVolume)); } catch (e) {}
+        if (!videoId) return;
+        if (player && playerReady && player.loadVideoById) {
+          try {
+            if (player.mute) player.mute();
+            player.setVolume(pendingVolume);
+            player.loadVideoById(videoId);
+          } catch (e) {}
+        } else {
+          pendingVideoId = videoId;
+        }
+      },
+      play: function () {
+        if (player && playerReady && player.playVideo) {
+          try {
+            applyVolume();
+            player.playVideo();
+          } catch (e) {}
+        }
+      },
+      pause: function () {
+        if (player && playerReady && player.pauseVideo) {
+          try { player.pauseVideo(); } catch (e) {}
+        }
+      },
+      seekTo: function (sec) {
+        if (player && playerReady && player.seekTo) {
+          try { player.seekTo(sec, true); } catch (e) {}
+        }
+      },
+      setVolume: function (volumePct) {
+        pendingVolume = Math.max(0, Math.min(100, Math.round(volumePct)));
+        try { localStorage.setItem("freq_vol_pct", String(pendingVolume)); } catch (e) {}
+        applyVolume();
+      }
+    };
+
+    var tag = document.createElement('script');
+    tag.src = "https://www.youtube.com/iframe_api";
+    var firstScriptTag = document.getElementsByTagName('script')[0];
+    firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+  </script>
+</body>
+</html>
+"##;
+
+const FALLBACK_BRIDGE_JS: &str = r##"
+(function () {
+  try {
+    var origAddEventListener = EventTarget.prototype.addEventListener;
+    EventTarget.prototype.addEventListener = function (type, listener, options) {
+      if (typeof type === "string" && type.toLowerCase() === "beforeunload") {
+        return;
+      }
+      return origAddEventListener.call(this, type, listener, options);
+    };
+    Object.defineProperty(window, "onbeforeunload", {
+      configurable: true,
+      get: function () { return null; },
+      set: function () {}
+    });
+    window.confirm = function () { return true; };
+    window.alert = function () {};
+  } catch (e) {}
+
+  if (!window.location || !window.location.hostname || !window.location.hostname.includes("youtube.com")) {
+    return;
+  }
+
+  function readSavedVolume() {
+    try {
+      var hash = window.location.hash || "";
+      var m = hash.match(/freq_vol=(\d+(?:\.\d+)?)/);
+      if (m && !isNaN(Number(m[1]))) {
+        var v = Math.max(0, Math.min(1, Number(m[1]) / 100.0));
+        localStorage.setItem("freq_target_vol", String(v));
+        return v;
+      }
+    } catch (e) {}
+    try {
+      var saved = localStorage.getItem("freq_target_vol");
+      if (saved !== null && !isNaN(Number(saved))) {
+        return Math.max(0, Math.min(1, Number(saved)));
+      }
+    } catch (e) {}
+    return 0.75;
+  }
+
+  var targetVolume = readSavedVolume();
+  var hookedVideo = null;
+  var rampTimer = null;
+  var isRamping = false;
+  var reportedSignedIn = false;
+
+  try {
+    var origPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      try {
+        if (this.volume > targetVolume + 0.01) {
+          this.volume = 0;
+        }
+      } catch (e) {}
+      return origPlay.apply(this, arguments);
+    };
+  } catch (e) {}
+
+  function postIpc(payload) {
+    try {
+      if (window.ipc && window.ipc.postMessage) {
+        window.ipc.postMessage(JSON.stringify(payload));
+      }
+    } catch (e) {}
+  }
+
+  function getVideo() {
+    return document.querySelector("video");
+  }
+
+  function smoothRampVolume(v) {
+    if (!v) return;
+    if (rampTimer) {
+      clearInterval(rampTimer);
+      rampTimer = null;
+    }
+    isRamping = true;
+    try {
+      v.muted = (targetVolume <= 0.001);
+      var startVol = Math.min(v.volume, targetVolume);
+      if (v.volume > targetVolume + 0.01) {
+        startVol = 0;
+        v.volume = 0;
+      }
+      var steps = 10;
+      var step = 0;
+      rampTimer = setInterval(function () {
+        step++;
+        var t = step / steps;
+        var nextVol = startVol + (targetVolume - startVol) * t;
+        try {
+          v.volume = Math.max(0, Math.min(1, nextVol));
+        } catch (e) {}
+        if (step >= steps) {
+          clearInterval(rampTimer);
+          rampTimer = null;
+          isRamping = false;
+        }
+      }, 18);
+    } catch (e) {
+      isRamping = false;
+    }
+  }
+
+  function enforceVolume(v) {
+    if (!v || isRamping) return;
+    try {
+      if (targetVolume <= 0.001) {
+        v.muted = true;
+        v.volume = 0;
+        return;
+      }
+      if (v.muted) {
+        v.volume = 0;
+        v.muted = false;
+        smoothRampVolume(v);
+        return;
+      }
+      if (v.volume > targetVolume + 0.015) {
+        v.volume = 0;
+        smoothRampVolume(v);
+      } else if (Math.abs(v.volume - targetVolume) > 0.015) {
+        v.volume = targetVolume;
+      }
+    } catch (e) {}
+  }
+
+  function attachVideo(v) {
+    if (!v || hookedVideo === v) return;
+    hookedVideo = v;
+    try {
+      v.volume = 0;
+      v.muted = (targetVolume <= 0.001);
+    } catch (e) {}
+
+    v.addEventListener("loadstart", function () {
+      try { v.volume = 0; } catch (e) {}
+    });
+    v.addEventListener("loadedmetadata", function () {
+      smoothRampVolume(v);
+    });
+    v.addEventListener("playing", function () {
+      smoothRampVolume(v);
+    });
+    v.addEventListener("volumechange", function () {
+      if (!isRamping && v.volume > targetVolume + 0.015) {
+        v.volume = targetVolume;
+      }
+    });
+    v.addEventListener("ended", function () {
+      postIpc({ type: "ended" });
+    });
+
+    try {
+      if (v.paused) {
+        v.play().catch(function () {});
+      } else {
+        smoothRampVolume(v);
+      }
+    } catch (e) {}
+  }
+
+  try {
+    var obs = new MutationObserver(function () {
+      var v = getVideo();
+      if (v && v !== hookedVideo) {
+        attachVideo(v);
+      }
+    });
+    obs.observe(document.documentElement || document, { childList: true, subtree: true });
+  } catch (e) {}
+
+  function checkSignedInNow() {
+    if (reportedSignedIn) return;
+    if (window.location.hostname !== "music.youtube.com") return;
+    try {
+      var loggedInCfg = window.ytcfg && window.ytcfg.get && window.ytcfg.get("LOGGED_IN") === true;
+      var hasAuthCookie = /(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID|APISID|SID)=/.test(document.cookie || "");
+      var hasSignInLink = document.querySelector("a.sign-in-link, ytmusic-nav-bar a[href*='ServiceLogin']");
+      var hasAvatar = document.querySelector("ytmusic-settings-button img, #avatar-btn, img#img.yt-img-shadow");
+      if (loggedInCfg || hasAuthCookie || (hasAvatar && !hasSignInLink)) {
+        reportedSignedIn = true;
+        postIpc({ type: "session_signed_in" });
+      }
+    } catch (e) {}
+  }
+  checkSignedInNow();
+  setInterval(checkSignedInNow, 150);
+
+  window.freqPlayer = {
+    loadVideo: function (videoId, volumePct) {
+      targetVolume = Math.max(0, Math.min(1, Number(volumePct) / 100.0));
+      try { localStorage.setItem("freq_target_vol", String(targetVolume)); } catch (e) {}
+      if (videoId) {
+        var volInt = Math.round(targetVolume * 100);
+        window.location.href = "https://music.youtube.com/watch?v=" + encodeURIComponent(videoId) + "#freq_vol=" + volInt;
+      }
+    },
+    play: function () {
+      var v = getVideo();
+      if (v) {
+        try {
+          if (v.volume > targetVolume + 0.015) v.volume = 0;
+          v.play().catch(function () {});
+          smoothRampVolume(v);
+        } catch (e) {}
+      }
+    },
+    pause: function () {
+      var v = getVideo();
+      if (v) {
+        try { v.pause(); } catch (e) {}
+      }
+    },
+    seekTo: function (sec) {
+      var v = getVideo();
+      if (v && isFinite(sec)) {
+        try { v.currentTime = Math.max(0, Number(sec)); } catch (e) {}
+      }
+    },
+    setVolume: function (volumePct) {
+      targetVolume = Math.max(0, Math.min(1, Number(volumePct) / 100.0));
+      try { localStorage.setItem("freq_target_vol", String(targetVolume)); } catch (e) {}
+      var v = getVideo();
+      if (v) {
+        isRamping = false;
+        if (rampTimer) { clearInterval(rampTimer); rampTimer = null; }
+        v.muted = (targetVolume <= 0.001);
+        v.volume = targetVolume;
+      }
+    }
+  };
+
+  setInterval(function () {
+    var v = getVideo();
+    if (!v) return;
+    attachVideo(v);
+    enforceVolume(v);
+    var cur = Number(v.currentTime) || 0;
+    var dur = Number(v.duration) || 0;
+    if (!isFinite(dur)) dur = 0;
+    postIpc({
+      type: "progress",
+      state: v.paused ? 2 : 1,
+      current_time: cur,
+      duration: dur
+    });
+  }, 400);
+})();
+"##;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd")]
+enum PlayerCmd {
+    LoadVideo { video_id: String, volume_pct: f32 },
+    LoadFallback { video_id: String, volume_pct: f32 },
+    Play,
+    Pause,
+    SeekTo { sec: f32 },
+    SetVolume { volume_pct: f32 },
+    OpenSessionLogin { volume_pct: f32 },
+    CloseSessionLogin,
+    SessionLoginCompleted,
+    SyncStageDock {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        visible: bool,
+    },
+    Shutdown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "ev")]
+pub enum PlayerEvent {
+    Ready,
+    FallbackActive { video_id: String },
+    SessionSignedIn,
+    State {
+        playing: bool,
+        current_time: f32,
+        duration: f32,
+    },
+    Ended,
+    Error { code: i32 },
+}
+
+#[derive(Deserialize)]
+struct RawIpcMessage {
+    #[serde(rename = "type")]
+    kind: String,
+    state: Option<i32>,
+    current_time: Option<f32>,
+    duration: Option<f32>,
+    code: Option<i32>,
+}
+
+fn webview_data_dir() -> Option<PathBuf> {
+    let proj = ProjectDirs::from("io", "FREQ", "FREQ")?;
+    let dir = proj.data_dir().join("webview2");
+    let _ = fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+fn spawn_local_player_server() -> Result<String, String> {
+    let server = tiny_http::Server::http("127.0.0.1:0")
+        .map_err(|e| format!("Failed to start local player server: {e}"))?;
+    let port = server
+        .server_addr()
+        .to_ip()
+        .map(|a| a.port())
+        .ok_or_else(|| "Unable to read local player server port".to_string())?;
+    let url = format!("http://127.0.0.1:{port}/player.html");
+
+    thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let content_type = tiny_http::Header::from_bytes(
+                &b"Content-Type"[..],
+                &b"text/html; charset=utf-8"[..],
+            )
+            .unwrap();
+            let resp = tiny_http::Response::from_string(PLAYER_HTML).with_header(content_type);
+            let _ = request.respond(resp);
+        }
+    });
+
+    Ok(url)
+}
+
+fn sanitize_js_string(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect()
+}
+
+fn emit_event_stdout(ev: &PlayerEvent) {
+    if let Ok(line) = serde_json::to_string(ev) {
+        let mut out = io::stdout().lock();
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    }
+}
+
+pub fn run_engine_process() {
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--autoplay-policy=no-user-gesture-required --disable-extensions --disable-sync --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings --disable-client-side-phishing-detection --renderer-process-limit=1",
+        );
+    }
+
+    let player_url = match spawn_local_player_server() {
+        Ok(url) => url,
+        Err(_) => return,
+    };
+
+    let event_loop = EventLoopBuilder::<PlayerCmd>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let mut wb = WindowBuilder::new()
+        .with_title("FREQ — Sign in to YouTube Music Audio Session")
+        .with_inner_size(LogicalSize::new(520.0, 680.0))
+        .with_visible(false);
+
+    #[cfg(target_os = "windows")]
+    {
+        wb = wb.with_skip_taskbar(true).with_undecorated_shadow(false);
+    }
+
+    let window = match wb.build(&event_loop) {
+        Ok(w) => w,
+        Err(_) => return,
+    };
+
+    let awaiting_session_login = Arc::new(AtomicBool::new(false));
+    let saw_google_auth = Arc::new(AtomicBool::new(false));
+    let nav_awaiting = Arc::clone(&awaiting_session_login);
+    let nav_saw_auth = Arc::clone(&saw_google_auth);
+    let nav_proxy = proxy.clone();
+
+    let mut web_context = WebContext::new(webview_data_dir());
+    let webview = match WebViewBuilder::with_web_context(&mut web_context)
+        .with_url(&player_url)
+        .with_autoplay(true)
+        .with_initialization_script(FALLBACK_BRIDGE_JS)
+        .with_navigation_handler(move |url: String| {
+            if nav_awaiting.load(Ordering::Relaxed) {
+                if url.contains("accounts.google.com") || url.contains("accounts.youtube.com") {
+                    nav_saw_auth.store(true, Ordering::Relaxed);
+                } else if url.starts_with("https://music.youtube.com")
+                    && nav_saw_auth.load(Ordering::Relaxed)
+                {
+                    nav_awaiting.store(false, Ordering::Relaxed);
+                    let _ = nav_proxy.send_event(PlayerCmd::SessionLoginCompleted);
+                }
+            }
+            true
+        })
+        .with_ipc_handler(move |req| {
+            let body = req.body();
+            if let Ok(msg) = serde_json::from_str::<RawIpcMessage>(body) {
+                match msg.kind.as_str() {
+                    "ready" => emit_event_stdout(&PlayerEvent::Ready),
+                    "session_signed_in" => emit_event_stdout(&PlayerEvent::SessionSignedIn),
+                    "state" | "progress" => {
+                        let st = msg.state.unwrap_or(-1);
+                        let playing = st == 1 || st == 3;
+                        emit_event_stdout(&PlayerEvent::State {
+                            playing,
+                            current_time: msg.current_time.unwrap_or(0.0),
+                            duration: msg.duration.unwrap_or(0.0),
+                        });
+                    }
+                    "ended" => emit_event_stdout(&PlayerEvent::Ended),
+                    "error" => emit_event_stdout(&PlayerEvent::Error {
+                        code: msg.code.unwrap_or(-1),
+                    }),
+                    _ => {}
+                }
+            }
+        })
+        .build(&window)
+    {
+        Ok(wv) => wv,
+        Err(_) => return,
+    };
+
+    let stdin_proxy = proxy.clone();
+    thread::spawn(move || {
+        let stdin = io::stdin();
+        for line in stdin.lock().lines() {
+            match line {
+                Ok(text) => {
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    if let Ok(cmd) = serde_json::from_str::<PlayerCmd>(trimmed) {
+                        if stdin_proxy.send_event(cmd).is_err() {
+                            break;
+                        }
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = stdin_proxy.send_event(PlayerCmd::Shutdown);
+    });
+
+    let mut on_player_page = true;
+    let mut dock_visible = false;
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                window.set_visible(false);
+            }
+            Event::UserEvent(cmd) => match cmd {
+                PlayerCmd::LoadVideo {
+                    video_id,
+                    volume_pct,
+                } => {
+                    let clean_id = sanitize_js_string(&video_id);
+                    if !clean_id.is_empty() {
+                        let vol = volume_pct.clamp(0.0, 100.0).round() as u32;
+                        if !on_player_page {
+                            let _ = webview.evaluate_script(
+                                "try { window.onbeforeunload = null; var v = document.querySelector('video'); if (v) v.pause(); } catch(e) {}",
+                            );
+                            let url_with_vid = format!("{player_url}?v={clean_id}&vol={vol}");
+                            let _ = webview.load_url(&url_with_vid);
+                            on_player_page = true;
+                        } else {
+                            let js = format!(
+                                "if (window.freqPlayer) window.freqPlayer.loadVideo('{clean_id}', {vol});"
+                            );
+                            let _ = webview.evaluate_script(&js);
+                        }
+                    }
+                }
+                PlayerCmd::LoadFallback {
+                    video_id,
+                    volume_pct,
+                } => {
+                    let clean_id = sanitize_js_string(&video_id);
+                    if !clean_id.is_empty() {
+                        let _ = webview.evaluate_script(
+                            "try { window.onbeforeunload = null; var v = document.querySelector('video'); if (v) v.pause(); } catch(e) {}",
+                        );
+                        on_player_page = false;
+                        let vol = volume_pct.clamp(0.0, 100.0).round() as u32;
+                        let url = format!("https://music.youtube.com/watch?v={clean_id}#freq_vol={vol}");
+                        let _ = webview.load_url(&url);
+                        emit_event_stdout(&PlayerEvent::FallbackActive {
+                            video_id: clean_id,
+                        });
+                    }
+                }
+                PlayerCmd::Play => {
+                    let _ = webview.evaluate_script(
+                        "if (window.freqPlayer) window.freqPlayer.play();",
+                    );
+                }
+                PlayerCmd::Pause => {
+                    let _ = webview.evaluate_script(
+                        "if (window.freqPlayer) window.freqPlayer.pause();",
+                    );
+                }
+                PlayerCmd::SeekTo { sec } => {
+                    let js = format!(
+                        "if (window.freqPlayer) window.freqPlayer.seekTo({});",
+                        sec.max(0.0)
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+                PlayerCmd::SetVolume { volume_pct } => {
+                    let js = format!(
+                        "if (window.freqPlayer) window.freqPlayer.setVolume({});",
+                        volume_pct.clamp(0.0, 100.0)
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
+                PlayerCmd::OpenSessionLogin { volume_pct } => {
+                    on_player_page = false;
+                    saw_google_auth.store(false, Ordering::Relaxed);
+                    awaiting_session_login.store(true, Ordering::Relaxed);
+                    let vol = volume_pct.clamp(0.0, 100.0).round() as u32;
+                    let url = format!(
+                        "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F%23freq_vol%3D{vol}"
+                    );
+                    window.set_decorations(true);
+                    window.set_inner_size(LogicalSize::new(520.0, 680.0));
+                    let _ = webview.load_url(&url);
+                    window.set_visible(true);
+                    window.set_focus();
+                }
+                PlayerCmd::SessionLoginCompleted => {
+                    window.set_visible(false);
+                    awaiting_session_login.store(false, Ordering::Relaxed);
+                    emit_event_stdout(&PlayerEvent::SessionSignedIn);
+                }
+                PlayerCmd::CloseSessionLogin => {
+                    window.set_visible(false);
+                    awaiting_session_login.store(false, Ordering::Relaxed);
+                    if !on_player_page {
+                        let _ = webview.evaluate_script(
+                            "try { window.onbeforeunload = null; var v = document.querySelector('video'); if (v) v.pause(); } catch(e) {}",
+                        );
+                        let _ = webview.load_url(&player_url);
+                        on_player_page = true;
+                    }
+                }
+                PlayerCmd::SyncStageDock {
+                    x,
+                    y,
+                    width,
+                    height,
+                    visible,
+                } => {
+                    if !awaiting_session_login.load(Ordering::Relaxed) {
+                        if visible {
+                            window.set_outer_position(LogicalPosition::new(x, y));
+                            window.set_inner_size(LogicalSize::new(width.max(200.0), height.max(120.0)));
+                            if !dock_visible {
+                                window.set_decorations(false);
+                                window.set_always_on_top(true);
+                                window.set_visible(true);
+                                dock_visible = true;
+                            }
+                        } else if dock_visible {
+                            window.set_always_on_top(false);
+                            window.set_visible(false);
+                            dock_visible = false;
+                        }
+                    }
+                }
+                PlayerCmd::Shutdown => {
+                    *control_flow = ControlFlow::Exit;
+                }
+            },
+            _ => {}
+        }
+    });
+}
+
+pub struct YouTubePlayerBridge {
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    pub login_window_open: bool,
+}
+
+impl YouTubePlayerBridge {
+    pub fn spawn() -> (Self, Receiver<PlayerEvent>) {
+        logger::log_step("Starting headless YouTubePlayerBridge (--engine child process)...");
+        let (event_tx, event_rx) = mpsc::channel::<PlayerEvent>();
+
+        let exe = match std::env::current_exe() {
+            Ok(p) => p,
+            Err(e) => {
+                logger::log_error_always(&format!("Could not resolve current_exe: {e}"));
+                return (
+                    Self {
+                        child: None,
+                        stdin: None,
+                        login_window_open: false,
+                    },
+                    event_rx,
+                );
+            }
+        };
+
+        let mut cmd = Command::new(exe);
+        cmd.arg("--engine")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                logger::log_error_always(&format!("Failed to spawn headless audio engine: {e}"));
+                return (
+                    Self {
+                        child: None,
+                        stdin: None,
+                        login_window_open: false,
+                    },
+                    event_rx,
+                );
+            }
+        };
+
+        let stdin = child.stdin.take();
+        if let Some(stdout) = child.stdout.take() {
+            thread::spawn(move || {
+                let reader = BufReader::new(stdout);
+                for line in reader.lines().flatten() {
+                    if let Ok(ev) = serde_json::from_str::<PlayerEvent>(line.trim()) {
+                        let _ = event_tx.send(ev);
+                    }
+                }
+            });
+        }
+
+        logger::log_step("Headless audio engine spawned cleanly.");
+        (
+            Self {
+                child: Some(child),
+                stdin,
+                login_window_open: false,
+            },
+            event_rx,
+        )
+    }
+
+    fn send_cmd(&mut self, cmd: PlayerCmd) {
+        if let Some(stdin) = self.stdin.as_mut() {
+            if let Ok(line) = serde_json::to_string(&cmd) {
+                let _ = writeln!(stdin, "{line}");
+                let _ = stdin.flush();
+            }
+        }
+    }
+
+    pub fn load_video(&mut self, video_id: &str, volume: f32) {
+        logger::log_event("PLAYER", &format!("LoadVideo video_id={video_id} vol={:.0}%", volume * 100.0));
+        self.send_cmd(PlayerCmd::LoadVideo {
+            video_id: video_id.to_string(),
+            volume_pct: volume.clamp(0.0, 1.0) * 100.0,
+        });
+    }
+
+    pub fn load_fallback(&mut self, video_id: &str, volume: f32) {
+        logger::log_event("FALLBACK", &format!("LoadFallback video_id={video_id}"));
+        self.send_cmd(PlayerCmd::LoadFallback {
+            video_id: video_id.to_string(),
+            volume_pct: volume.clamp(0.0, 1.0) * 100.0,
+        });
+    }
+
+    pub fn play(&mut self) {
+        self.send_cmd(PlayerCmd::Play);
+    }
+
+    pub fn pause(&mut self) {
+        self.send_cmd(PlayerCmd::Pause);
+    }
+
+    pub fn seek_to(&mut self, sec: f32) {
+        self.send_cmd(PlayerCmd::SeekTo { sec });
+    }
+
+    pub fn set_volume(&mut self, volume: f32) {
+        self.send_cmd(PlayerCmd::SetVolume {
+            volume_pct: volume.clamp(0.0, 1.0) * 100.0,
+        });
+    }
+
+    pub fn open_session_login(&mut self, volume: f32) {
+        self.login_window_open = true;
+        self.send_cmd(PlayerCmd::OpenSessionLogin {
+            volume_pct: volume.clamp(0.0, 1.0) * 100.0,
+        });
+    }
+
+    pub fn close_session_login(&mut self) {
+        self.login_window_open = false;
+        self.send_cmd(PlayerCmd::CloseSessionLogin);
+    }
+}
+
+impl Drop for YouTubePlayerBridge {
+    fn drop(&mut self) {
+        self.send_cmd(PlayerCmd::Shutdown);
+        self.stdin = None;
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+        }
+    }
+}

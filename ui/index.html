@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FREQ v0.4.0</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-theme="Ambient">
+  <div id="app" class="app-shell">
+    <!-- TOP BAR -->
+    <header class="top-bar" role="banner">
+      <div class="top-left">
+        <button id="btn-hamburger" class="icon-btn" aria-label="Toggle navigation menu" title="Toggle menu">
+          <svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+        <div class="brand" id="btn-brand-home" role="button" tabindex="0" aria-label="Go to Home">
+          <span class="brand-dot" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="12" height="12" fill="#fff"><polygon points="8,5 19,12 8,19"></polygon></svg>
+          </span>
+          <span class="brand-name">FREQ</span>
+          <span class="brand-ver" id="app-version">v0.4.0</span>
+        </div>
+      </div>
+
+      <!-- CENTERED SEARCH BAR -->
+      <div class="top-center">
+        <form id="search-form" class="search-pill" role="search">
+          <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="search-input" type="search" placeholder="Search songs, albums, artists, podcasts..." aria-label="Search songs, albums, artists, podcasts" autocomplete="off" />
+        </form>
+      </div>
+
+      <!-- TOP RIGHT: REFRESH + STATUS DOT + ACCOUNT PROFILE -->
+      <div class="top-right">
+        <button id="btn-refresh" class="icon-btn refresh-btn" aria-label="Refresh Home and Library" title="Refresh Home &amp; Library">
+          <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+            <polyline points="21 3 21 9 15 9"></polyline>
+          </svg>
+        </button>
+        <button id="btn-account" class="account-pill" aria-label="Manage connected accounts">
+          <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+          <span id="account-label">Connect Account</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- BODY: SIDEBAR + MAIN -->
+    <div class="workspace">
+      <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+        <nav class="nav-list">
+          <button class="nav-item active" data-tab="home">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3l9-8z"/></svg>
+            <span class="nav-label">Home</span>
+          </button>
+          <button class="nav-item" data-tab="explore">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" fill="currentColor"/></svg>
+            <span class="nav-label">Explore</span>
+          </button>
+          <button class="nav-item" data-tab="library">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="14" x2="16" y2="14"/></svg>
+            <span class="nav-label">Library</span>
+          </button>
+          <button class="nav-item" data-tab="nowplaying">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+            <span class="nav-label">Now Playing</span>
+          </button>
+          <button class="nav-item" data-tab="stats">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="4" y="12" width="4" height="8" rx="1"/><rect x="10" y="6" width="4" height="14" rx="1"/><rect x="16" y="9" width="4" height="11" rx="1"/></svg>
+            <span class="nav-label">Stats</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-divider"></div>
+
+        <div class="sidebar-expanded-only">
+          <button id="btn-sync-sidebar" class="sync-pill">+ Sync Library</button>
+          <div id="sidebar-playlists" class="sidebar-playlists"></div>
+        </div>
+      </aside>
+
+      <main id="main-view" class="main-view" role="main" tabindex="0">
+        <!-- Rendered dynamically by app.js -->
+      </main>
+    </div>
+
+    <!-- BOTTOM TRANSPORT BAR -->
+    <footer class="transport-bar" role="contentinfo">
+      <div class="scrub-wrap" id="scrub-bar" role="slider" aria-label="Seek track position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+        <div class="scrub-track">
+          <div class="scrub-fill" id="scrub-fill"></div>
+        </div>
+      </div>
+
+      <div class="transport-inner">
+        <div class="transport-left">
+          <button id="btn-prev" class="ctl-btn" aria-label="Previous track" title="Previous">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+          </button>
+          <button id="btn-play" class="play-btn" aria-label="Play or pause" title="Play / Pause">
+            <svg id="play-icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><polygon points="7,5 19,12 7,19"/></svg>
+          </button>
+          <button id="btn-next" class="ctl-btn" aria-label="Next track" title="Next">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
+          </button>
+
+          <button id="btn-dislike" class="ctl-btn thumb-btn" aria-label="Dislike and skip" title="Dislike &amp; skip">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zM17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>
+          </button>
+          <button id="btn-like" class="ctl-btn thumb-btn" aria-label="Like and add to playlist" title="Like &amp; add to playlist">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>
+          </button>
+
+          <span id="time-display" class="time-display">0:00 / 0:00</span>
+        </div>
+
+        <div class="transport-center" id="mini-now-playing" role="button" tabindex="0" title="Open Lyrics Stage">
+          <div id="mini-art" class="mini-art"></div>
+          <div class="mini-meta">
+            <div id="mini-title" class="mini-title">Not Playing</div>
+            <div id="mini-sub" class="mini-sub">Select a track to begin</div>
+          </div>
+        </div>
+
+        <div class="transport-right">
+          <div class="vol-wrap" title="Volume">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            <input id="vol-slider" type="range" min="0" max="1" step="0.01" value="0.75" aria-label="Volume" />
+          </div>
+          <button id="btn-shuffle" class="pill-btn subtle" title="Shuffle">Shuf</button>
+          <button id="btn-repeat" class="pill-btn subtle" title="Repeat One">Rep</button>
+          <button id="btn-themes" class="pill-btn" data-tab="themes">Themes</button>
+          <button id="btn-lyrics-stage" class="pill-btn">Lyrics Stage</button>
+          <button id="btn-log-toggle" class="pill-btn subtle" title="Toggle debug logging">Log: OFF</button>
+          <button id="btn-open-logs" class="pill-btn subtle" title="Open logs folder">Logs</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- FULLSCREEN LYRICS STAGE OVERLAY -->
+  <div id="lyrics-stage" class="lyrics-stage hidden" role="dialog" aria-label="Lyrics Stage">
+    <div id="stage-backdrop" class="stage-backdrop"></div>
+    <div class="stage-scrim"></div>
+    <div class="stage-topbar">
+      <div class="stage-pill-group">
+        <button id="stage-btn-options" class="stage-pill-btn">Options</button>
+        <button id="stage-btn-close" class="stage-pill-btn" aria-label="Exit Lyrics Stage">✕</button>
+      </div>
+      <div class="stage-pill-group" id="stage-right-pills">
+        <button id="stage-btn-history" class="stage-pill-btn">History</button>
+        <button id="stage-btn-upnext" class="stage-pill-btn">Up Next</button>
+      </div>
+    </div>
+
+    <div class="stage-content">
+      <div class="stage-hero">
+        <div id="stage-art" class="stage-art"></div>
+        <h2 id="stage-title" class="stage-title">Track Title</h2>
+        <p id="stage-sub" class="stage-sub">Artist • Album</p>
+      </div>
+      <div id="stage-lyrics-list" class="stage-lyrics-list"></div>
+    </div>
+
+    <!-- Floating Drawers -->
+    <div id="stage-drawer-options" class="stage-drawer left hidden"></div>
+    <div id="stage-drawer-history" class="stage-drawer right hidden"></div>
+    <div id="stage-drawer-upnext" class="stage-drawer right hidden"></div>
+
+    <!-- Bottom HUD -->
+    <div class="stage-hud">
+      <div id="stage-prev-card" class="stage-track-card"></div>
+      <div id="stage-center-pill" class="stage-center-pill"></div>
+      <div id="stage-next-card" class="stage-track-card"></div>
+    </div>
+  </div>
+
+  <!-- MODALS -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-card" class="modal-card" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,257 @@
+use crate::platform::Platform;
+use directories::ProjectDirs;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeMode {
+    Ambient,
+    Oled,
+    StudioDark,
+}
+
+impl Default for ThemeMode {
+    fn default() -> Self {
+        Self::Ambient
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StageEffect {
+    Blur,
+    Pulse,
+    Minimal,
+}
+
+impl Default for StageEffect {
+    fn default() -> Self {
+        Self::Blur
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UiSkin {
+    Glass,
+    Minimal,
+    HighContrast,
+}
+
+impl Default for UiSkin {
+    fn default() -> Self {
+        Self::Glass
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LyricFont {
+    Sans,
+    Mono,
+}
+
+impl Default for LyricFont {
+    fn default() -> Self {
+        Self::Sans
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FpsCap {
+    Auto,
+    Fps30,
+    Fps60,
+}
+
+impl Default for FpsCap {
+    fn default() -> Self {
+        Self::Fps60
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrackItem {
+    pub id: String,
+    pub video_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub genre: String,
+    pub thumbnail_url: String,
+    pub duration_sec: u32,
+    pub lyrics: Vec<(f32, String)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct YouTubeAuthState {
+    pub client_id: String,
+    pub client_secret: String,
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_at_unix: u64,
+    pub connected_account: String,
+    #[serde(default)]
+    pub yt_session_connected: bool,
+}
+
+impl Default for YouTubeAuthState {
+    fn default() -> Self {
+        Self {
+            client_id: "28170379305-09pns4ofmp9sorve4nfhtqtb3a7jaa7m.apps.googleusercontent.com".to_string(),
+            client_secret: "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".to_string(),
+            access_token: String::new(),
+            refresh_token: String::new(),
+            expires_at_unix: 0,
+            connected_account: String::new(),
+            yt_session_connected: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScrobbleEntry {
+    pub platform: Platform,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub genres: Vec<String>,
+    pub timestamp: u64,
+    #[serde(default)]
+    pub video_id: String,
+    #[serde(default)]
+    pub thumbnail_url: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FreqProfileStore {
+    pub default_platform: Option<Platform>,
+    pub theme_mode: ThemeMode,
+    pub stage_effect: StageEffect,
+    pub lyric_glow: bool,
+    pub lyric_font_size: f32,
+    pub volume: f32,
+    #[serde(default)]
+    pub debug_logging: bool,
+    #[serde(default)]
+    pub onboarding_dismissed: bool,
+    #[serde(default)]
+    pub show_stage_player: bool,
+    #[serde(default)]
+    pub ui_skin: UiSkin,
+    #[serde(default)]
+    pub lyric_font: LyricFont,
+    #[serde(default)]
+    pub fps_cap: FpsCap,
+    #[serde(default = "default_true")]
+    pub word_highlight: bool,
+    #[serde(default = "default_true")]
+    pub show_stage_playback_bar: bool,
+    #[serde(default = "default_true")]
+    pub show_stage_queue_history: bool,
+    pub yt_auth: YouTubeAuthState,
+    pub scrobbles: Vec<ScrobbleEntry>,
+    pub artist_counts: HashMap<String, u64>,
+    pub genre_counts: HashMap<String, u64>,
+}
+
+impl Default for FreqProfileStore {
+    fn default() -> Self {
+        Self {
+            default_platform: Some(Platform::YouTubeMusic),
+            theme_mode: ThemeMode::Ambient,
+            stage_effect: StageEffect::Blur,
+            lyric_glow: true,
+            lyric_font_size: 26.0,
+            volume: 0.75,
+            debug_logging: false,
+            onboarding_dismissed: false,
+            show_stage_player: false,
+            ui_skin: UiSkin::Glass,
+            lyric_font: LyricFont::Sans,
+            fps_cap: FpsCap::Fps60,
+            word_highlight: true,
+            show_stage_playback_bar: true,
+            show_stage_queue_history: true,
+            yt_auth: YouTubeAuthState::default(),
+            scrobbles: Vec::new(),
+            artist_counts: HashMap::new(),
+            genre_counts: HashMap::new(),
+        }
+    }
+}
+
+impl FreqProfileStore {
+    pub fn store_path() -> Result<PathBuf, String> {
+        let proj = ProjectDirs::from("io", "FREQ", "FREQ")
+            .ok_or_else(|| "Unable to locate application data directory".to_string())?;
+        let dir = proj.data_dir();
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        Ok(dir.join("freq-profile.json"))
+    }
+
+    pub fn load() -> Self {
+        let mut store = Self::store_path()
+            .ok()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
+            .unwrap_or_default();
+
+        if store.yt_auth.client_id.trim().is_empty() {
+            store.yt_auth.client_id = "28170379305-09pns4ofmp9sorve4nfhtqtb3a7jaa7m.apps.googleusercontent.com".to_string();
+        }
+        if store.yt_auth.client_secret.trim().is_empty() {
+            store.yt_auth.client_secret = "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".to_string();
+        }
+        store
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::store_path()?;
+        let data = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        fs::write(path, data).map_err(|e| e.to_string())
+    }
+
+    pub fn record_play(
+        &mut self,
+        platform: Platform,
+        title: String,
+        artist: String,
+        album: String,
+        genres: Vec<String>,
+        video_id: String,
+        thumbnail_url: String,
+    ) -> Result<(), String> {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        if !artist.trim().is_empty() {
+            *self.artist_counts.entry(artist.trim().to_string()).or_insert(0) += 1;
+        }
+        for genre in &genres {
+            let trimmed = genre.trim();
+            if !trimmed.is_empty() {
+                *self.genre_counts.entry(trimmed.to_string()).or_insert(0) += 1;
+            }
+        }
+
+        self.scrobbles.push(ScrobbleEntry {
+            platform,
+            title,
+            artist,
+            album,
+            genres,
+            timestamp,
+            video_id,
+            thumbnail_url,
+        });
+
+        self.save()
+    }
+}

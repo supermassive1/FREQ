@@ -1,0 +1,1525 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod api;
+mod logger;
+mod lyrics;
+mod platform;
+mod player;
+mod provider;
+mod storage;
+
+use api::{
+    add_video_to_youtube_playlist, ensure_valid_access_token, fetch_channel_tracks,
+    fetch_liked_music, fetch_listenbrainz_fresh_releases, fetch_playlist_tracks,
+    fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists, now_unix_secs,
+    open_folder_in_file_manager, rate_youtube_video, resolve_video_id_recursive,
+    run_oauth_loopback_flow, upgrade_artwork_url, FreshRelease, SubscribedArtist,
+    YouTubePlaylistSummary,
+};
+use lyrics::fetch_lrclib_lyrics;
+use platform::Platform;
+use player::{PlayerEvent, YouTubePlayerBridge};
+use provider::ProviderSummary;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use storage::{
+    FreqProfileStore, ScrobbleEntry, StageEffect, ThemeMode, TrackItem, UiSkin,
+};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Clone, Serialize)]
+pub struct DynamicHomeCard {
+    pub kicker: String,
+    pub title: String,
+    pub kind: String,
+    pub query: String,
+    pub label: String,
+    pub thumb_url: String,
+    pub subtitle: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct DynamicHomeGroup {
+    pub heading: String,
+    pub kicker: String,
+    pub circular: bool,
+    pub items: Vec<DynamicHomeCard>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct DynamicHomeData {
+    pub listen_again: Vec<TrackItem>,
+    pub quick_picks: Vec<TrackItem>,
+    pub recent_artist_shelves: Vec<DynamicHomeGroup>,
+    pub mixed_for_you: Vec<DynamicHomeCard>,
+    pub similar_to_shelves: Vec<DynamicHomeGroup>,
+    pub daily_and_essentials: Vec<DynamicHomeCard>,
+    pub curated_and_community: Vec<DynamicHomeCard>,
+    pub podcasts_shelf: Vec<DynamicHomeCard>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct LyricsPayload {
+    pub cache_key: String,
+    pub is_synced: bool,
+    pub lines: Vec<(f32, String)>,
+    pub status: String,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ToastPayload {
+    pub message: String,
+    pub is_error: bool,
+}
+
+#[derive(Clone, Serialize)]
+pub struct AppSnapshot {
+    pub version: String,
+    pub signed_in: bool,
+    pub yt_session_connected: bool,
+    pub connected_account: String,
+    pub onboarding_dismissed: bool,
+    pub status: String,
+    pub tracks: Vec<TrackItem>,
+    pub playlists: Vec<YouTubePlaylistSummary>,
+    pub liked_tracks: Vec<TrackItem>,
+    pub subscribed_artists: Vec<SubscribedArtist>,
+    pub fresh_releases: Vec<FreshRelease>,
+    pub selected_playlist_id: Option<String>,
+    pub current_idx: usize,
+    pub is_playing: bool,
+    pub position_sec: f32,
+    pub shuffle: bool,
+    pub repeat_one: bool,
+    pub volume: f32,
+    pub theme_mode: ThemeMode,
+    pub stage_effect: StageEffect,
+    pub ui_skin: UiSkin,
+    pub lyric_glow: bool,
+    pub lyric_font_size: f32,
+    pub show_stage_playback_bar: bool,
+    pub show_stage_queue_history: bool,
+    pub debug_logging: bool,
+    pub scrobbles: Vec<ScrobbleEntry>,
+    pub providers: Vec<ProviderSummary>,
+    pub home: DynamicHomeData,
+    pub lyrics: LyricsPayload,
+}
+
+#[derive(Deserialize)]
+pub struct SettingsPatch {
+    pub theme_mode: Option<ThemeMode>,
+    pub stage_effect: Option<StageEffect>,
+    pub ui_skin: Option<UiSkin>,
+    pub lyric_glow: Option<bool>,
+    pub lyric_font_size: Option<f32>,
+    pub show_stage_playback_bar: Option<bool>,
+    pub show_stage_queue_history: Option<bool>,
+    pub onboarding_dismissed: Option<bool>,
+    pub debug_logging: Option<bool>,
+}
+
+struct BackendState {
+    store: FreqProfileStore,
+    player: YouTubePlayerBridge,
+    tracks: Vec<TrackItem>,
+    playlists: Vec<YouTubePlaylistSummary>,
+    liked_tracks: Vec<TrackItem>,
+    subscribed_artists: Vec<SubscribedArtist>,
+    fresh_releases: Vec<FreshRelease>,
+    selected_playlist_id: Option<String>,
+    current_idx: usize,
+    is_playing: bool,
+    position_sec: f32,
+    listened_sec: f32,
+    scrobbled_this_track: bool,
+    shuffle: bool,
+    repeat_one: bool,
+    status: String,
+    lyrics_cache: HashMap<String, (bool, Vec<(f32, String)>)>,
+    lyrics_is_synced: bool,
+    lyrics_status: String,
+}
+
+type SharedState = Arc<Mutex<BackendState>>;
+
+fn sample_catalog() -> Vec<TrackItem> {
+    vec![
+        TrackItem {
+            id: "ytm-1".to_string(),
+            video_id: String::new(),
+            title: "Days of Thunder".to_string(),
+            artist: "The Midnight".to_string(),
+            album: "Endless Summer".to_string(),
+            genre: "Synthwave".to_string(),
+            thumbnail_url: String::new(),
+            duration_sec: 254,
+            lyrics: vec![
+                (0.0, "Chasing taillights down the coast".to_string()),
+                (8.0, "Neon static in the midnight air".to_string()),
+                (16.0, "Every engine hums a familiar beat".to_string()),
+                (24.0, "Hold onto the night while it's still right here".to_string()),
+            ],
+        },
+        TrackItem {
+            id: "ytm-2".to_string(),
+            video_id: String::new(),
+            title: "Midnight Cruiser".to_string(),
+            artist: "FM-84".to_string(),
+            album: "Atlas".to_string(),
+            genre: "Retrowave".to_string(),
+            thumbnail_url: String::new(),
+            duration_sec: 228,
+            lyrics: Vec::new(),
+        },
+        TrackItem {
+            id: "ytm-3".to_string(),
+            video_id: String::new(),
+            title: "Sunset Drive".to_string(),
+            artist: "Timecop1983".to_string(),
+            album: "Night Drive".to_string(),
+            genre: "Chillwave".to_string(),
+            thumbnail_url: String::new(),
+            duration_sec: 212,
+            lyrics: Vec::new(),
+        },
+        TrackItem {
+            id: "ytm-4".to_string(),
+            video_id: String::new(),
+            title: "Neon Harbor".to_string(),
+            artist: "Kalax".to_string(),
+            album: "Illusions".to_string(),
+            genre: "Electronic".to_string(),
+            thumbnail_url: String::new(),
+            duration_sec: 241,
+            lyrics: Vec::new(),
+        },
+    ]
+}
+
+impl BackendState {
+    fn is_signed_in(&self) -> bool {
+        !self.store.yt_auth.access_token.is_empty() || !self.store.yt_auth.refresh_token.is_empty()
+    }
+
+    fn current_track(&self) -> TrackItem {
+        if self.tracks.is_empty() {
+            return sample_catalog()[0].clone();
+        }
+        self.tracks[self.current_idx % self.tracks.len()].clone()
+    }
+
+    fn current_lyrics_key(&self) -> String {
+        let t = self.current_track();
+        if !t.video_id.trim().is_empty() {
+            t.video_id.trim().to_string()
+        } else {
+            format!("{}::{}", t.artist.trim(), t.title.trim())
+        }
+    }
+
+    fn diverse_home_tracks(&self, max_per_artist: usize, limit: usize) -> Vec<TrackItem> {
+        let mut out: Vec<TrackItem> = Vec::new();
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut artist_counts: HashMap<String, usize> = HashMap::new();
+
+        for s in self.store.scrobbles.iter().rev().take(60) {
+            if out.len() >= limit {
+                break;
+            }
+            let key = if !s.video_id.trim().is_empty() {
+                s.video_id.trim().to_lowercase()
+            } else {
+                format!("{}::{}", s.title.to_lowercase(), s.artist.to_lowercase())
+            };
+            if !seen_ids.insert(key) {
+                continue;
+            }
+            let a_key = s.artist.trim().to_lowercase();
+            let c = artist_counts.entry(a_key).or_insert(0);
+            if *c >= max_per_artist {
+                continue;
+            }
+            *c += 1;
+            out.push(TrackItem {
+                id: s.video_id.clone(),
+                video_id: s.video_id.clone(),
+                title: s.title.clone(),
+                artist: s.artist.clone(),
+                album: s.album.clone(),
+                genre: s.genres.first().cloned().unwrap_or_else(|| "YouTube Music".to_string()),
+                thumbnail_url: upgrade_artwork_url(&s.thumbnail_url, &s.video_id),
+                duration_sec: 210,
+                lyrics: Vec::new(),
+            });
+        }
+
+        for t in &self.liked_tracks {
+            if out.len() >= limit {
+                break;
+            }
+            let key = if !t.video_id.trim().is_empty() {
+                t.video_id.trim().to_lowercase()
+            } else {
+                format!("{}::{}", t.title.to_lowercase(), t.artist.to_lowercase())
+            };
+            if !seen_ids.insert(key) {
+                continue;
+            }
+            let a_key = t.artist.trim().to_lowercase();
+            let c = artist_counts.entry(a_key).or_insert(0);
+            if *c >= max_per_artist {
+                continue;
+            }
+            *c += 1;
+            let mut tc = t.clone();
+            tc.thumbnail_url = upgrade_artwork_url(&tc.thumbnail_url, &tc.video_id);
+            out.push(tc);
+        }
+
+        if out.len() < limit {
+            for t in &self.tracks {
+                if out.len() >= limit {
+                    break;
+                }
+                let key = if !t.video_id.trim().is_empty() {
+                    t.video_id.trim().to_lowercase()
+                } else {
+                    format!("{}::{}", t.title.to_lowercase(), t.artist.to_lowercase())
+                };
+                if !seen_ids.insert(key) {
+                    continue;
+                }
+                let mut tc = t.clone();
+                tc.thumbnail_url = upgrade_artwork_url(&tc.thumbnail_url, &tc.video_id);
+                out.push(tc);
+            }
+        }
+        out
+    }
+
+    fn artist_thumb_lookup(&self, artist: &str) -> String {
+        let low = artist.trim().to_lowercase();
+        if low.is_empty() {
+            return String::new();
+        }
+        for a in &self.subscribed_artists {
+            if a.name.to_lowercase() == low && !a.thumbnail_url.trim().is_empty() {
+                return a.thumbnail_url.clone();
+            }
+        }
+        for t in self.tracks.iter().chain(self.liked_tracks.iter()) {
+            if t.artist.to_lowercase() == low {
+                let u = upgrade_artwork_url(&t.thumbnail_url, &t.video_id);
+                if !u.is_empty() {
+                    return u;
+                }
+            }
+        }
+        for s in self.store.scrobbles.iter().rev() {
+            if s.artist.to_lowercase() == low {
+                let u = upgrade_artwork_url(&s.thumbnail_url, &s.video_id);
+                if !u.is_empty() {
+                    return u;
+                }
+            }
+        }
+        String::new()
+    }
+
+    fn similar_artists_for_style(seed_artist: &str, genres: &[String]) -> Vec<&'static str> {
+        let a_low = seed_artist.to_lowercase();
+        let g_joined = genres.join(" ").to_lowercase();
+        if a_low.contains("midnight") || a_low.contains("fm-84") || a_low.contains("gunship") || g_joined.contains("synth") {
+            return vec!["FM-84", "GUNSHIP", "Timecop1983", "Kavinsky", "Kalax", "Perturbator"];
+        }
+        if a_low.contains("emmure") || a_low.contains("structures") || a_low.contains("acacia strain") || g_joined.contains("metal") || g_joined.contains("core") {
+            return vec!["After the Burial", "Whitechapel", "Veil of Maya", "Kublai Khan TX", "Counterparts", "Fit For An Autopsy"];
+        }
+        if a_low.contains("pharoe") || a_low.contains("outkast") || a_low.contains("ludacris") || a_low.contains("jay-z") || g_joined.contains("hip") || g_joined.contains("rap") {
+            return vec!["MF DOOM", "Black Thought", "Freddie Gibbs", "JID", "Mos Def", "Gang Starr"];
+        }
+        if a_low.contains("magdalena bay") || g_joined.contains("indie") || g_joined.contains("pop") {
+            return vec!["Caroline Polachek", "Beach House", "Chairlift", "Japanese Breakfast", "Men I Trust", "Clairo"];
+        }
+        vec!["Tycho", "Bonobo", "Tame Impala", "Khruangbin", "Kaytranada", "Four Tet"]
+    }
+
+    fn build_dynamic_home(&self) -> DynamicHomeData {
+        let listen_again = self.diverse_home_tracks(2, 16);
+        let quick_picks = self.diverse_home_tracks(1, 6);
+
+        let now = now_unix_secs();
+        let two_days_ago = now.saturating_sub(2 * 86_400);
+        let cur = self.current_track();
+
+        let mut recent_artist_counts: HashMap<String, (usize, String, Vec<String>)> = HashMap::new();
+        for s in self.store.scrobbles.iter().rev().take(80) {
+            let name = s.artist.trim();
+            if name.is_empty() || name.eq_ignore_ascii_case("YouTube Music") {
+                continue;
+            }
+            let weight = if s.timestamp >= two_days_ago { 3 } else { 1 };
+            let art = upgrade_artwork_url(&s.thumbnail_url, &s.video_id);
+            let entry = recent_artist_counts
+                .entry(name.to_string())
+                .or_insert((0, art.clone(), s.genres.clone()));
+            entry.0 += weight;
+            if entry.1.is_empty() && !art.is_empty() {
+                entry.1 = art;
+            }
+            for g in &s.genres {
+                if !g.trim().is_empty() && !entry.2.contains(g) {
+                    entry.2.push(g.clone());
+                }
+            }
+        }
+        for lt in self.liked_tracks.iter().take(25) {
+            let name = lt.artist.trim();
+            if name.is_empty() || name.eq_ignore_ascii_case("YouTube Music") {
+                continue;
+            }
+            let art = upgrade_artwork_url(&lt.thumbnail_url, &lt.video_id);
+            let entry = recent_artist_counts
+                .entry(name.to_string())
+                .or_insert((0, art.clone(), Vec::new()));
+            entry.0 += 2;
+            if entry.1.is_empty() && !art.is_empty() {
+                entry.1 = art;
+            }
+        }
+        for sub in self.subscribed_artists.iter().take(12) {
+            let name = sub.name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            let entry = recent_artist_counts
+                .entry(name.to_string())
+                .or_insert((0, sub.thumbnail_url.clone(), Vec::new()));
+            entry.0 += 1;
+            if entry.1.is_empty() && !sub.thumbnail_url.is_empty() {
+                entry.1 = sub.thumbnail_url.clone();
+            }
+        }
+
+        let mut ranked_artists: Vec<(String, usize, String, Vec<String>)> = recent_artist_counts
+            .into_iter()
+            .map(|(k, (w, u, gs))| (k, w, u, gs))
+            .collect();
+        ranked_artists.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        let mut recent_artist_shelves: Vec<DynamicHomeGroup> = Vec::new();
+        for (artist_name, _w, art_thumb, _gs) in ranked_artists.iter().take(3) {
+            let thumb = if art_thumb.is_empty() {
+                self.artist_thumb_lookup(artist_name)
+            } else {
+                art_thumb.clone()
+            };
+            let items = vec![
+                DynamicHomeCard {
+                    kicker: "RECENTLY PLAYED".to_string(),
+                    title: format!("{artist_name} — Full Mix"),
+                    kind: "artist_mix".to_string(),
+                    query: format!("{artist_name} full album official audio"),
+                    label: format!("{artist_name} Mix"),
+                    thumb_url: thumb.clone(),
+                    subtitle: format!("Because you listened to {artist_name}"),
+                },
+                DynamicHomeCard {
+                    kicker: "ALBUMS".to_string(),
+                    title: format!("{artist_name} Studio Albums"),
+                    kind: "album".to_string(),
+                    query: format!("{artist_name} album official audio"),
+                    label: format!("{artist_name} Albums"),
+                    thumb_url: thumb.clone(),
+                    subtitle: "Studio & essential albums".to_string(),
+                },
+                DynamicHomeCard {
+                    kicker: "LIVE & SESSIONS".to_string(),
+                    title: format!("{artist_name} Live & Rare Cuts"),
+                    kind: "artist_mix".to_string(),
+                    query: format!("{artist_name} live session audio"),
+                    label: format!("{artist_name} Live"),
+                    thumb_url: thumb.clone(),
+                    subtitle: "Live performances & rare cuts".to_string(),
+                },
+                DynamicHomeCard {
+                    kicker: "DEEP CUTS".to_string(),
+                    title: format!("{artist_name} Essentials"),
+                    kind: "essentials".to_string(),
+                    query: format!("{artist_name} best songs mix"),
+                    label: format!("{artist_name} Essentials"),
+                    thumb_url: thumb,
+                    subtitle: "Top tracks & deep cuts".to_string(),
+                },
+            ];
+            recent_artist_shelves.push(DynamicHomeGroup {
+                heading: format!("More from {artist_name}"),
+                kicker: "BASED ON YOUR RECENT LISTENING".to_string(),
+                circular: false,
+                items,
+            });
+        }
+
+        let mut genre_counts: HashMap<String, usize> = HashMap::new();
+        for s in self.store.scrobbles.iter().rev().take(120) {
+            for g in &s.genres {
+                let gt = g.trim();
+                if !gt.is_empty() {
+                    *genre_counts.entry(gt.to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+        let mut top_genres: Vec<String> = genre_counts.into_keys().collect();
+        for fallback_g in ["Synthwave", "Metalcore", "Hip-Hop", "Electronic", "Indie Pop", "Rock"] {
+            if !top_genres.iter().any(|x| x.eq_ignore_ascii_case(fallback_g)) {
+                top_genres.push(fallback_g.to_string());
+            }
+        }
+        let mixed_for_you: Vec<DynamicHomeCard> = top_genres
+            .into_iter()
+            .take(6)
+            .map(|g| DynamicHomeCard {
+                kicker: "MIXED FOR YOU".to_string(),
+                title: format!("{g} Mix"),
+                kind: "genre_mix".to_string(),
+                query: format!("{g} music mix official audio"),
+                label: format!("{g} Mix"),
+                thumb_url: self.artist_thumb_lookup(&g),
+                subtitle: format!("Full {g} genre mix & essentials"),
+            })
+            .collect();
+
+        let mut similar_to_shelves: Vec<DynamicHomeGroup> = Vec::new();
+        for (seed_artist, _w, _thumb, seed_genres) in ranked_artists.iter().take(2) {
+            let sims = Self::similar_artists_for_style(seed_artist, seed_genres);
+            let items: Vec<DynamicHomeCard> = sims
+                .into_iter()
+                .map(|sim_name| DynamicHomeCard {
+                    kicker: "SIMILAR STYLING".to_string(),
+                    title: sim_name.to_string(),
+                    kind: "similar".to_string(),
+                    query: format!("{sim_name} official audio mix"),
+                    label: format!("Similar to {seed_artist}: {sim_name}"),
+                    thumb_url: self.artist_thumb_lookup(sim_name),
+                    subtitle: format!("Shares style with {seed_artist}"),
+                })
+                .collect();
+            similar_to_shelves.push(DynamicHomeGroup {
+                heading: format!("Similar to {seed_artist}"),
+                kicker: "MATCHING GENRE TAGS & STYLINGS".to_string(),
+                circular: true,
+                items,
+            });
+        }
+        if similar_to_shelves.is_empty() {
+            let seed = if cur.artist.trim().is_empty() {
+                "The Midnight".to_string()
+            } else {
+                cur.artist.trim().to_string()
+            };
+            let items = Self::similar_artists_for_style(&seed, &[])
+                .into_iter()
+                .map(|sim_name| DynamicHomeCard {
+                    kicker: "SIMILAR STYLING".to_string(),
+                    title: sim_name.to_string(),
+                    kind: "similar".to_string(),
+                    query: format!("{sim_name} official audio mix"),
+                    label: sim_name.to_string(),
+                    thumb_url: self.artist_thumb_lookup(sim_name),
+                    subtitle: format!("Matches sound of {seed}"),
+                })
+                .collect();
+            similar_to_shelves.push(DynamicHomeGroup {
+                heading: format!("Similar to {seed}"),
+                kicker: "MATCHING GENRE TAGS & STYLINGS".to_string(),
+                circular: true,
+                items,
+            });
+        }
+
+        let seed_a = ranked_artists.first().map(|x| x.0.as_str()).unwrap_or("Indie Electronic");
+        let seed_b = ranked_artists.get(1).map(|x| x.0.as_str()).unwrap_or("Synthwave");
+        let seed_c = ranked_artists.get(2).map(|x| x.0.as_str()).unwrap_or("Alternative Rock");
+        let seed_d = ranked_artists.get(3).map(|x| x.0.as_str()).unwrap_or("Classic Hip Hop");
+
+        let daily_and_essentials = vec![
+            DynamicHomeCard {
+                kicker: "DAILY DISCOVER".to_string(),
+                title: "Daily Discover".to_string(),
+                kind: "daily_discover".to_string(),
+                query: format!("{seed_b} similar artists discovery mix"),
+                label: "Daily Discover".to_string(),
+                thumb_url: String::new(),
+                subtitle: "Fresh picks outside your usual rotation".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "ALL TIME ESSENTIALS".to_string(),
+                title: format!("Essentials • {seed_d}"),
+                kind: "essentials".to_string(),
+                query: format!("{seed_d} greatest hits essentials"),
+                label: format!("All Time Essentials ({seed_d})"),
+                thumb_url: String::new(),
+                subtitle: "Signature tracks & era staples".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "DAILY DISCOVER".to_string(),
+                title: "Hidden Gems & B-Sides".to_string(),
+                kind: "daily_discover".to_string(),
+                query: format!("{seed_c} b-sides rare tracks"),
+                label: "Hidden Gems & B-Sides".to_string(),
+                thumb_url: String::new(),
+                subtitle: "Under-the-radar tracks to explore".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "ALL TIME ESSENTIALS".to_string(),
+                title: "Classic Anthems".to_string(),
+                kind: "essentials".to_string(),
+                query: "classic music anthems mix audio".to_string(),
+                label: "Classic Anthems".to_string(),
+                thumb_url: String::new(),
+                subtitle: "Timeless staples across eras".to_string(),
+            },
+        ];
+
+        let curated_and_community = vec![
+            DynamicHomeCard {
+                kicker: "YOUTUBE CURATORS".to_string(),
+                title: format!("YouTube Music Mix • {seed_a}"),
+                kind: "curator".to_string(),
+                query: format!("{seed_a} youtube music mix official"),
+                label: format!("YouTube Music Mix ({seed_a})"),
+                thumb_url: String::new(),
+                subtitle: "Curated by YouTube Music".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "TRENDING COMMUNITY".to_string(),
+                title: format!("Community Mix • {seed_b}"),
+                kind: "community".to_string(),
+                query: format!("{seed_b} community playlist mix"),
+                label: format!("Trending Community ({seed_b})"),
+                thumb_url: String::new(),
+                subtitle: "Popular listener-built playlists".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "COMMUNITY PLAYLISTS".to_string(),
+                title: "Late Night & Underground Cuts".to_string(),
+                kind: "community".to_string(),
+                query: "underground electronic synthwave chill mix".to_string(),
+                label: "Late Night & Underground Cuts".to_string(),
+                thumb_url: String::new(),
+                subtitle: "Community curation & remixes".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "YOUTUBE CURATORS".to_string(),
+                title: format!("Live Sessions • {seed_c}"),
+                kind: "curator".to_string(),
+                query: format!("{seed_c} live session acoustic"),
+                label: format!("Live Sessions ({seed_c})"),
+                thumb_url: String::new(),
+                subtitle: "Curated live & remix highlights".to_string(),
+            },
+        ];
+
+        let podcasts_shelf = vec![
+            DynamicHomeCard {
+                kicker: "PODCASTS".to_string(),
+                title: "Music & Culture Podcasts".to_string(),
+                kind: "podcast".to_string(),
+                query: "music interview podcast episode".to_string(),
+                label: "Music & Culture Podcasts".to_string(),
+                thumb_url: String::new(),
+                subtitle: "Artist conversations & stories".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "PODCASTS".to_string(),
+                title: "Deep Dive & Commentary".to_string(),
+                kind: "podcast".to_string(),
+                query: "album breakdown podcast episode".to_string(),
+                label: "Deep Dive & Commentary".to_string(),
+                thumb_url: String::new(),
+                subtitle: "Behind-the-scenes episodes".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "PODCASTS".to_string(),
+                title: "Comedy & Longform".to_string(),
+                kind: "podcast".to_string(),
+                query: "comedy podcast full episode".to_string(),
+                label: "Comedy & Longform".to_string(),
+                thumb_url: String::new(),
+                subtitle: "Episodes for commutes & downtime".to_string(),
+            },
+            DynamicHomeCard {
+                kicker: "PODCASTS".to_string(),
+                title: "Tech & Creative Talk".to_string(),
+                kind: "podcast".to_string(),
+                query: "creative podcast full episode".to_string(),
+                label: "Tech & Creative Talk".to_string(),
+                thumb_url: String::new(),
+                subtitle: "In-depth builder & creator talks".to_string(),
+            },
+        ];
+
+        DynamicHomeData {
+            listen_again,
+            quick_picks,
+            recent_artist_shelves,
+            mixed_for_you,
+            similar_to_shelves,
+            daily_and_essentials,
+            curated_and_community,
+            podcasts_shelf,
+        }
+    }
+
+    fn snapshot(&self) -> AppSnapshot {
+        let cur = self.current_track();
+        let lyrics_payload = LyricsPayload {
+            cache_key: self.current_lyrics_key(),
+            is_synced: self.lyrics_is_synced,
+            lines: cur.lyrics,
+            status: self.lyrics_status.clone(),
+        };
+        AppSnapshot {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            signed_in: self.is_signed_in(),
+            yt_session_connected: self.store.yt_auth.yt_session_connected,
+            connected_account: self.store.yt_auth.connected_account.clone(),
+            onboarding_dismissed: self.store.onboarding_dismissed,
+            status: self.status.clone(),
+            tracks: self.tracks.clone(),
+            playlists: self.playlists.clone(),
+            liked_tracks: self.liked_tracks.clone(),
+            subscribed_artists: self.subscribed_artists.clone(),
+            fresh_releases: self.fresh_releases.clone(),
+            selected_playlist_id: self.selected_playlist_id.clone(),
+            current_idx: self.current_idx,
+            is_playing: self.is_playing,
+            position_sec: self.position_sec,
+            shuffle: self.shuffle,
+            repeat_one: self.repeat_one,
+            volume: self.store.volume,
+            theme_mode: self.store.theme_mode,
+            stage_effect: self.store.stage_effect,
+            ui_skin: self.store.ui_skin,
+            lyric_glow: self.store.lyric_glow,
+            lyric_font_size: self.store.lyric_font_size,
+            show_stage_playback_bar: self.store.show_stage_playback_bar,
+            show_stage_queue_history: self.store.show_stage_queue_history,
+            debug_logging: self.store.debug_logging,
+            scrobbles: self.store.scrobbles.clone(),
+            providers: provider::catalog_providers(),
+            home: self.build_dynamic_home(),
+            lyrics: lyrics_payload,
+        }
+    }
+}
+
+fn emit_snapshot(app: &AppHandle, state: &SharedState) {
+    if let Ok(guard) = state.lock() {
+        let _ = app.emit("state-updated", guard.snapshot());
+    }
+}
+
+fn emit_toast(app: &AppHandle, message: String, is_error: bool) {
+    let _ = app.emit("toast", ToastPayload { message, is_error });
+}
+
+fn trigger_lyrics_fetch(app: AppHandle, state: SharedState, force: bool) {
+    let (key, artist, title, duration_sec) = {
+        let mut guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let key = guard.current_lyrics_key();
+        if key.is_empty() {
+            return;
+        }
+        if !force {
+            if let Some((is_synced, cached)) = guard.lyrics_cache.get(&key).cloned() {
+                if !guard.tracks.is_empty() {
+                    let idx = guard.current_idx % guard.tracks.len();
+                    guard.tracks[idx].lyrics = cached;
+                }
+                guard.lyrics_is_synced = is_synced;
+                guard.lyrics_status = if is_synced {
+                    "Synced Lyrics (LRCLIB)".to_string()
+                } else {
+                    "Plain Lyrics (LRCLIB)".to_string()
+                };
+                let snap = guard.snapshot();
+                drop(guard);
+                let _ = app.emit("state-updated", snap);
+                return;
+            }
+        } else {
+            guard.lyrics_cache.remove(&key);
+        }
+        guard.lyrics_status = "Searching LRCLIB for lyrics...".to_string();
+        let t = guard.current_track();
+        (key, t.artist, t.title, t.duration_sec)
+    };
+
+    thread::spawn(move || {
+        let res = fetch_lrclib_lyrics(&artist, &title, duration_sec);
+        if let Ok(mut guard) = state.lock() {
+            match res {
+                Ok((is_synced, lines)) => {
+                    guard.lyrics_cache.insert(key.clone(), (is_synced, lines.clone()));
+                    if guard.current_lyrics_key() == key && !guard.tracks.is_empty() {
+                        let idx = guard.current_idx % guard.tracks.len();
+                        guard.tracks[idx].lyrics = lines;
+                        guard.lyrics_is_synced = is_synced;
+                        guard.lyrics_status = if is_synced {
+                            "Synced Lyrics (LRCLIB)".to_string()
+                        } else {
+                            "Plain Lyrics (LRCLIB)".to_string()
+                        };
+                    }
+                }
+                Err(err) => {
+                    if guard.current_lyrics_key() == key {
+                        guard.lyrics_is_synced = false;
+                        guard.lyrics_status = err;
+                    }
+                }
+            }
+        }
+        emit_snapshot(&app, &state);
+    });
+}
+
+fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
+    let need_resolve = {
+        let mut guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if idx >= guard.tracks.len() {
+            return;
+        }
+        guard.current_idx = idx;
+        guard.position_sec = 0.0;
+        guard.listened_sec = 0.0;
+        guard.scrobbled_this_track = false;
+        let t = guard.tracks[idx].clone();
+        if t.video_id.trim().is_empty() {
+            guard.is_playing = false;
+            guard.status = format!("Resolving YouTube ID for '{} — {}'...", t.artist, t.title);
+            Some((t.artist, t.title, guard.store.yt_auth.clone(), guard.is_signed_in()))
+        } else {
+            guard.is_playing = true;
+            let vol = guard.store.volume;
+            guard.player.load_video(&t.video_id, vol);
+            guard.status = format!("Streaming: {} — {}", t.artist, t.title);
+            None
+        }
+    };
+
+    emit_snapshot(&app, &state);
+    trigger_lyrics_fetch(app.clone(), state.clone(), false);
+
+    if let Some((artist, title, mut auth, signed_in)) = need_resolve {
+        if !signed_in {
+            emit_toast(&app, "Connect your Google account to stream YouTube Music tracks.".to_string(), true);
+            return;
+        }
+        thread::spawn(move || {
+            let res = ensure_valid_access_token(&mut auth)
+                .and_then(|token| resolve_video_id_recursive(&token, &artist, &title, 0));
+            match res {
+                Ok((video_id, thumb)) => {
+                    if let Ok(mut guard) = state.lock() {
+                        if idx < guard.tracks.len() {
+                            guard.tracks[idx].video_id = video_id.clone();
+                            if guard.tracks[idx].thumbnail_url.trim().is_empty() && !thumb.is_empty() {
+                                guard.tracks[idx].thumbnail_url = thumb;
+                            }
+                            guard.current_idx = idx;
+                            guard.is_playing = true;
+                            let vol = guard.store.volume;
+                            guard.player.load_video(&video_id, vol);
+                            guard.status = format!("Streaming: {artist} — {title}");
+                        }
+                    }
+                    emit_snapshot(&app, &state);
+                }
+                Err(err) => {
+                    emit_toast(&app, err, true);
+                }
+            }
+        });
+    }
+}
+
+#[tauri::command]
+fn get_state(state: State<'_, SharedState>) -> Result<AppSnapshot, String> {
+    let guard = state.lock().map_err(|e| e.to_string())?;
+    Ok(guard.snapshot())
+}
+
+#[tauri::command]
+fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let (mut auth, signed_in) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let signed = guard.is_signed_in();
+        if signed {
+            guard.status = "Syncing your YouTube Music profile...".to_string();
+        }
+        (guard.store.yt_auth.clone(), signed)
+    };
+    if !signed_in {
+        return Ok(());
+    }
+    emit_snapshot(&app, &state);
+    let shared = state.inner().clone();
+    thread::spawn(move || {
+        let token = match ensure_valid_access_token(&mut auth) {
+            Ok(t) => t,
+            Err(err) => {
+                emit_toast(&app, err, true);
+                return;
+            }
+        };
+        let playlists = fetch_user_playlists(&token).unwrap_or_default();
+        let liked_tracks = fetch_liked_music(&token).unwrap_or_default();
+        let artists = fetch_subscribed_artists(&token).unwrap_or_default();
+
+        let mut initial_tracks: Vec<TrackItem> = Vec::new();
+        let mut source_label = String::new();
+        if !liked_tracks.is_empty() {
+            initial_tracks = liked_tracks.clone();
+            source_label = "Liked Music".to_string();
+        } else {
+            for pl in &playlists {
+                if let Ok(items) = fetch_playlist_tracks(&token, &pl.id) {
+                    if !items.is_empty() {
+                        initial_tracks = items;
+                        source_label = format!("Playlist: {}", pl.title);
+                        break;
+                    }
+                }
+            }
+        }
+        let mut seed_artists: Vec<String> = artists.iter().map(|a| a.name.clone()).collect();
+        for t in &liked_tracks {
+            seed_artists.push(t.artist.clone());
+        }
+        let fresh_releases = fetch_listenbrainz_fresh_releases(&seed_artists).unwrap_or_default();
+
+        if let Ok(mut guard) = shared.lock() {
+            guard.playlists = playlists;
+            guard.liked_tracks = liked_tracks;
+            guard.subscribed_artists = artists;
+            if !fresh_releases.is_empty() {
+                guard.fresh_releases = fresh_releases;
+            }
+            if !initial_tracks.is_empty() {
+                let count = initial_tracks.len();
+                guard.tracks = initial_tracks;
+                guard.current_idx = 0;
+                guard.position_sec = 0.0;
+                guard.status = format!("Synced {count} tracks from {source_label}.");
+            } else {
+                guard.status = "YouTube Music profile synced.".to_string();
+            }
+        }
+        emit_snapshot(&app, &shared);
+        emit_toast(&app, "Home & Library refreshed.".to_string(), false);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn start_google_signin(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let (client_id, client_secret) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.status = "Opening browser for Google / YouTube Music sign-in...".to_string();
+        (
+            guard.store.yt_auth.client_id.trim().to_string(),
+            guard.store.yt_auth.client_secret.trim().to_string(),
+        )
+    };
+    emit_snapshot(&app, &state);
+    let shared = state.inner().clone();
+    thread::spawn(move || match run_oauth_loopback_flow(client_id, client_secret) {
+        Ok((access_token, refresh_token, expires_in, account_label)) => {
+            if let Ok(mut guard) = shared.lock() {
+                guard.store.yt_auth.access_token = access_token;
+                if !refresh_token.is_empty() {
+                    guard.store.yt_auth.refresh_token = refresh_token;
+                }
+                guard.store.yt_auth.expires_at_unix = now_unix_secs() + expires_in;
+                guard.store.yt_auth.connected_account = account_label.clone();
+                let _ = guard.store.save();
+                guard.status = format!("Connected Google Library ({account_label})");
+            }
+            emit_snapshot(&app, &shared);
+            emit_toast(&app, format!("Signed in as {account_label}"), false);
+        }
+        Err(err) => {
+            emit_toast(&app, format!("Sign-in failed: {err}"), true);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn sign_out_google(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.yt_auth.access_token.clear();
+        guard.store.yt_auth.refresh_token.clear();
+        guard.store.yt_auth.expires_at_unix = 0;
+        guard.store.yt_auth.connected_account.clear();
+        guard.store.yt_auth.yt_session_connected = false;
+        guard.playlists.clear();
+        guard.selected_playlist_id = None;
+        let _ = guard.store.save();
+        guard.status = "Signed out of YouTube Music.".to_string();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_session_login(state: State<'_, SharedState>) -> Result<(), String> {
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
+    let vol = guard.store.volume;
+    guard.player.open_session_login(vol);
+    Ok(())
+}
+
+#[tauri::command]
+fn close_session_login(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.yt_auth.yt_session_connected = true;
+        let _ = guard.store.save();
+        guard.player.close_session_login();
+        guard.status = "Audio session saved. FREQ engine is now headless.".to_string();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn select_track(app: AppHandle, state: State<'_, SharedState>, idx: usize) -> Result<(), String> {
+    select_track_internal(app, state.inner().clone(), idx);
+    Ok(())
+}
+
+#[tauri::command]
+fn play_or_inject_track(app: AppHandle, state: State<'_, SharedState>, track: TrackItem) -> Result<(), String> {
+    let action = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let existing = guard.tracks.iter().position(|t| {
+            (!track.video_id.trim().is_empty() && t.video_id == track.video_id)
+                || (t.title.eq_ignore_ascii_case(&track.title)
+                    && t.artist.eq_ignore_ascii_case(&track.artist))
+        });
+        if let Some(idx) = existing {
+            Ok(idx)
+        } else if !track.video_id.trim().is_empty() {
+            guard.tracks.insert(0, track);
+            Ok(0)
+        } else {
+            Err((
+                format!("{} {} official audio", track.artist, track.title),
+                format!("{} — {}", track.artist, track.title),
+            ))
+        }
+    };
+    match action {
+        Ok(idx) => select_track_internal(app, state.inner().clone(), idx),
+        Err((query, label)) => search_and_play(app, state, query, label)?,
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_play_pause(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let need_select = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let track = guard.current_track();
+        guard.is_playing = !guard.is_playing;
+        if guard.is_playing {
+            if !track.video_id.trim().is_empty() {
+                guard.player.play();
+                guard.status = format!("Playing: {} — {}", track.artist, track.title);
+                None
+            } else {
+                guard.is_playing = false;
+                Some(guard.current_idx)
+            }
+        } else {
+            guard.player.pause();
+            guard.status = "Paused".to_string();
+            None
+        }
+    };
+    if let Some(idx) = need_select {
+        select_track_internal(app, state.inner().clone(), idx);
+    } else {
+        emit_snapshot(&app, &state);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn next_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let next_idx = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.tracks.is_empty() {
+            return Ok(());
+        }
+        if guard.repeat_one {
+            guard.position_sec = 0.0;
+            guard.listened_sec = 0.0;
+            guard.scrobbled_this_track = false;
+            guard.is_playing = true;
+            guard.player.seek_to(0.0);
+            guard.player.play();
+            None
+        } else if guard.shuffle {
+            Some((guard.current_idx + 2) % guard.tracks.len())
+        } else {
+            Some((guard.current_idx + 1) % guard.tracks.len())
+        }
+    };
+    if let Some(idx) = next_idx {
+        select_track_internal(app, state.inner().clone(), idx);
+    } else {
+        emit_snapshot(&app, &state);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn prev_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let prev_idx = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.tracks.is_empty() {
+            return Ok(());
+        }
+        if guard.current_idx == 0 {
+            guard.tracks.len() - 1
+        } else {
+            guard.current_idx - 1
+        }
+    };
+    select_track_internal(app, state.inner().clone(), prev_idx);
+    Ok(())
+}
+
+#[tauri::command]
+fn seek_to(app: AppHandle, state: State<'_, SharedState>, sec: f32) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.position_sec = sec.max(0.0);
+        guard.player.seek_to(sec.max(0.0));
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_volume(state: State<'_, SharedState>, volume: f32) -> Result<(), String> {
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
+    guard.store.volume = volume.clamp(0.0, 1.0);
+    let vol = guard.store.volume;
+    guard.player.set_volume(vol);
+    let _ = guard.store.save();
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_shuffle(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.shuffle = !guard.shuffle;
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_repeat(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.repeat_one = !guard.repeat_one;
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn search_and_play(app: AppHandle, state: State<'_, SharedState>, query: String, label: String) -> Result<(), String> {
+    let (mut auth, signed_in) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.status = format!("Finding playable stream for '{label}'...");
+        (guard.store.yt_auth.clone(), guard.is_signed_in())
+    };
+    if !signed_in {
+        emit_toast(&app, "Connect your Google account first to stream from YouTube Music.".to_string(), true);
+        return Ok(());
+    }
+    emit_snapshot(&app, &state);
+    let shared = state.inner().clone();
+    thread::spawn(move || {
+        let res = ensure_valid_access_token(&mut auth)
+            .and_then(|token| fetch_suggested_music(&token, &query));
+        match res {
+            Ok(tracks) => {
+                if let Ok(mut guard) = shared.lock() {
+                    guard.tracks = tracks;
+                    guard.status = format!("Loaded '{label}'");
+                }
+                select_track_internal(app, shared, 0);
+            }
+            Err(err) => emit_toast(&app, err, true),
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn load_playlist_tracks(app: AppHandle, state: State<'_, SharedState>, playlist_id: String, playlist_title: String) -> Result<(), String> {
+    let mut auth = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.selected_playlist_id = Some(playlist_id.clone());
+        guard.status = format!("Loading playlist '{playlist_title}'...");
+        guard.store.yt_auth.clone()
+    };
+    emit_snapshot(&app, &state);
+    let shared = state.inner().clone();
+    thread::spawn(move || {
+        let res = ensure_valid_access_token(&mut auth)
+            .and_then(|token| fetch_playlist_tracks(&token, &playlist_id));
+        match res {
+            Ok(tracks) => {
+                if let Ok(mut guard) = shared.lock() {
+                    guard.tracks = tracks;
+                    guard.status = format!("Loaded playlist '{playlist_title}'");
+                }
+                select_track_internal(app, shared, 0);
+            }
+            Err(err) => emit_toast(&app, err, true),
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn load_liked_queue(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let has_liked = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if !guard.liked_tracks.is_empty() {
+            guard.tracks = guard.liked_tracks.clone();
+            guard.selected_playlist_id = None;
+            true
+        } else {
+            false
+        }
+    };
+    if has_liked {
+        select_track_internal(app, state.inner().clone(), 0);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn play_channel(app: AppHandle, state: State<'_, SharedState>, channel_id: String, channel_name: String) -> Result<(), String> {
+    let mut auth = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.status = format!("Loading tracks from '{channel_name}'...");
+        guard.store.yt_auth.clone()
+    };
+    emit_snapshot(&app, &state);
+    let shared = state.inner().clone();
+    thread::spawn(move || {
+        let res = ensure_valid_access_token(&mut auth)
+            .and_then(|token| fetch_channel_tracks(&token, &channel_id, &channel_name));
+        match res {
+            Ok(tracks) => {
+                if let Ok(mut guard) = shared.lock() {
+                    guard.tracks = tracks;
+                    guard.status = format!("Channel: {channel_name}");
+                }
+                select_track_internal(app, shared, 0);
+            }
+            Err(err) => emit_toast(&app, err, true),
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn rate_current_track(app: AppHandle, state: State<'_, SharedState>, rating: String) -> Result<(), String> {
+    let (track, mut auth, signed_in) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        (guard.current_track(), guard.store.yt_auth.clone(), guard.is_signed_in())
+    };
+    if !signed_in || track.video_id.trim().is_empty() {
+        return Ok(());
+    }
+    thread::spawn(move || {
+        let res = ensure_valid_access_token(&mut auth)
+            .and_then(|token| rate_youtube_video(&token, &track.video_id, &rating));
+        match res {
+            Ok(()) => {
+                let verb = if rating == "like" { "Liked" } else { "Disliked" };
+                emit_toast(&app, format!("{verb} '{}' on YouTube Music.", track.title), false);
+            }
+            Err(err) => emit_toast(&app, err, true),
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn add_current_to_playlist(app: AppHandle, state: State<'_, SharedState>, playlist_id: String, playlist_title: String) -> Result<(), String> {
+    let (track, mut auth, signed_in) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        (guard.current_track(), guard.store.yt_auth.clone(), guard.is_signed_in())
+    };
+    if !signed_in || track.video_id.trim().is_empty() {
+        emit_toast(&app, "Track video ID is not resolved yet.".to_string(), true);
+        return Ok(());
+    }
+    thread::spawn(move || {
+        let res = ensure_valid_access_token(&mut auth).and_then(|token| {
+            add_video_to_youtube_playlist(&token, &playlist_id, &track.video_id)?;
+            let _ = rate_youtube_video(&token, &track.video_id, "like");
+            Ok(())
+        });
+        match res {
+            Ok(()) => emit_toast(&app, format!("Added '{}' to '{}'.", track.title, playlist_title), false),
+            Err(err) => emit_toast(&app, err, true),
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn reload_lyrics(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    trigger_lyrics_fetch(app, state.inner().clone(), true);
+    Ok(())
+}
+
+#[tauri::command]
+fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: SettingsPatch) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if let Some(v) = patch.theme_mode { guard.store.theme_mode = v; }
+        if let Some(v) = patch.stage_effect { guard.store.stage_effect = v; }
+        if let Some(v) = patch.ui_skin { guard.store.ui_skin = v; }
+        if let Some(v) = patch.lyric_glow { guard.store.lyric_glow = v; }
+        if let Some(v) = patch.lyric_font_size { guard.store.lyric_font_size = v.clamp(16.0, 44.0); }
+        if let Some(v) = patch.show_stage_playback_bar { guard.store.show_stage_playback_bar = v; }
+        if let Some(v) = patch.show_stage_queue_history { guard.store.show_stage_queue_history = v; }
+        if let Some(v) = patch.onboarding_dismissed { guard.store.onboarding_dismissed = v; }
+        if let Some(v) = patch.debug_logging {
+            guard.store.debug_logging = v;
+            logger::set_enabled(v);
+        }
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_logs_folder() -> Result<(), String> {
+    let dir = logger::log_dir_path();
+    open_folder_in_file_manager(&dir)
+}
+
+fn main() {
+    if std::env::args().any(|a| a == "--engine") {
+        player::run_engine_process();
+        return;
+    }
+
+    logger::init_launch_log();
+    let store = FreqProfileStore::load();
+    if store.debug_logging {
+        logger::set_enabled(true);
+    }
+
+    let (player, player_rx) = YouTubePlayerBridge::spawn();
+    let initial_status = if !store.yt_auth.access_token.is_empty() || !store.yt_auth.refresh_token.is_empty() {
+        if store.yt_auth.connected_account.is_empty() {
+            "YouTube Music session ready".to_string()
+        } else {
+            format!("Signed in as {}", store.yt_auth.connected_account)
+        }
+    } else {
+        "Connect your YouTube Music account to sync playlists and stream.".to_string()
+    };
+
+    let shared_state: SharedState = Arc::new(Mutex::new(BackendState {
+        store,
+        player,
+        tracks: sample_catalog(),
+        playlists: Vec::new(),
+        liked_tracks: Vec::new(),
+        subscribed_artists: Vec::new(),
+        fresh_releases: Vec::new(),
+        selected_playlist_id: None,
+        current_idx: 0,
+        is_playing: false,
+        position_sec: 0.0,
+        listened_sec: 0.0,
+        scrobbled_this_track: false,
+        shuffle: false,
+        repeat_one: false,
+        status: initial_status,
+        lyrics_cache: HashMap::new(),
+        lyrics_is_synced: false,
+        lyrics_status: "Select a track to load synced lyrics.".to_string(),
+    }));
+
+    let state_for_events = Arc::clone(&shared_state);
+
+    tauri::Builder::default()
+        .manage(shared_state)
+        .setup(move |app| {
+            let app_handle = app.handle().clone();
+            let state_bg = Arc::clone(&state_for_events);
+
+            thread::spawn(move || {
+                while let Ok(ev) = player_rx.recv() {
+                    match ev {
+                        PlayerEvent::Ready => {
+                            if let Ok(mut guard) = state_bg.lock() {
+                                let vol = guard.store.volume;
+                                guard.player.set_volume(vol);
+                            }
+                        }
+                        PlayerEvent::State { playing, current_time, duration } => {
+                            let mut should_scrobble = None;
+                            if let Ok(mut guard) = state_bg.lock() {
+                                let prev_pos = guard.position_sec;
+                                guard.is_playing = playing;
+                                if current_time >= 0.0 {
+                                    guard.position_sec = current_time;
+                                    if playing && current_time > prev_pos && (current_time - prev_pos) < 3.0 {
+                                        guard.listened_sec += current_time - prev_pos;
+                                    }
+                                }
+                                if duration > 1.0 && !guard.tracks.is_empty() {
+                                    let idx = guard.current_idx % guard.tracks.len();
+                                    guard.tracks[idx].duration_sec = duration.round() as u32;
+                                }
+                                if !guard.scrobbled_this_track && guard.listened_sec >= 30.0 {
+                                    guard.scrobbled_this_track = true;
+                                    let t = guard.current_track();
+                                    let thumb = upgrade_artwork_url(&t.thumbnail_url, &t.video_id);
+                                    let _ = guard.store.record_play(
+                                        Platform::YouTubeMusic,
+                                        t.title.clone(),
+                                        t.artist.clone(),
+                                        t.album.clone(),
+                                        vec![t.genre.clone()],
+                                        t.video_id.clone(),
+                                        thumb,
+                                    );
+                                    should_scrobble = Some(t.title);
+                                }
+                            }
+                            let _ = app_handle.emit(
+                                "playback-tick",
+                                serde_json::json!({
+                                    "playing": playing,
+                                    "position_sec": current_time,
+                                    "duration_sec": duration
+                                }),
+                            );
+                            if should_scrobble.is_some() {
+                                emit_snapshot(&app_handle, &state_bg);
+                            }
+                        }
+                        PlayerEvent::Ended => {
+                            let next_idx = {
+                                let guard = match state_bg.lock() {
+                                    Ok(g) => g,
+                                    Err(_) => continue,
+                                };
+                                if guard.tracks.is_empty() {
+                                    None
+                                } else if guard.repeat_one {
+                                    Some(guard.current_idx)
+                                } else if guard.shuffle {
+                                    Some((guard.current_idx + 2) % guard.tracks.len())
+                                } else {
+                                    Some((guard.current_idx + 1) % guard.tracks.len())
+                                }
+                            };
+                            if let Some(idx) = next_idx {
+                                select_track_internal(app_handle.clone(), Arc::clone(&state_bg), idx);
+                            }
+                        }
+                        PlayerEvent::SessionSignedIn => {
+                            if let Ok(mut guard) = state_bg.lock() {
+                                guard.store.yt_auth.yt_session_connected = true;
+                                let _ = guard.store.save();
+                                guard.player.close_session_login();
+                                guard.status = "YouTube Music paid audio session connected!".to_string();
+                            }
+                            emit_snapshot(&app_handle, &state_bg);
+                            emit_toast(&app_handle, "Audio session connected!".to_string(), false);
+                        }
+                        PlayerEvent::FallbackActive { video_id } => {
+                            logger::log_event("FALLBACK", &format!("FallbackActive {video_id}"));
+                        }
+                        PlayerEvent::Error { code } => {
+                            if code == 101 || code == 150 {
+                                if let Ok(mut guard) = state_bg.lock() {
+                                    let t = guard.current_track();
+                                    if !t.video_id.trim().is_empty() {
+                                        let vol = guard.store.volume;
+                                        guard.player.load_fallback(&t.video_id, vol);
+                                    }
+                                }
+                            } else {
+                                emit_toast(&app_handle, format!("YouTube player error ({code})."), true);
+                            }
+                        }
+                    }
+                }
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            bootstrap_profile,
+            start_google_signin,
+            sign_out_google,
+            open_session_login,
+            close_session_login,
+            select_track,
+            play_or_inject_track,
+            toggle_play_pause,
+            next_track,
+            prev_track,
+            seek_to,
+            set_volume,
+            toggle_shuffle,
+            toggle_repeat,
+            search_and_play,
+            load_playlist_tracks,
+            load_liked_queue,
+            play_channel,
+            rate_current_track,
+            add_current_to_playlist,
+            reload_lyrics,
+            update_settings,
+            open_logs_folder
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running FREQ Tauri application");
+}

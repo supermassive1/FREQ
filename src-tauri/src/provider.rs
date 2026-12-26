@@ -1,0 +1,61 @@
+use crate::storage::TrackItem;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ProviderId {
+    YouTubeMusic,
+    Spotify,
+    AppleMusic,
+    LocalLibrary,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ProviderAvailability {
+    Active,
+    ComingSoon,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProviderSummary {
+    pub id: ProviderId,
+    pub name: &'static str,
+    pub subtitle: &'static str,
+    pub availability: ProviderAvailability,
+}
+
+pub fn catalog_providers() -> Vec<ProviderSummary> {
+    vec![
+        ProviderSummary {
+            id: ProviderId::YouTubeMusic,
+            name: "YouTube Music",
+            subtitle: "Library OAuth + Headless Audio Session",
+            availability: ProviderAvailability::Active,
+        },
+        ProviderSummary {
+            id: ProviderId::Spotify,
+            name: "Spotify",
+            subtitle: "Web API + Native Connect SDK",
+            availability: ProviderAvailability::ComingSoon,
+        },
+        ProviderSummary {
+            id: ProviderId::AppleMusic,
+            name: "Apple Music",
+            subtitle: "MusicKit Library & Streaming",
+            availability: ProviderAvailability::ComingSoon,
+        },
+        ProviderSummary {
+            id: ProviderId::LocalLibrary,
+            name: "Local Files",
+            subtitle: "FLAC / MP3 / WAV Folder Scanner",
+            availability: ProviderAvailability::ComingSoon,
+        },
+    ]
+}
+
+#[allow(dead_code)]
+pub trait MusicProvider {
+    fn id(&self) -> ProviderId;
+    fn display_name(&self) -> &'static str;
+    fn is_connected(&self) -> bool;
+    fn search_tracks(&self, query: &str) -> Result<Vec<TrackItem>, String>;
+}
