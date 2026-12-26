@@ -4,7 +4,7 @@ All notable infrastructure, playback engine, discovery, and interface updates fo
 
 ---
 
-## [v0.4.15] — 2026-12-26
+## [v0.4.16] — 2026-12-26
 ### Diagnostics & Release Automation
 * **Structured Diagnostic Logging (`logger.rs`):** Replaced raw Unix epoch integers with human-readable ISO-8601 UTC timestamps with millisecond precision (`YYYY-MM-DD HH:MM:SS.mmm UTC`), elapsed session uptime (`+MM:SS.mmm`), process role & OS PID (`main:<pid>` / `engine:<pid>`), named thread context (`thread=player-events`), session launch headers, and captured stack traces on panics and debug exceptions.
 * **Automated GitHub Release Notes (`build-windows.yml`):** Added automatic changelog extraction so every GitHub Release displays its version update log directly on the Releases page and bundles `CHANGELOG.md` inside the portable Windows `.zip`.

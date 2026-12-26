@@ -25,24 +25,37 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.15"
+            $ver = "0.4.16"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
 
-          $notes = "Release FREQ v$ver"
+          $notesLines = @("Release FREQ v$ver")
           if (Test-Path "CHANGELOG.md") {
-            $cl = Get-Content "CHANGELOG.md" -Raw
-            $escaped = [regex]::Escape($ver)
-            if ($cl -match "(?ms)(## \[v$escaped\].*?)(?=?
-## \[v|\z)") {
-              $notes = $Matches[1].Trim()
+            $allLines = Get-Content "CHANGELOG.md"
+            $header = "## [v$ver]"
+            $capturing = $false
+            $extracted = @()
+            foreach ($line in $allLines) {
+              if ($line.StartsWith($header)) {
+                $capturing = $true
+                $extracted += $line
+                continue
+              }
+              if ($capturing) {
+                if ($line.StartsWith("## [v")) {
+                  break
+                }
+                $extracted += $line
+              }
+            }
+            if ($extracted.Count -gt 0) {
+              $notesLines = $extracted
             } else {
-              $notes = ($cl -split "?
-" | Select-Object -First 40) -join "`n"
+              $notesLines = $allLines | Select-Object -First 40
             }
           }
-          Set-Content -Path "release-notes.md" -Value $notes -Encoding UTF8
+          Set-Content -Path "release-notes.md" -Value ($notesLines -join [Environment]::NewLine) -Encoding UTF8
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
