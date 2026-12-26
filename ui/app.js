@@ -36,6 +36,29 @@
     return `${m}:${s < 10 ? "0" : ""}${s}`;
   }
 
+  function cleanArtist(artist) {
+    return String(artist || "")
+      .replace(/\s*-\s*Topic$/i, "")
+      .trim();
+  }
+
+  function formatTrackSub(t) {
+    if (!t) return "";
+    const artist = cleanArtist(t.artist);
+    const rawAlbum = String(t.album || "").trim();
+    const isSyntheticAlbum =
+      !rawAlbum ||
+      /^Suggested\s*•/i.test(rawAlbum) ||
+      /^Channel\s*•/i.test(rawAlbum) ||
+      /^YouTube Music/i.test(rawAlbum) ||
+      /^Liked Music$/i.test(rawAlbum) ||
+      /official audio/i.test(rawAlbum);
+    if (isSyntheticAlbum) {
+      return artist || "YouTube Music";
+    }
+    return artist ? `${artist} • ${rawAlbum}` : rawAlbum;
+  }
+
   function currentTrack() {
     if (!state || !state.tracks || state.tracks.length === 0) return null;
     return state.tracks[state.current_idx % state.tracks.length];
@@ -143,7 +166,7 @@
     if (t) {
       $("mini-art").innerHTML = artHtml(t.thumbnail_url, t.title, false);
       $("mini-title").textContent = t.title;
-      $("mini-sub").textContent = `${t.artist} • ${t.album}`;
+      $("mini-sub").textContent = formatTrackSub(t);
     }
 
     $("vol-slider").value = String(state.volume ?? 0.75);
@@ -199,7 +222,7 @@
         </div>
         <div class="card-row">
           ${h.listen_again.map((t, i) => renderCard(
-            { thumb: t.thumbnail_url, title: t.title, sub: `Song • ${t.artist}` },
+            { thumb: t.thumbnail_url, title: t.title, sub: `Song • ${cleanArtist(t.artist)}` },
             { active: curVid && t.video_id === curVid, attrs: `data-play-la="${i}"` }
           )).join("")}
         </div>
@@ -222,7 +245,7 @@
                 <div class="qp-art">${artHtml(t.thumbnail_url, t.title, false)}</div>
                 <div class="qp-meta">
                   <div class="qp-title">${esc(t.title)}</div>
-                  <div class="qp-sub">${esc(t.artist)}</div>
+                  <div class="qp-sub">${esc(cleanArtist(t.artist))}</div>
                 </div>
               </div>
             `).join("")}
@@ -407,7 +430,7 @@
             <div class="track-thumb">${artHtml(t.thumbnail_url, t.title, false)}</div>
             <div class="track-info">
               <div class="track-title">${esc(t.title)}</div>
-              <div class="track-sub">${esc(t.artist)} • ${esc(t.album)}</div>
+              <div class="track-sub">${esc(formatTrackSub(t))}</div>
             </div>
             <div class="track-dur">${fmtTime(t.duration_sec)}</div>
           </div>
@@ -489,7 +512,7 @@
             ${t ? artHtml(t.thumbnail_url, t.title, false) : ""}
           </div>
           <h2 style="font-size:22px">${esc(t?.title || "No Track")}</h2>
-          <p style="color:var(--text-muted);margin-top:4px">${esc(t ? `${t.artist} • ${t.album}` : "")}</p>
+          <p style="color:var(--text-muted);margin-top:4px">${esc(t ? formatTrackSub(t) : "")}</p>
         </div>
         <div class="panel-box">
           <h3 style="margin-bottom:12px">Up Next</h3>
@@ -701,7 +724,7 @@
     }
     $("stage-art").innerHTML = artHtml(t.thumbnail_url, t.title, false);
     $("stage-title").textContent = t.title;
-    $("stage-sub").textContent = `${t.artist} • ${t.album}`;
+    $("stage-sub").textContent = formatTrackSub(t);
 
     const lines = state.lyrics?.lines || [];
     const listEl = $("stage-lyrics-list");
@@ -740,14 +763,7 @@
     ` : "";
     $("stage-prev-card").onclick = () => invoke("prev_track");
 
-    $("stage-center-pill").innerHTML = `
-      <button class="ctl-btn" id="st-prev">⏮</button>
-      <button class="play-btn" id="st-play" style="width:36px;height:36px">${state.is_playing ? "⏸" : "▶"}</button>
-      <button class="ctl-btn" id="st-next">⏭</button>
-    `;
-    $("st-prev").onclick = () => invoke("prev_track");
-    $("st-play").onclick = () => invoke("toggle_play_pause");
-    $("st-next").onclick = () => invoke("next_track");
+
 
     $("stage-next-card").innerHTML = nt ? `
       <div style="min-width:0;text-align:right">
@@ -775,13 +791,21 @@
     if (!forceScroll && activeIdx === lastActiveLyricIdx) return;
     lastActiveLyricIdx = activeIdx;
 
-    const nodes = $("stage-lyrics-list").querySelectorAll(".lyric-line");
+    const listEl = $("stage-lyrics-list");
+    const nodes = listEl.querySelectorAll(".lyric-line");
     nodes.forEach((node, i) => {
       node.classList.toggle("active", i === activeIdx);
       node.classList.toggle("glow", i === activeIdx && !!state.lyric_glow);
       node.classList.toggle("past", i < activeIdx);
     });
-    nodes[activeIdx]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const activeNode = nodes[activeIdx];
+    if (activeNode) {
+      const targetTop = Math.max(
+        0,
+        activeNode.offsetTop - listEl.clientHeight / 2 + activeNode.clientHeight / 2
+      );
+      listEl.scrollTo({ top: targetTop, behavior: forceScroll ? "auto" : "smooth" });
+    }
   }
 
   function renderStageDrawers() {

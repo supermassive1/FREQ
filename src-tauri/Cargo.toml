@@ -1,6 +1,6 @@
 [package]
 name = "freq"
-version = "0.4.2"
+version = "0.4.4"
 edition = "2021"
 description = "FREQ — Native Rust + Tauri desktop music player for YouTube Music."
 
@@ -15,10 +15,13 @@ directories = "5"
 ureq = { version = "2", features = ["json"] }
 tiny_http = "0.12"
 urlencoding = "2"
-tao = "0.30"
-wry = "0.47"
+tao = "0.33"
+wry = "0.51"
 
 [profile.release]
-opt-level = 2
+opt-level = 0
 strip = true
 panic = "abort"
+
+[profile.release.package."*"]
+opt-level = 2

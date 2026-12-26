@@ -49,7 +49,7 @@ html, body {
   font-size: 14px;
   line-height: 1.4;
   -webkit-font-smoothing: antialiased;
-  overflow: hidden;
+  overflow: clip;
   user-select: none;
 }
 
@@ -708,13 +708,15 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 
 /* ================= BOTTOM TRANSPORT BAR ================= */
 .transport-bar {
+  position: relative;
   height: 76px;
   flex-shrink: 0;
-  background: #101218;
+  background: rgba(16, 18, 24, 0.94);
+  backdrop-filter: blur(20px);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  z-index: 25;
+  z-index: 120;
 }
 
 .scrub-wrap {
@@ -872,12 +874,15 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 /* ================= LYRICS STAGE ================= */
 .lyrics-stage {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 76px;
   z-index: 100;
   background: #07080c;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 .lyrics-stage.hidden {
   display: none;
@@ -932,7 +937,8 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 32px 100px;
+  padding: 0 32px 76px;
+  overflow: hidden;
 }
 .stage-hero {
   text-align: center;
@@ -962,10 +968,13 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   margin-top: 3px;
 }
 .stage-lyrics-list {
+  position: relative;
   flex: 1;
+  min-height: 0;
   width: 100%;
   max-width: 780px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   text-align: center;
   padding: 24px 16px 64px;
   font-family: var(--font-light);
@@ -1025,7 +1034,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 
 .stage-hud {
   position: absolute;
-  bottom: 18px;
+  bottom: 14px;
   left: 24px;
   right: 24px;
   z-index: 6;
