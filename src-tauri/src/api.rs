@@ -942,7 +942,7 @@ pub fn fetch_community_playlists(
     query: &str,
     seed_label: &str,
 ) -> Result<Vec<crate::storage::CachedCommunityPlaylist>, String> {
-    let encoded = urlencoding::encode(query);
+    let encoded = urlencoding::encode(query).into_owned();
     let url = format!(
         "https://www.googleapis.com/youtube/v3/search?part=snippet&type=playlist&maxResults=6&q={encoded}"
     );
@@ -1003,8 +1003,9 @@ pub fn search_music_ranked(token: &str, query: &str) -> Result<SearchDropdownRes
             tracks: Vec::new(),
         });
     }
-    let encoded_q = urlencoding::encode(trimmed);
-    let encoded_music = urlencoding::encode(&format!("{trimmed} official audio"));
+    let encoded_q = urlencoding::encode(trimmed).into_owned();
+    let music_query = format!("{trimmed} official audio");
+    let encoded_music = urlencoding::encode(&music_query).into_owned();
 
     // 1. Search top matching artist channels (up to 3)
     let mut artists: Vec<SearchArtistResult> = Vec::new();
