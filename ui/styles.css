@@ -1139,3 +1139,24 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   gap: 8px;
   margin-top: 8px;
 }
+
+/* Active state for Shuffle & Repeat icon buttons */
+.toggle-icon-btn {
+  position: relative;
+  color: var(--text-muted);
+}
+.toggle-icon-btn.active {
+  color: var(--accent);
+  background: rgba(255, 0, 51, 0.14);
+}
+.toggle-icon-btn.active::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}

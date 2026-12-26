@@ -149,10 +149,7 @@
     $("vol-slider").value = String(state.volume ?? 0.75);
     $("btn-shuffle").classList.toggle("active", !!state.shuffle);
     $("btn-repeat").classList.toggle("active", !!state.repeat_one);
-    $("btn-themes").classList.toggle("active", activeTab === "themes");
     $("btn-lyrics-stage").classList.toggle("active", stageOpen);
-    $("btn-log-toggle").textContent = state.debug_logging ? "Log: ON" : "Log: OFF";
-    $("btn-log-toggle").classList.toggle("active", !!state.debug_logging);
   }
 
   function renderCard(item, opts = {}) {
@@ -339,13 +336,15 @@
         selectedMood = btn.dataset.mood;
         if (selectedMood === "All") {
           invoke("load_liked_queue");
+          renderHome();
         } else {
           invoke("search_and_play", {
             query: `${selectedMood} music mix official audio`,
             label: `Mood: ${selectedMood}`
           });
+          activeTab = "nowplaying";
+          renderAll();
         }
-        renderHome();
       });
     });
 
@@ -602,41 +601,57 @@
     });
   }
 
-  function renderThemes() {
+  function renderSettings() {
     const main = $("main-view");
     main.innerHTML = `
       <div class="shelf-header">
         <div>
-          <div class="shelf-kicker">APPEARANCE</div>
-          <h1 class="shelf-title">Themes &amp; Stage Settings</h1>
+          <div class="shelf-kicker">PREFERENCES &amp; DIAGNOSTICS</div>
+          <h1 class="shelf-title">Settings</h1>
         </div>
       </div>
-      <div class="panel-box" style="max-width:560px">
-        <div style="margin-bottom:18px">
-          <strong>Theme Mode</strong>
-          <div class="chip-row">
-            ${["Ambient", "Oled", "StudioDark"].map((m) =>
-              `<button class="mood-chip ${state.theme_mode === m ? "active" : ""}" data-set-theme="${m}">${m}</button>`
-            ).join("")}
+      <div style="display:flex;flex-direction:column;gap:20px;max-width:600px">
+        <div class="panel-box">
+          <h3 style="margin-bottom:14px">Themes &amp; Stage Appearance</h3>
+          <div style="margin-bottom:18px">
+            <strong>Theme Mode</strong>
+            <div class="chip-row">
+              ${["Ambient", "Oled", "StudioDark"].map((m) =>
+                `<button class="mood-chip ${state.theme_mode === m ? "active" : ""}" data-set-theme="${m}">${m}</button>`
+              ).join("")}
+            </div>
+          </div>
+          <div style="margin-bottom:18px">
+            <strong>Lyrics Stage Backdrop</strong>
+            <div class="chip-row">
+              ${["Blur", "Pulse", "Minimal"].map((e) =>
+                `<button class="mood-chip ${state.stage_effect === e ? "active" : ""}" data-set-effect="${e}">${e}</button>`
+              ).join("")}
+            </div>
+          </div>
+          <div style="margin-bottom:18px">
+            <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
+              <input type="checkbox" id="chk-glow" ${state.lyric_glow ? "checked" : ""} />
+              <span>Enable Subtle Lyric Glow</span>
+            </label>
+          </div>
+          <div>
+            <label>Lyric Font Size: <strong id="lbl-fs">${Math.round(state.lyric_font_size)}px</strong></label>
+            <input type="range" id="rng-fs" min="18" max="42" step="1" value="${state.lyric_font_size}" style="width:100%;margin-top:6px" />
           </div>
         </div>
-        <div style="margin-bottom:18px">
-          <strong>Lyrics Stage Backdrop</strong>
-          <div class="chip-row">
-            ${["Blur", "Pulse", "Minimal"].map((e) =>
-              `<button class="mood-chip ${state.stage_effect === e ? "active" : ""}" data-set-effect="${e}">${e}</button>`
-            ).join("")}
+
+        <div class="panel-box">
+          <h3 style="margin-bottom:8px">Diagnostics &amp; Logs</h3>
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">
+            Toggle verbose player &amp; engine logging or open the logs folder in File Explorer.
+          </p>
+          <div style="display:flex;align-items:center;gap:10px">
+            <button id="settings-log-toggle" class="${state.debug_logging ? "btn-primary" : "btn-secondary"}">
+              ${state.debug_logging ? "Debug Logging: ON" : "Debug Logging: OFF"}
+            </button>
+            <button id="settings-open-logs" class="btn-secondary">Open Logs Folder</button>
           </div>
-        </div>
-        <div style="margin-bottom:18px">
-          <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
-            <input type="checkbox" id="chk-glow" ${state.lyric_glow ? "checked" : ""} />
-            <span>Enable Subtle Lyric Glow</span>
-          </label>
-        </div>
-        <div>
-          <label>Lyric Font Size: <strong id="lbl-fs">${Math.round(state.lyric_font_size)}px</strong></label>
-          <input type="range" id="rng-fs" min="18" max="42" step="1" value="${state.lyric_font_size}" style="width:100%;margin-top:6px" />
         </div>
       </div>
     `;
@@ -650,6 +665,12 @@
     $("rng-fs")?.addEventListener("input", (e) => {
       $("lbl-fs").textContent = `${e.target.value}px`;
       invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
+    });
+    $("settings-log-toggle")?.addEventListener("click", () => {
+      invoke("update_settings", { patch: { debug_logging: !state.debug_logging } });
+    });
+    $("settings-open-logs")?.addEventListener("click", () => {
+      invoke("open_logs_folder");
     });
   }
 
@@ -937,7 +958,7 @@
     else if (activeTab === "explore") renderExplore();
     else if (activeTab === "nowplaying") renderNowPlaying();
     else if (activeTab === "stats") renderStats();
-    else if (activeTab === "themes") renderThemes();
+    else if (activeTab === "settings") renderSettings();
   }
 
   function renderAll() {
@@ -981,8 +1002,7 @@
     $("btn-repeat").onclick = () => invoke("toggle_repeat");
     $("btn-lyrics-stage").onclick = () => stageOpen ? closeLyricsStage() : openLyricsStage();
     $("mini-now-playing").onclick = () => openLyricsStage();
-    $("btn-log-toggle").onclick = () => invoke("update_settings", { patch: { debug_logging: !state.debug_logging } });
-    $("btn-open-logs").onclick = () => invoke("open_logs_folder");
+
 
     $("vol-slider").oninput = (e) => invoke("set_volume", { volume: Number(e.target.value) });
 
