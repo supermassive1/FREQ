@@ -1461,8 +1461,13 @@ fn play_channel(app: AppHandle, state: State<'_, SharedState>, channel_id: Strin
 #[tauri::command]
 fn rate_current_track(app: AppHandle, state: State<'_, SharedState>, rating: String) -> Result<(), String> {
     let (track, mut auth, signed_in) = {
-        let guard = state.lock().map_err(|e| e.to_string())?;
-        (guard.current_track(), guard.store.yt_auth.clone(), guard.is_signed_in())
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let t = guard.current_track();
+        if rating.eq_ignore_ascii_case("dislike") && !t.video_id.trim().is_empty() {
+            guard.store.record_dislike(&t.video_id, &t.artist);
+            let _ = guard.store.save();
+        }
+        (t, guard.store.yt_auth.clone(), guard.is_signed_in())
     };
     if !signed_in || track.video_id.trim().is_empty() {
         return Ok(());
@@ -1670,6 +1675,7 @@ fn main() {
         "Connect your YouTube Music account to sync playlists and stream.".to_string()
     };
 
+    let cached_discovered = store.cached_buffet.discovered_tracks.clone();
     let shared_state: SharedState = Arc::new(Mutex::new(BackendState {
         store,
         player,
@@ -1677,7 +1683,7 @@ fn main() {
         playlists: Vec::new(),
         liked_tracks: Vec::new(),
         playlist_tracks: Vec::new(),
-        discovered_tracks: store.cached_buffet.discovered_tracks.clone(),
+        discovered_tracks: cached_discovered,
         user_selected_track: false,
         subscribed_artists: Vec::new(),
         fresh_releases: Vec::new(),

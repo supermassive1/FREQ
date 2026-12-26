@@ -105,6 +105,18 @@
     banner.classList.remove("hidden");
   }
 
+  function openTasteModal() {
+    const selected = new Set((state?.taste_seeds || []).map((s) => s.toLowerCase()));
+    const chipsEl = $("taste-genre-chips");
+    chipsEl.innerHTML = STARTER_GENRES.map((g) => `
+      <button type="button" class="mood-chip ${selected.has(g.toLowerCase()) ? "active" : ""}" data-taste-chip="${esc(g)}">${esc(g)}</button>
+    `).join("");
+    chipsEl.querySelectorAll("[data-taste-chip]").forEach((btn) => {
+      btn.onclick = () => btn.classList.toggle("active");
+    });
+    $("modal-taste").classList.remove("hidden");
+  }
+
   function openLauncher() {
     launcherOpen = true;
     $("launcher-screen").classList.remove("hidden");
@@ -758,8 +770,8 @@
       </div>
     `;
     $("btn-np-stage")?.addEventListener("click", () => openLyricsStage());
-    $("np-like")?.addEventListener("click", () => invoke("rate_track", { rating: "like" }));
-    $("np-dislike")?.addEventListener("click", () => invoke("rate_track", { rating: "dislike" }));
+    $("np-like")?.addEventListener("click", () => invoke("rate_current_track", { rating: "like" }));
+    $("np-dislike")?.addEventListener("click", () => invoke("rate_current_track", { rating: "dislike" }));
     $("np-add-pl")?.addEventListener("click", () => openAddPlaylistModal());
     $("np-similar")?.addEventListener("click", () => {
       if (t) {
@@ -1289,18 +1301,6 @@
     };
     $("btn-account").onclick = () => openAccountModal();
     $("btn-sync-sidebar").onclick = () => state?.signed_in ? invoke("bootstrap_profile") : openAccountModal();
-
-    function openTasteModal() {
-      const selected = new Set((state?.taste_seeds || []).map((s) => s.toLowerCase()));
-      const chipsEl = $("taste-genre-chips");
-      chipsEl.innerHTML = STARTER_GENRES.map((g) => `
-        <button type="button" class="mood-chip ${selected.has(g.toLowerCase()) ? "active" : ""}" data-taste-chip="${esc(g)}">${esc(g)}</button>
-      `).join("");
-      chipsEl.querySelectorAll("[data-taste-chip]").forEach((btn) => {
-        btn.onclick = () => btn.classList.toggle("active");
-      });
-      $("modal-taste").classList.remove("hidden");
-    }
 
     $("btn-save-taste").onclick = () => {
       const chosen = [];
