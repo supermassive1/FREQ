@@ -3,11 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FREQ v0.4.4</title>
+  <title>FREQ v0.4.5</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-theme="Ambient">
   <div id="app" class="app-shell">
+    <!-- UPDATE AVAILABLE BANNER -->
+    <div id="update-banner" class="update-banner hidden" role="status" aria-live="polite">
+      <span id="update-banner-text">An update is available.</span>
+      <button id="btn-update-relaunch" class="update-link">Update and Relaunch.</button>
+      <button id="btn-update-dismiss" class="update-dismiss" aria-label="Dismiss update notification" title="Dismiss">✕</button>
+    </div>
+
     <!-- TOP BAR -->
     <header class="top-bar" role="banner">
       <div class="top-left">
@@ -23,7 +30,7 @@
             <svg viewBox="0 0 24 24" width="12" height="12" fill="#fff"><polygon points="8,5 19,12 8,19"></polygon></svg>
           </span>
           <span class="brand-name">FREQ</span>
-          <span class="brand-ver" id="app-version">v0.4.4</span>
+          <span class="brand-ver" id="app-version">v0.4.5</span>
         </div>
       </div>
 
@@ -195,6 +202,35 @@
     <div class="stage-hud">
       <div id="stage-prev-card" class="stage-track-card"></div>
       <div id="stage-next-card" class="stage-track-card"></div>
+    </div>
+  </div>
+
+  <!-- PLATFORM LAUNCHER OVERLAY -->
+  <div id="launcher-screen" class="launcher-screen hidden" role="dialog" aria-label="FREQ Platform Launcher">
+    <div class="launcher-bg"></div>
+    <div class="launcher-inner">
+      <div class="launcher-header">
+        <div class="launcher-brand">
+          <span class="brand-dot lg" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><polygon points="8,5 19,12 8,19"></polygon></svg>
+          </span>
+          <span class="launcher-title">FREQ</span>
+          <span class="launcher-ver" id="launcher-version">v0.4.5</span>
+        </div>
+        <p class="launcher-sub">Choose your streaming platform to launch</p>
+      </div>
+
+      <div id="launcher-grid" class="launcher-grid">
+        <!-- Populated dynamically by app.js -->
+      </div>
+
+      <div class="launcher-footer">
+        <label class="remember-toggle">
+          <input type="checkbox" id="chk-remember-platform" />
+          <span>Remember my choice on future launches</span>
+        </label>
+        <p class="launcher-hint">You can switch platforms anytime from Settings.</p>
+      </div>
     </div>
   </div>
 

@@ -6,7 +6,7 @@ pub enum ProviderId {
     YouTubeMusic,
     Spotify,
     AppleMusic,
-    LocalLibrary,
+    AmazonMusic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -44,9 +44,9 @@ pub fn catalog_providers() -> Vec<ProviderSummary> {
             availability: ProviderAvailability::ComingSoon,
         },
         ProviderSummary {
-            id: ProviderId::LocalLibrary,
-            name: "Local Files",
-            subtitle: "FLAC / MP3 / WAV Folder Scanner",
+            id: ProviderId::AmazonMusic,
+            name: "Amazon Music",
+            subtitle: "Amazon Music HD & Library Sync",
             availability: ProviderAvailability::ComingSoon,
         },
     ]

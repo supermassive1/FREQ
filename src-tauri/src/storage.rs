@@ -153,6 +153,10 @@ pub struct FreqProfileStore {
     pub show_stage_playback_bar: bool,
     #[serde(default = "default_true")]
     pub show_stage_queue_history: bool,
+    #[serde(default)]
+    pub remember_platform: bool,
+    #[serde(default)]
+    pub github_token: String,
     pub yt_auth: YouTubeAuthState,
     pub scrobbles: Vec<ScrobbleEntry>,
     pub artist_counts: HashMap<String, u64>,
@@ -177,6 +181,8 @@ impl Default for FreqProfileStore {
             word_highlight: true,
             show_stage_playback_bar: true,
             show_stage_queue_history: true,
+            remember_platform: false,
+            github_token: String::new(),
             yt_auth: YouTubeAuthState::default(),
             scrobbles: Vec::new(),
             artist_counts: HashMap::new(),

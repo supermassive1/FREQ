@@ -1169,3 +1169,218 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   border-radius: 50%;
   background: var(--accent);
 }
+
+/* ================= UPDATE AVAILABLE BANNER ================= */
+.update-banner {
+  position: relative;
+  height: 36px;
+  flex-shrink: 0;
+  background: #062442;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 40px;
+  font-size: 13px;
+  color: #e6f0fa;
+  z-index: 260;
+}
+.update-banner.hidden {
+  display: none;
+}
+.update-link {
+  color: #38bdf8;
+  font-weight: 600;
+  font-size: 13px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: color 0.15s ease, text-decoration 0.15s ease;
+}
+.update-link:hover {
+  color: #7dd3fc;
+  text-decoration: underline;
+}
+.update-dismiss {
+  position: absolute;
+  right: 14px;
+  color: rgba(230, 240, 250, 0.6);
+  font-size: 12px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.update-dismiss:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* ================= PLATFORM LAUNCHER SCREEN ================= */
+.launcher-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 180;
+  background: #050609;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  overflow-y: auto;
+}
+.launcher-screen.hidden {
+  display: none;
+}
+.launcher-bg {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 70% 50% at 50% 0%, rgba(255, 0, 51, 0.16), transparent 65%),
+    radial-gradient(ellipse 60% 45% at 85% 90%, rgba(56, 189, 248, 0.10), transparent 65%);
+  pointer-events: none;
+}
+.launcher-inner {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 880px;
+  text-align: center;
+}
+.launcher-header {
+  margin-bottom: 36px;
+}
+.launcher-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.brand-dot.lg {
+  width: 42px;
+  height: 42px;
+}
+.launcher-title {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #fff;
+}
+.launcher-ver {
+  font-size: 13px;
+  color: var(--text-muted);
+  font-weight: 600;
+  margin-top: 8px;
+}
+.launcher-sub {
+  font-size: 15px;
+  color: var(--text-muted);
+}
+
+.launcher-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-bottom: 28px;
+}
+@media (max-width: 680px) {
+  .launcher-grid { grid-template-columns: 1fr; }
+}
+
+.platform-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 22px 24px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  text-align: left;
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+.platform-card.active-platform:hover {
+  transform: translateY(-3px);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--plat-accent, var(--accent));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+.platform-card.coming-soon {
+  opacity: 0.62;
+  cursor: pointer;
+}
+.platform-card.coming-soon:hover {
+  opacity: 0.82;
+  background: rgba(255, 255, 255, 0.06);
+}
+.platform-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #fff;
+  background: var(--plat-accent, #ff0033);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+.platform-body {
+  flex: 1;
+  min-width: 0;
+}
+.platform-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.platform-desc {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+.platform-badge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+.platform-badge.live {
+  background: rgba(74, 222, 128, 0.18);
+  color: #4ade80;
+}
+.platform-badge.soon {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-muted);
+}
+
+.launcher-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.remember-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  color: #e2e6f0;
+  cursor: pointer;
+}
+.remember-toggle input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.launcher-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}

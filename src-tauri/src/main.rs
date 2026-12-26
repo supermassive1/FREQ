@@ -7,6 +7,7 @@ mod platform;
 mod player;
 mod provider;
 mod storage;
+mod updater;
 
 use api::{
     add_video_to_youtube_playlist, ensure_valid_access_token, fetch_channel_tracks,
@@ -102,6 +103,9 @@ pub struct AppSnapshot {
     pub show_stage_playback_bar: bool,
     pub show_stage_queue_history: bool,
     pub debug_logging: bool,
+    pub remember_platform: bool,
+    pub has_github_token: bool,
+    pub update_info: Option<updater::UpdateInfo>,
     pub scrobbles: Vec<ScrobbleEntry>,
     pub providers: Vec<ProviderSummary>,
     pub home: DynamicHomeData,
@@ -119,6 +123,8 @@ pub struct SettingsPatch {
     pub show_stage_queue_history: Option<bool>,
     pub onboarding_dismissed: Option<bool>,
     pub debug_logging: Option<bool>,
+    pub remember_platform: Option<bool>,
+    pub github_token: Option<String>,
 }
 
 struct BackendState {
@@ -141,6 +147,7 @@ struct BackendState {
     lyrics_cache: HashMap<String, (bool, Vec<(f32, String)>)>,
     lyrics_is_synced: bool,
     lyrics_status: String,
+    update_info: Option<updater::UpdateInfo>,
 }
 
 type SharedState = Arc<Mutex<BackendState>>;
@@ -709,6 +716,9 @@ impl BackendState {
             show_stage_playback_bar: self.store.show_stage_playback_bar,
             show_stage_queue_history: self.store.show_stage_queue_history,
             debug_logging: self.store.debug_logging,
+            remember_platform: self.store.remember_platform,
+            has_github_token: !self.store.github_token.trim().is_empty(),
+            update_info: self.update_info.clone(),
             scrobbles: self.store.scrobbles.clone(),
             providers: provider::catalog_providers(),
             home: self.build_dynamic_home(),
@@ -1329,6 +1339,12 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
             guard.store.debug_logging = v;
             logger::set_enabled(v);
         }
+        if let Some(v) = patch.remember_platform {
+            guard.store.remember_platform = v;
+        }
+        if let Some(v) = patch.github_token {
+            guard.store.github_token = v.trim().to_string();
+        }
         let _ = guard.store.save();
     }
     emit_snapshot(&app, &state);
@@ -1339,6 +1355,62 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
 fn open_logs_folder() -> Result<(), String> {
     let dir = logger::log_dir_path();
     open_folder_in_file_manager(&dir)
+}
+
+#[tauri::command]
+fn check_for_updates(app: AppHandle, state: State<'_, SharedState>, manual: bool) -> Result<(), String> {
+    let saved_token = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.github_token.clone()
+    };
+    let shared = state.inner().clone();
+    thread::spawn(move || match updater::check_for_github_update(&saved_token) {
+        Ok(info) => {
+            let note = info.status_note.clone();
+            let avail = info.available;
+            if let Ok(mut guard) = shared.lock() {
+                guard.update_info = Some(info);
+            }
+            emit_snapshot(&app, &shared);
+            if manual {
+                emit_toast(&app, note, false);
+            } else if avail {
+                logger::log_event("UPDATER", "Background update check found a newer release.");
+            }
+        }
+        Err(err) => {
+            logger::log_error_always(&err);
+            if manual {
+                emit_toast(&app, err, true);
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn install_update(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let (asset_api_url, download_url, saved_token) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        let info = guard
+            .update_info
+            .clone()
+            .ok_or_else(|| "No update info available.".to_string())?;
+        (info.asset_api_url, info.download_url, guard.store.github_token.clone())
+    };
+    emit_toast(&app, "Downloading update and preparing relaunch...".to_string(), false);
+    thread::spawn(move || {
+        match updater::download_and_relaunch(&asset_api_url, &download_url, &saved_token) {
+            Ok(()) => {
+                app.exit(0);
+            }
+            Err(err) => {
+                logger::log_error_always(&err);
+                emit_toast(&app, err, true);
+            }
+        }
+    });
+    Ok(())
 }
 
 fn main() {
@@ -1384,6 +1456,7 @@ fn main() {
         lyrics_cache: HashMap::new(),
         lyrics_is_synced: false,
         lyrics_status: "Select a track to load synced lyrics.".to_string(),
+        update_info: None,
     }));
 
     let state_for_events = Arc::clone(&shared_state);
@@ -1553,7 +1626,9 @@ fn main() {
             add_current_to_playlist,
             reload_lyrics,
             update_settings,
-            open_logs_folder
+            open_logs_folder,
+            check_for_updates,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");

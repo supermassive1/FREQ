@@ -15,6 +15,9 @@
   let statsInterval = "week";
   let stageOpen = false;
   let stageDrawer = null; // "options" | "history" | "upnext" | null
+  let launcherOpen = false;
+  let launcherResolved = false;
+  let updateDismissed = false;
   let lastActiveLyricIdx = -1;
   let toastTimer = null;
   let lastStageFrameMs = 0; // Hard 60 FPS cap (>= 16.6ms)
@@ -83,6 +86,105 @@
       .slice(0, 2)
       .toUpperCase();
     return `<div class="card-fallback">${circular ? esc(initials) : `<div style="font-size:10px;opacity:.65;margin-bottom:4px">FREQ MIX</div><div style="font-size:15px;font-weight:700">${esc(title)}</div>`}</div>`;
+  }
+
+  function renderUpdateBanner() {
+    const banner = $("update-banner");
+    const info = state?.update_info;
+    if (!info || !info.available || updateDismissed) {
+      banner.classList.add("hidden");
+      return;
+    }
+    $("update-banner-text").textContent = `An update is available (v${info.latest_version}).`;
+    banner.classList.remove("hidden");
+  }
+
+  function openLauncher() {
+    launcherOpen = true;
+    $("launcher-screen").classList.remove("hidden");
+    renderLauncher();
+  }
+
+  function closeLauncher() {
+    launcherOpen = false;
+    launcherResolved = true;
+    $("launcher-screen").classList.add("hidden");
+  }
+
+  function renderLauncher() {
+    if (!state) return;
+    $("launcher-version").textContent = `v${state.version}`;
+    const chk = $("chk-remember-platform");
+    if (chk) chk.checked = !!state.remember_platform;
+
+    const platforms = [
+      {
+        id: "YouTubeMusic",
+        name: "YouTube Music",
+        desc: state.signed_in
+          ? `Signed in as ${state.connected_account || "YouTube Account"} — Click to launch`
+          : "Sign in with Google OAuth & YouTube Premium audio session",
+        accent: "#ff0033",
+        active: true,
+        icon: `<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><polygon points="9,6 19,12 9,18"/></svg>`
+      },
+      {
+        id: "Spotify",
+        name: "Spotify",
+        desc: "Web API library sync & native Connect playback",
+        accent: "#1db954",
+        active: false,
+        icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/><path d="M6.5 13.5c3.5-1.1 8.2-.9 11.5.8"/><path d="M8 17.2c2.6-.7 6.1-.6 8.5.6"/></svg>`
+      },
+      {
+        id: "AppleMusic",
+        name: "Apple Music",
+        desc: "MusicKit library sync, playlists & lossless audio",
+        accent: "#fa243c",
+        active: false,
+        icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>`
+      },
+      {
+        id: "AmazonMusic",
+        name: "Amazon Music",
+        desc: "Amazon Music HD catalog & personal library",
+        accent: "#00a8e1",
+        active: false,
+        icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 16c4.5 3 11.5 3 16 0"/><path d="M17 14.5l3 1.5-1.5 3"/><path d="M9 12V7l6-1.5V11"/></svg>`
+      }
+    ];
+
+    const grid = $("launcher-grid");
+    grid.innerHTML = platforms.map((p) => `
+      <button class="platform-card ${p.active ? "active-platform" : "coming-soon"}" style="--plat-accent:${p.accent}" data-launch-plat="${p.id}">
+        <div class="platform-icon">${p.icon}</div>
+        <div class="platform-body">
+          <div class="platform-name">
+            <span>${esc(p.name)}</span>
+            <span class="platform-badge ${p.active ? "live" : "soon"}">${p.active ? (state.signed_in ? "Ready" : "Active") : "Coming Soon"}</span>
+          </div>
+          <div class="platform-desc">${esc(p.desc)}</div>
+        </div>
+      </button>
+    `).join("");
+
+    grid.querySelectorAll("[data-launch-plat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.dataset.launchPlat;
+        const remember = !!$("chk-remember-platform")?.checked;
+        if (pid === "YouTubeMusic") {
+          invoke("update_settings", { patch: { remember_platform: remember } });
+          closeLauncher();
+          if (state.signed_in) {
+            invoke("bootstrap_profile");
+          } else {
+            openAccountModal();
+          }
+        } else {
+          showToast(`${pid.replace(/([A-Z])/g, " $1").trim()} integration is coming soon!`, false);
+        }
+      });
+    });
   }
 
   function renderTopAndSidebar() {
@@ -665,6 +767,29 @@
         </div>
 
         <div class="panel-box">
+          <h3 style="margin-bottom:8px">Platform Launcher</h3>
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">
+            Choose whether FREQ remembers your streaming platform on startup or opens the platform launcher.
+          </p>
+          <label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;cursor:pointer">
+            <input type="checkbox" id="settings-remember-plat" ${state.remember_platform ? "checked" : ""} />
+            <span>Remember my platform choice on startup</span>
+          </label>
+          <button id="settings-open-launcher" class="btn-secondary">Open Platform Launcher</button>
+        </div>
+
+        <div class="panel-box">
+          <h3 style="margin-bottom:8px">Updates (GitHub Releases)</h3>
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">
+            Current version: <strong>v${esc(state.version)}</strong>. ${esc(state.update_info?.status_note || "Checks supermassive1/FREQ releases automatically.")}
+          </p>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <button id="settings-check-updates" class="btn-secondary">Check for Updates</button>
+            ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary">Update to v${esc(state.update_info.latest_version)} &amp; Relaunch</button>` : ""}
+          </div>
+        </div>
+
+        <div class="panel-box">
           <h3 style="margin-bottom:8px">Diagnostics &amp; Logs</h3>
           <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">
             Toggle verbose player &amp; engine logging or open the logs folder in File Explorer.
@@ -694,6 +819,19 @@
     });
     $("settings-open-logs")?.addEventListener("click", () => {
       invoke("open_logs_folder");
+    });
+    $("settings-remember-plat")?.addEventListener("change", (e) => {
+      invoke("update_settings", { patch: { remember_platform: e.target.checked } });
+    });
+    $("settings-open-launcher")?.addEventListener("click", () => {
+      openLauncher();
+    });
+    $("settings-check-updates")?.addEventListener("click", () => {
+      updateDismissed = false;
+      invoke("check_for_updates", { manual: true });
+    });
+    $("settings-install-update")?.addEventListener("click", () => {
+      invoke("install_update");
     });
   }
 
@@ -986,10 +1124,12 @@
   }
 
   function renderAll() {
+    renderUpdateBanner();
     renderTopAndSidebar();
     renderTransport();
     renderMain();
     if (stageOpen) renderLyricsStage();
+    if (launcherOpen) renderLauncher();
   }
 
   async function init() {
@@ -1073,14 +1213,28 @@
       await listen("toast", (ev) => showToast(ev.payload.message, ev.payload.is_error));
     }
 
+    $("btn-update-relaunch").onclick = () => invoke("install_update");
+    $("btn-update-dismiss").onclick = () => {
+      updateDismissed = true;
+      renderUpdateBanner();
+    };
+
     if (invoke) {
       state = await invoke("get_state");
       renderAll();
-      if (state.signed_in) {
+
+      // Show Platform Launcher on startup unless user chose "Remember my choice"
+      if (!state.remember_platform && !launcherResolved) {
+        openLauncher();
+      } else if (state.signed_in) {
         invoke("bootstrap_profile");
       } else if (!state.onboarding_dismissed) {
         openAccountModal();
       }
+
+      // Check GitHub Releases for updates on startup and every 30 minutes
+      setTimeout(() => invoke("check_for_updates", { manual: false }), 2500);
+      setInterval(() => invoke("check_for_updates", { manual: false }), 30 * 60 * 1000);
     }
   }
 
