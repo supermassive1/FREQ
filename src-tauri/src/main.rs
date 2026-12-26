@@ -434,33 +434,37 @@ impl BackendState {
     fn collect_artwork_pool(&self) -> Vec<String> {
         let mut pool: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
-        let mut push_url = |raw: &str, vid: &str| {
+
+        fn push_art(pool: &mut Vec<String>, seen: &mut HashSet<String>, raw: &str, vid: &str) {
             let u = upgrade_artwork_url(raw, vid);
             let trimmed = u.trim();
             if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
                 pool.push(trimmed.to_string());
             }
-        };
+        }
+
         for t in &self.discovered_tracks {
-            push_url(&t.thumbnail_url, &t.video_id);
+            push_art(&mut pool, &mut seen, &t.thumbnail_url, &t.video_id);
         }
         for t in &self.playlist_tracks {
-            push_url(&t.thumbnail_url, &t.video_id);
+            push_art(&mut pool, &mut seen, &t.thumbnail_url, &t.video_id);
         }
         for t in &self.liked_tracks {
-            push_url(&t.thumbnail_url, &t.video_id);
+            push_art(&mut pool, &mut seen, &t.thumbnail_url, &t.video_id);
         }
         for s in self.store.scrobbles.iter().rev().take(40) {
-            push_url(&s.thumbnail_url, &s.video_id);
+            push_art(&mut pool, &mut seen, &s.thumbnail_url, &s.video_id);
         }
         for a in &self.subscribed_artists {
-            if !a.thumbnail_url.trim().is_empty() && seen.insert(a.thumbnail_url.trim().to_string()) {
-                pool.push(a.thumbnail_url.trim().to_string());
+            let u = a.thumbnail_url.trim();
+            if !u.is_empty() && seen.insert(u.to_string()) {
+                pool.push(u.to_string());
             }
         }
         for cp in &self.store.cached_buffet.community_playlists {
-            if !cp.thumbnail_url.trim().is_empty() && seen.insert(cp.thumbnail_url.trim().to_string()) {
-                pool.push(cp.thumbnail_url.trim().to_string());
+            let u = cp.thumbnail_url.trim();
+            if !u.is_empty() && seen.insert(u.to_string()) {
+                pool.push(u.to_string());
             }
         }
         pool
@@ -636,7 +640,7 @@ impl BackendState {
                 top_genres.push(fallback_g.to_string());
             }
         }
-        let mixed_for_you: Vec<DynamicHomeCard> = top_genres
+        let mut mixed_for_you: Vec<DynamicHomeCard> = top_genres
             .into_iter()
             .take(6)
             .map(|g| DynamicHomeCard {
@@ -753,8 +757,6 @@ impl BackendState {
                 subtitle: "Timeless staples across eras".to_string(),
                 collage_urls: Vec::new(),
                 mix_tag: String::new(),
-            }    collage_urls: Vec::new(),
-            }    mix_tag: String::new(),
             },
         ];
 
@@ -791,8 +793,6 @@ impl BackendState {
                 subtitle: "Community curation & remixes".to_string(),
                 collage_urls: Vec::new(),
                 mix_tag: String::new(),
-            }    collage_urls: Vec::new(),
-            }    mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "YOUTUBE CURATORS".to_string(),
@@ -818,8 +818,6 @@ impl BackendState {
                 subtitle: "Artist conversations & stories".to_string(),
                 collage_urls: Vec::new(),
                 mix_tag: String::new(),
-            }    collage_urls: Vec::new(),
-            }    mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "PODCASTS".to_string(),
@@ -831,8 +829,6 @@ impl BackendState {
                 subtitle: "Behind-the-scenes episodes".to_string(),
                 collage_urls: Vec::new(),
                 mix_tag: String::new(),
-            }    collage_urls: Vec::new(),
-            }    mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "PODCASTS".to_string(),
@@ -844,8 +840,6 @@ impl BackendState {
                 subtitle: "Episodes for commutes & downtime".to_string(),
                 collage_urls: Vec::new(),
                 mix_tag: String::new(),
-            }    collage_urls: Vec::new(),
-            }    mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "PODCASTS".to_string(),
@@ -857,8 +851,6 @@ impl BackendState {
                 subtitle: "In-depth builder & creator talks".to_string(),
                 collage_urls: Vec::new(),
                 mix_tag: String::new(),
-            }    collage_urls: Vec::new(),
-            }    mix_tag: String::new(),
             },
         ];
 
