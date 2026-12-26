@@ -359,6 +359,87 @@ impl BackendState {
         String::new()
     }
 
+    fn similar_artists_for_style(seed_artist: &str, genres: &[String]) -> Vec<&'static str> {
+        let a_low = seed_artist.to_lowercase();
+        let g_joined = genres.join(" ").to_lowercase();
+        if a_low.contains("midnight") || a_low.contains("fm-84") || a_low.contains("gunship") || g_joined.contains("synth") {
+            return vec!["FM-84", "GUNSHIP", "Timecop1983", "Kavinsky", "Kalax", "Perturbator"];
+        }
+        if a_low.contains("emmure") || a_low.contains("structures") || a_low.contains("acacia strain") || g_joined.contains("metal") || g_joined.contains("core") {
+            return vec!["After the Burial", "Whitechapel", "Veil of Maya", "Kublai Khan TX", "Counterparts", "Fit For An Autopsy"];
+        }
+        if a_low.contains("pharoe") || a_low.contains("outkast") || a_low.contains("ludacris") || a_low.contains("jay-z") || g_joined.contains("hip") || g_joined.contains("rap") {
+            return vec!["MF DOOM", "Black Thought", "Freddie Gibbs", "JID", "Mos Def", "Gang Starr"];
+        }
+        if a_low.contains("magdalena bay") || g_joined.contains("indie") || g_joined.contains("pop") {
+            return vec!["Caroline Polachek", "Beach House", "Chairlift", "Japanese Breakfast", "Men I Trust", "Clairo"];
+        }
+        vec!["Tycho", "Bonobo", "Tame Impala", "Khruangbin", "Kaytranada", "Four Tet"]
+    }
+
+    fn build_quick_picks_buffet(&self, exclude_keys: &HashSet<String>, limit: usize) -> Vec<TrackItem> {
+        let mut out: Vec<TrackItem> = Vec::new();
+        let mut seen: HashSet<String> = exclude_keys.clone();
+        for d in &self.store.disliked_video_ids {
+            seen.insert(d.trim().to_lowercase());
+        }
+        let mut artists: HashSet<String> = HashSet::new();
+
+        fn try_push_unique(
+            out: &mut Vec<TrackItem>,
+            seen: &mut HashSet<String>,
+            artists: &mut HashSet<String>,
+            t: &TrackItem,
+        ) -> bool {
+            let k = if !t.video_id.trim().is_empty() {
+                t.video_id.trim().to_lowercase()
+            } else {
+                format!("{}::{}", t.title.to_lowercase(), t.artist.to_lowercase())
+            };
+            let a = t.artist.trim().to_lowercase();
+            if seen.contains(&k) || (!a.is_empty() && artists.contains(&a)) {
+                return false;
+            }
+            seen.insert(k);
+            if !a.is_empty() {
+                artists.insert(a);
+            }
+            let mut tc = t.clone();
+            tc.thumbnail_url = upgrade_artwork_url(&tc.thumbnail_url, &tc.video_id);
+            out.push(tc);
+            true
+        }
+
+        let mut favorites: Vec<&TrackItem> = Vec::new();
+        for t in self.playlist_tracks.iter().chain(self.liked_tracks.iter()) {
+            favorites.push(t);
+        }
+        let max_len = self.discovered_tracks.len().max(favorites.len());
+        for i in 0..max_len {
+            if out.len() >= limit {
+                break;
+            }
+            if let Some(dt) = self.discovered_tracks.get(i) {
+                try_push_unique(&mut out, &mut seen, &mut artists, dt);
+            }
+            if out.len() >= limit {
+                break;
+            }
+            if let Some(ft) = favorites.get(i) {
+                try_push_unique(&mut out, &mut seen, &mut artists, ft);
+            }
+        }
+        if out.len() < limit {
+            for t in self.tracks.iter().chain(self.liked_tracks.iter()) {
+                if out.len() >= limit {
+                    break;
+                }
+                try_push_unique(&mut out, &mut seen, &mut artists, t);
+            }
+        }
+        out
+    }
+
     fn collect_artwork_pool(&self) -> Vec<String> {
         let mut pool: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();

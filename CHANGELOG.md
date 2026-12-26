@@ -1,5 +1,9 @@
 # FREQ Release Changelog
 
+## [v0.4.20] — 2026-12-26
+### Rust Compilation Fix for Home Buffet & Similar Artists
+* **Restored Missing `BackendState` Methods (`main.rs`):** Re-added `similar_artists_for_style` and `build_quick_picks_buffet` inside `impl BackendState` (fixing `rustc` `E0599` errors on `Self::similar_artists_for_style` and `self.build_quick_picks_buffet`), while keeping the genre-safe `artist_thumb_lookup` and `disliked_video_ids` filtering from `v0.4.17`.
+
 ## [v0.4.19] — 2026-12-26
 ### CI Workflow & Tauri CLI Compatibility Fix
 * **Restored Reliable Tauri CLI v2 Install (`.github/workflows/build-windows.yml`):** Replaced `taiki-e/install-action@tauri-cli` (which failed with exit code 1) with `cargo install tauri-cli --version "^2" --locked` (using `swatinem/rust-cache@v2` so `tauri-cli` is cached alongside Rust dependencies after the first run), restoring reliable cloud builds and GitHub Release uploads.
