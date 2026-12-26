@@ -354,6 +354,26 @@
     const acctName = (state.connected_account || "YOUR LIBRARY").toUpperCase();
     const acctInitial = acctName.replace(/[^A-Z0-9]/g, "")[0] || "F";
 
+    const renderDynShelf = (kicker, title, items, circular = false) => {
+      if (!items || !items.length) return "";
+      return `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">${esc(kicker)}</div>
+              <h2 class="shelf-title sm">${esc(title)}</h2>
+            </div>
+          </div>
+          <div class="card-row">
+            ${items.map((c) => renderCard(
+              { thumb: c.thumb_url, collage: c.collage_urls, mixTag: c.mix_tag, title: c.title, sub: c.subtitle },
+              { circular, attrs: `data-q="${esc(c.query)}" data-label="${esc(c.label)}"` }
+            )).join("")}
+          </div>
+        </section>
+      `;
+    };
+
     let html = `
       <div class="mood-bar" role="tablist" aria-label="Moods and genres">
         ${MOODS.map((m) => `<button class="mood-chip ${selectedMood === m ? "active" : ""}" data-mood="${esc(m)}">${esc(m)}</button>`).join("")}
@@ -423,6 +443,9 @@
         </section>
       `;
     }
+
+    // Mixed for You (promoted right under Discovered for You)
+    html += renderDynShelf("GENRE MIXES", "Mixed for You", h.mixed_for_you, false);
 
     // Live Community Playlists (seeded by your searches, history & taste profile)
     if (h.community_playlists_live && h.community_playlists_live.length) {
@@ -508,31 +531,9 @@
       `;
     }
 
-    // Dynamic Shelves Helper
-    const renderDynShelf = (kicker, title, items, circular = false) => {
-      if (!items || !items.length) return "";
-      return `
-        <section class="shelf">
-          <div class="shelf-header">
-            <div>
-              <div class="shelf-kicker">${esc(kicker)}</div>
-              <h2 class="shelf-title sm">${esc(title)}</h2>
-            </div>
-          </div>
-          <div class="card-row">
-            ${items.map((c) => renderCard(
-              { thumb: c.thumb_url, collage: c.collage_urls, mixTag: c.mix_tag, title: c.title, sub: c.subtitle },
-              { circular, attrs: `data-q="${esc(c.query)}" data-label="${esc(c.label)}"` }
-            )).join("")}
-          </div>
-        </section>
-      `;
-    };
-
     for (const grp of h.recent_artist_shelves) {
       html += renderDynShelf(grp.kicker, grp.heading, grp.items, grp.circular);
     }
-    html += renderDynShelf("GENRE MIXES", "Mixed for You", h.mixed_for_you, false);
     for (const grp of h.similar_to_shelves) {
       html += renderDynShelf(grp.kicker, grp.heading, grp.items, true);
     }
@@ -580,6 +581,16 @@
       el.addEventListener("click", () => {
         const track = h.discovered_for_you[Number(el.dataset.playDisc)];
         if (track) invoke("play_or_inject_track", { track });
+      });
+    });
+    main.querySelectorAll("[data-open-pl]").forEach((el) => {
+      el.addEventListener("click", () => {
+        invoke("load_playlist_tracks", {
+          playlistId: el.dataset.openPl,
+          playlistTitle: el.dataset.openPlTitle || "Community Playlist"
+        });
+        activeTab = "nowplaying";
+        renderAll();
       });
     });
     main.querySelectorAll("[data-home-pl-id]").forEach((el) => {

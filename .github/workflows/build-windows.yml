@@ -17,7 +17,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Read version from Cargo.toml
+      - name: Read version from Cargo.toml & extract release notes
         id: meta
         shell: pwsh
         run: |
@@ -25,10 +25,24 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.6"
+            $ver = "0.4.15"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
+
+          $notes = "Release FREQ v$ver"
+          if (Test-Path "CHANGELOG.md") {
+            $cl = Get-Content "CHANGELOG.md" -Raw
+            $escaped = [regex]::Escape($ver)
+            if ($cl -match "(?ms)(## \[v$escaped\].*?)(?=?
+## \[v|\z)") {
+              $notes = $Matches[1].Trim()
+            } else {
+              $notes = ($cl -split "?
+" | Select-Object -First 40) -join "`n"
+            }
+          }
+          Set-Content -Path "release-notes.md" -Value $notes -Encoding UTF8
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -53,7 +67,9 @@ jobs:
         shell: pwsh
         run: |
           $zipName = "FREQ-v${{ steps.meta.outputs.version }}-windows-x64.zip"
-          Compress-Archive -Path "src-tauri/target/release/freq.exe" -DestinationPath $zipName -Force
+          $filesToZip = @("src-tauri/target/release/freq.exe")
+          if (Test-Path "CHANGELOG.md") { $filesToZip += "CHANGELOG.md" }
+          Compress-Archive -Path $filesToZip -DestinationPath $zipName -Force
           echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
 
       - name: Upload freq.exe artifact
@@ -63,11 +79,12 @@ jobs:
           path: src-tauri/target/release/freq.exe
           if-no-files-found: error
 
-      - name: Publish GitHub Release (Portable ZIP, MSI, Setup.exe & Auto-Updater Binary)
+      - name: Publish GitHub Release (Portable ZIP, MSI, Setup.exe, Changelog & Auto-Updater Binary)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: FREQ ${{ steps.meta.outputs.tag }}
+          body_path: release-notes.md
           files: |
             src-tauri/target/release/freq.exe
             ${{ steps.pkg.outputs.zip_name }}

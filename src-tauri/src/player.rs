@@ -113,7 +113,7 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
           var st = player.getPlayerState();
           var cur = player.getCurrentTime ? player.getCurrentTime() : 0;
           var dur = player.getDuration ? player.getDuration() : 0;
-          if ((st === 1 || st === 3) && Date.now() < transitionGuardUntil) {
+          if (st === 1 || st === 3) {
             if (player.getVolume && Math.abs(player.getVolume() - pendingVolume) > 1) {
               applyVolume();
             }
@@ -395,24 +395,31 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   }
 
   function enforceVolume(v) {
-    if (!v || isRamping || Date.now() >= transitionGuardUntil) return;
+    if (!v || isRamping) return;
     try {
       if (targetVolume <= 0.001) {
-        v.muted = true;
-        v.volume = 0;
+        if (!v.muted) v.muted = true;
+        if (v.volume !== 0) v.volume = 0;
         return;
       }
+      var inTransition = Date.now() < transitionGuardUntil;
       if (v.muted) {
-        v.volume = 0;
         v.muted = false;
-        smoothRampVolume(v);
+        if (inTransition) {
+          v.volume = 0;
+          smoothRampVolume(v);
+        } else {
+          v.volume = targetVolume;
+        }
         return;
       }
-      if (v.volume > targetVolume + 0.015) {
-        v.volume = 0;
-        smoothRampVolume(v);
-      } else if (Math.abs(v.volume - targetVolume) > 0.015) {
-        v.volume = targetVolume;
+      if (Math.abs(v.volume - targetVolume) > 0.01) {
+        if (inTransition && v.volume > targetVolume + 0.05) {
+          v.volume = 0;
+          smoothRampVolume(v);
+        } else {
+          v.volume = targetVolume;
+        }
       }
     } catch (e) {}
   }
@@ -446,7 +453,8 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       logFb("<video> error code=" + code + " msg=" + msg);
     });
     v.addEventListener("volumechange", function () {
-      if (!isRamping && Date.now() < transitionGuardUntil && v.volume > targetVolume + 0.015) {
+      if (!isRamping && Math.abs(v.volume - targetVolume) > 0.01) {
+        v.muted = (targetVolume <= 0.001);
         v.volume = targetVolume;
       }
     });

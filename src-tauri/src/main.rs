@@ -10,7 +10,7 @@ mod storage;
 mod updater;
 
 use api::{
-    add_video_to_youtube_playlist, ensure_valid_access_token, fetch_channel_tracks,
+    add_video_to_youtube_playlist, clean_artist_name, ensure_valid_access_token, fetch_channel_tracks,
     fetch_community_playlists, fetch_liked_music, fetch_listenbrainz_fresh_releases, fetch_playlist_tracks,
     fetch_video_comments_with_fallback, search_music_ranked, SearchDropdownResult, TrackCommentsResponse,
     fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists, now_unix_secs,
@@ -566,59 +566,65 @@ impl BackendState {
 
         let mut recent_artist_shelves: Vec<DynamicHomeGroup> = Vec::new();
         for (artist_name, _w, art_thumb, _gs) in ranked_artists.iter().take(3) {
+            let clean_name = clean_artist_name(artist_name);
+            let display_name = if clean_name.is_empty() {
+                artist_name.clone()
+            } else {
+                clean_name
+            };
             let thumb = if art_thumb.is_empty() {
-                self.artist_thumb_lookup(artist_name)
+                self.artist_thumb_lookup(&display_name)
             } else {
                 art_thumb.clone()
             };
             let items = vec![
                 DynamicHomeCard {
                     kicker: "RECENTLY PLAYED".to_string(),
-                    title: format!("{artist_name} — Full Mix"),
+                    title: format!("{display_name} — Full Mix"),
                     kind: "artist_mix".to_string(),
-                    query: format!("{artist_name} full album official audio"),
-                    label: format!("{artist_name} Mix"),
+                    query: format!("{display_name} full album official audio"),
+                    label: format!("{display_name} Mix"),
                     thumb_url: thumb.clone(),
-                    subtitle: format!("Because you listened to {artist_name}"),
+                    subtitle: format!("Because you listened to {display_name}"),
                     collage_urls: Vec::new(),
-                    mix_tag: String::new(),
+                    mix_tag: "Full Mix".to_string(),
                 },
                 DynamicHomeCard {
                     kicker: "ALBUMS".to_string(),
-                    title: format!("{artist_name} Studio Albums"),
+                    title: format!("{display_name} Studio Albums"),
                     kind: "album".to_string(),
-                    query: format!("{artist_name} album official audio"),
-                    label: format!("{artist_name} Albums"),
-                    thumb_url: thumb.clone(),
+                    query: format!("{display_name} album official audio"),
+                    label: format!("{display_name} Albums"),
+                    thumb_url: String::new(),
                     subtitle: "Studio & essential albums".to_string(),
                     collage_urls: Vec::new(),
-                    mix_tag: String::new(),
+                    mix_tag: "Studio Albums".to_string(),
                 },
                 DynamicHomeCard {
                     kicker: "LIVE & SESSIONS".to_string(),
-                    title: format!("{artist_name} Live & Rare Cuts"),
+                    title: format!("{display_name} Live & Rare Cuts"),
                     kind: "artist_mix".to_string(),
-                    query: format!("{artist_name} live session audio"),
-                    label: format!("{artist_name} Live"),
-                    thumb_url: thumb.clone(),
+                    query: format!("{display_name} live session audio"),
+                    label: format!("{display_name} Live"),
+                    thumb_url: String::new(),
                     subtitle: "Live performances & rare cuts".to_string(),
                     collage_urls: Vec::new(),
-                    mix_tag: String::new(),
+                    mix_tag: "Live & Rare".to_string(),
                 },
                 DynamicHomeCard {
                     kicker: "DEEP CUTS".to_string(),
-                    title: format!("{artist_name} Essentials"),
+                    title: format!("{display_name} Essentials"),
                     kind: "essentials".to_string(),
-                    query: format!("{artist_name} best songs mix"),
-                    label: format!("{artist_name} Essentials"),
-                    thumb_url: thumb,
+                    query: format!("{display_name} best songs mix"),
+                    label: format!("{display_name} Essentials"),
+                    thumb_url: String::new(),
                     subtitle: "Top tracks & deep cuts".to_string(),
                     collage_urls: Vec::new(),
-                    mix_tag: String::new(),
+                    mix_tag: "Essentials".to_string(),
                 },
             ];
             recent_artist_shelves.push(DynamicHomeGroup {
-                heading: format!("More from {artist_name}"),
+                heading: format!("More from {display_name}"),
                 kicker: "BASED ON YOUR RECENT LISTENING".to_string(),
                 circular: false,
                 items,
@@ -629,13 +635,17 @@ impl BackendState {
         for s in self.store.scrobbles.iter().rev().take(120) {
             for g in &s.genres {
                 let gt = g.trim();
-                if !gt.is_empty() {
+                if !gt.is_empty()
+                    && !gt.eq_ignore_ascii_case("YouTube Music")
+                    && !gt.eq_ignore_ascii_case("Music")
+                    && !gt.eq_ignore_ascii_case("Unknown")
+                {
                     *genre_counts.entry(gt.to_string()).or_insert(0) += 1;
                 }
             }
         }
         let mut top_genres: Vec<String> = genre_counts.into_keys().collect();
-        for fallback_g in ["Synthwave", "Metalcore", "Hip-Hop", "Electronic", "Indie Pop", "Rock"] {
+        for fallback_g in ["Metalcore", "Synthwave", "Hip-Hop", "Electronic", "Indie Rock", "Alternative"] {
             if !top_genres.iter().any(|x| x.eq_ignore_ascii_case(fallback_g)) {
                 top_genres.push(fallback_g.to_string());
             }
@@ -658,7 +668,13 @@ impl BackendState {
 
         let mut similar_to_shelves: Vec<DynamicHomeGroup> = Vec::new();
         for (seed_artist, _w, _thumb, seed_genres) in ranked_artists.iter().take(2) {
-            let sims = Self::similar_artists_for_style(seed_artist, seed_genres);
+            let clean_seed = clean_artist_name(seed_artist);
+            let display_seed = if clean_seed.is_empty() {
+                seed_artist.clone()
+            } else {
+                clean_seed
+            };
+            let sims = Self::similar_artists_for_style(&display_seed, seed_genres);
             let items: Vec<DynamicHomeCard> = sims
                 .into_iter()
                 .map(|sim_name| DynamicHomeCard {
@@ -666,25 +682,30 @@ impl BackendState {
                     title: sim_name.to_string(),
                     kind: "similar".to_string(),
                     query: format!("{sim_name} official audio mix"),
-                    label: format!("Similar to {seed_artist}: {sim_name}"),
+                    label: format!("Similar to {display_seed}: {sim_name}"),
                     thumb_url: self.artist_thumb_lookup(sim_name),
-                    subtitle: format!("Shares style with {seed_artist}"),
+                    subtitle: format!("Shares style with {display_seed}"),
                     collage_urls: Vec::new(),
                     mix_tag: String::new(),
                 })
                 .collect();
             similar_to_shelves.push(DynamicHomeGroup {
-                heading: format!("Similar to {seed_artist}"),
+                heading: format!("Similar to {display_seed}"),
                 kicker: "MATCHING GENRE TAGS & STYLINGS".to_string(),
                 circular: true,
                 items,
             });
         }
         if similar_to_shelves.is_empty() {
-            let seed = if cur.artist.trim().is_empty() {
+            let seed_raw = if cur.artist.trim().is_empty() {
                 "The Midnight".to_string()
             } else {
-                cur.artist.trim().to_string()
+                clean_artist_name(cur.artist.trim())
+            };
+            let seed = if seed_raw.is_empty() {
+                "The Midnight".to_string()
+            } else {
+                seed_raw
             };
             let items = Self::similar_artists_for_style(&seed, &[])
                 .into_iter()
@@ -856,12 +877,18 @@ impl BackendState {
 
         let art_pool = self.collect_artwork_pool();
         self.hydrate_home_cards(&mut mixed_for_you, &art_pool, 0, "My Mix");
+        for (gi, grp) in recent_artist_shelves.iter_mut().enumerate() {
+            // Keep card 0 as the artist's hero cover (with "Full Mix" strip) and give cards 1..3 varied collages
+            if grp.items.len() > 1 {
+                self.hydrate_home_cards(&mut grp.items[1..], &art_pool, 3 + gi * 5, "");
+            }
+        }
+        for (gi, grp) in similar_to_shelves.iter_mut().enumerate() {
+            self.hydrate_home_cards(&mut grp.items, &art_pool, 7 + gi * 6, "");
+        }
         self.hydrate_home_cards(&mut daily_and_essentials, &art_pool, 2, "FREQ Mix");
         self.hydrate_home_cards(&mut curated_and_community, &art_pool, 5, "Community");
         self.hydrate_home_cards(&mut podcasts_shelf, &art_pool, 9, "Podcast");
-        for grp in &mut similar_to_shelves {
-            self.hydrate_home_cards(&mut grp.items, &art_pool, 4, "");
-        }
 
         let community_playlists_live = self.store.cached_buffet.community_playlists.clone();
         DynamicHomeData {
@@ -1824,7 +1851,7 @@ fn main() {
             let app_handle = app.handle().clone();
             let state_bg = Arc::clone(&state_for_events);
 
-            thread::spawn(move || {
+            let _ = thread::Builder::new().name("player-events".to_string()).spawn(move || {
                 while let Ok(ev) = player_rx.recv() {
                     match ev {
                         PlayerEvent::Ready => {
