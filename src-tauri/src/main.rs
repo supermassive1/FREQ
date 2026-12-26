@@ -41,6 +41,8 @@ pub struct DynamicHomeCard {
     pub label: String,
     pub thumb_url: String,
     pub subtitle: String,
+    pub collage_urls: Vec<String>,
+    pub mix_tag: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -429,6 +431,63 @@ impl BackendState {
         out
     }
 
+    fn collect_artwork_pool(&self) -> Vec<String> {
+        let mut pool: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut push_url = |raw: &str, vid: &str| {
+            let u = upgrade_artwork_url(raw, vid);
+            let trimmed = u.trim();
+            if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                pool.push(trimmed.to_string());
+            }
+        };
+        for t in &self.discovered_tracks {
+            push_url(&t.thumbnail_url, &t.video_id);
+        }
+        for t in &self.playlist_tracks {
+            push_url(&t.thumbnail_url, &t.video_id);
+        }
+        for t in &self.liked_tracks {
+            push_url(&t.thumbnail_url, &t.video_id);
+        }
+        for s in self.store.scrobbles.iter().rev().take(40) {
+            push_url(&s.thumbnail_url, &s.video_id);
+        }
+        for a in &self.subscribed_artists {
+            if !a.thumbnail_url.trim().is_empty() && seen.insert(a.thumbnail_url.trim().to_string()) {
+                pool.push(a.thumbnail_url.trim().to_string());
+            }
+        }
+        for cp in &self.store.cached_buffet.community_playlists {
+            if !cp.thumbnail_url.trim().is_empty() && seen.insert(cp.thumbnail_url.trim().to_string()) {
+                pool.push(cp.thumbnail_url.trim().to_string());
+            }
+        }
+        pool
+    }
+
+    fn hydrate_home_cards(&self, cards: &mut [DynamicHomeCard], pool: &[String], offset: usize, default_tag: &str) {
+        if pool.is_empty() {
+            return;
+        }
+        for (i, card) in cards.iter_mut().enumerate() {
+            if card.mix_tag.is_empty() && !default_tag.is_empty() {
+                card.mix_tag = format!("{default_tag} {:02}", i + 1);
+            }
+            let base = (offset + i * 3) % pool.len();
+            if card.thumb_url.trim().is_empty() {
+                card.thumb_url = pool[base].clone();
+            }
+            if card.collage_urls.is_empty() && pool.len() >= 4 {
+                let mut quad = Vec::with_capacity(4);
+                for k in 0..4 {
+                    quad.push(pool[(base + k) % pool.len()].clone());
+                }
+                card.collage_urls = quad;
+            }
+        }
+    }
+
     fn build_dynamic_home(&self) -> DynamicHomeData {
         let listen_again = self.diverse_home_tracks(2, 16);
         let mut la_top_keys: HashSet<String> = HashSet::new();
@@ -517,6 +576,8 @@ impl BackendState {
                     label: format!("{artist_name} Mix"),
                     thumb_url: thumb.clone(),
                     subtitle: format!("Because you listened to {artist_name}"),
+                    collage_urls: Vec::new(),
+                    mix_tag: String::new(),
                 },
                 DynamicHomeCard {
                     kicker: "ALBUMS".to_string(),
@@ -526,6 +587,8 @@ impl BackendState {
                     label: format!("{artist_name} Albums"),
                     thumb_url: thumb.clone(),
                     subtitle: "Studio & essential albums".to_string(),
+                    collage_urls: Vec::new(),
+                    mix_tag: String::new(),
                 },
                 DynamicHomeCard {
                     kicker: "LIVE & SESSIONS".to_string(),
@@ -535,6 +598,8 @@ impl BackendState {
                     label: format!("{artist_name} Live"),
                     thumb_url: thumb.clone(),
                     subtitle: "Live performances & rare cuts".to_string(),
+                    collage_urls: Vec::new(),
+                    mix_tag: String::new(),
                 },
                 DynamicHomeCard {
                     kicker: "DEEP CUTS".to_string(),
@@ -544,6 +609,8 @@ impl BackendState {
                     label: format!("{artist_name} Essentials"),
                     thumb_url: thumb,
                     subtitle: "Top tracks & deep cuts".to_string(),
+                    collage_urls: Vec::new(),
+                    mix_tag: String::new(),
                 },
             ];
             recent_artist_shelves.push(DynamicHomeGroup {
@@ -580,6 +647,8 @@ impl BackendState {
                 label: format!("{g} Mix"),
                 thumb_url: self.artist_thumb_lookup(&g),
                 subtitle: format!("Full {g} genre mix & essentials"),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
             })
             .collect();
 
@@ -596,6 +665,8 @@ impl BackendState {
                     label: format!("Similar to {seed_artist}: {sim_name}"),
                     thumb_url: self.artist_thumb_lookup(sim_name),
                     subtitle: format!("Shares style with {seed_artist}"),
+                    collage_urls: Vec::new(),
+                    mix_tag: String::new(),
                 })
                 .collect();
             similar_to_shelves.push(DynamicHomeGroup {
@@ -621,6 +692,8 @@ impl BackendState {
                     label: sim_name.to_string(),
                     thumb_url: self.artist_thumb_lookup(sim_name),
                     subtitle: format!("Matches sound of {seed}"),
+                    collage_urls: Vec::new(),
+                    mix_tag: String::new(),
                 })
                 .collect();
             similar_to_shelves.push(DynamicHomeGroup {
@@ -636,7 +709,7 @@ impl BackendState {
         let seed_c = ranked_artists.get(2).map(|x| x.0.as_str()).unwrap_or("Alternative Rock");
         let seed_d = ranked_artists.get(3).map(|x| x.0.as_str()).unwrap_or("Classic Hip Hop");
 
-        let daily_and_essentials = vec![
+        let mut daily_and_essentials = vec![
             DynamicHomeCard {
                 kicker: "DAILY DISCOVER".to_string(),
                 title: "Daily Discover".to_string(),
@@ -645,6 +718,8 @@ impl BackendState {
                 label: "Daily Discover".to_string(),
                 thumb_url: String::new(),
                 subtitle: "Fresh picks outside your usual rotation".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "ALL TIME ESSENTIALS".to_string(),
@@ -654,6 +729,8 @@ impl BackendState {
                 label: format!("All Time Essentials ({seed_d})"),
                 thumb_url: String::new(),
                 subtitle: "Signature tracks & era staples".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "DAILY DISCOVER".to_string(),
@@ -663,6 +740,8 @@ impl BackendState {
                 label: "Hidden Gems & B-Sides".to_string(),
                 thumb_url: String::new(),
                 subtitle: "Under-the-radar tracks to explore".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "ALL TIME ESSENTIALS".to_string(),
@@ -672,10 +751,14 @@ impl BackendState {
                 label: "Classic Anthems".to_string(),
                 thumb_url: String::new(),
                 subtitle: "Timeless staples across eras".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
+            }    collage_urls: Vec::new(),
+            }    mix_tag: String::new(),
             },
         ];
 
-        let curated_and_community = vec![
+        let mut curated_and_community = vec![
             DynamicHomeCard {
                 kicker: "YOUTUBE CURATORS".to_string(),
                 title: format!("YouTube Music Mix • {seed_a}"),
@@ -684,6 +767,8 @@ impl BackendState {
                 label: format!("YouTube Music Mix ({seed_a})"),
                 thumb_url: String::new(),
                 subtitle: "Curated by YouTube Music".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "TRENDING COMMUNITY".to_string(),
@@ -693,6 +778,8 @@ impl BackendState {
                 label: format!("Trending Community ({seed_b})"),
                 thumb_url: String::new(),
                 subtitle: "Popular listener-built playlists".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "COMMUNITY PLAYLISTS".to_string(),
@@ -702,6 +789,10 @@ impl BackendState {
                 label: "Late Night & Underground Cuts".to_string(),
                 thumb_url: String::new(),
                 subtitle: "Community curation & remixes".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
+            }    collage_urls: Vec::new(),
+            }    mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "YOUTUBE CURATORS".to_string(),
@@ -711,10 +802,12 @@ impl BackendState {
                 label: format!("Live Sessions ({seed_c})"),
                 thumb_url: String::new(),
                 subtitle: "Curated live & remix highlights".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
             },
         ];
 
-        let podcasts_shelf = vec![
+        let mut podcasts_shelf = vec![
             DynamicHomeCard {
                 kicker: "PODCASTS".to_string(),
                 title: "Music & Culture Podcasts".to_string(),
@@ -723,6 +816,10 @@ impl BackendState {
                 label: "Music & Culture Podcasts".to_string(),
                 thumb_url: String::new(),
                 subtitle: "Artist conversations & stories".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
+            }    collage_urls: Vec::new(),
+            }    mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "PODCASTS".to_string(),
@@ -732,6 +829,10 @@ impl BackendState {
                 label: "Deep Dive & Commentary".to_string(),
                 thumb_url: String::new(),
                 subtitle: "Behind-the-scenes episodes".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
+            }    collage_urls: Vec::new(),
+            }    mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "PODCASTS".to_string(),
@@ -741,6 +842,10 @@ impl BackendState {
                 label: "Comedy & Longform".to_string(),
                 thumb_url: String::new(),
                 subtitle: "Episodes for commutes & downtime".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
+            }    collage_urls: Vec::new(),
+            }    mix_tag: String::new(),
             },
             DynamicHomeCard {
                 kicker: "PODCASTS".to_string(),
@@ -750,8 +855,21 @@ impl BackendState {
                 label: "Tech & Creative Talk".to_string(),
                 thumb_url: String::new(),
                 subtitle: "In-depth builder & creator talks".to_string(),
+                collage_urls: Vec::new(),
+                mix_tag: String::new(),
+            }    collage_urls: Vec::new(),
+            }    mix_tag: String::new(),
             },
         ];
+
+        let art_pool = self.collect_artwork_pool();
+        self.hydrate_home_cards(&mut mixed_for_you, &art_pool, 0, "My Mix");
+        self.hydrate_home_cards(&mut daily_and_essentials, &art_pool, 2, "FREQ Mix");
+        self.hydrate_home_cards(&mut curated_and_community, &art_pool, 5, "Community");
+        self.hydrate_home_cards(&mut podcasts_shelf, &art_pool, 9, "Podcast");
+        for grp in &mut similar_to_shelves {
+            self.hydrate_home_cards(&mut grp.items, &art_pool, 4, "");
+        }
 
         let community_playlists_live = self.store.cached_buffet.community_playlists.clone();
         DynamicHomeData {

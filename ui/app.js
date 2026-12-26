@@ -314,10 +314,17 @@
     const circular = !!opts.circular;
     const active = !!opts.active;
     const badge = opts.badge ? `<span class="card-badge">${esc(opts.badge)}</span>` : "";
+    const collage = !circular && Array.isArray(item.collage) && item.collage.length >= 4
+      ? `<div class="card-collage">${item.collage.slice(0, 4).map((u) => `<img src="${esc(u)}" alt="" loading="lazy" />`).join("")}</div>`
+      : null;
+    const mixStrip = !circular && item.mixTag
+      ? `<div class="card-mix-strip"><span class="card-mix-label">${esc(item.mixTag)}</span></div>`
+      : "";
     return `
       <div class="media-card ${circular ? "circular" : ""} ${active ? "active" : ""}" ${opts.attrs || ""}>
         <div class="card-art-wrap">
-          ${artHtml(item.thumb, item.title, circular)}
+          ${collage || artHtml(item.thumb, item.title, circular)}
+          ${mixStrip}
           ${badge}
           <div class="card-play-overlay">
             <div class="card-play-circle">
@@ -506,7 +513,7 @@
           </div>
           <div class="card-row">
             ${items.map((c) => renderCard(
-              { thumb: c.thumb_url, title: c.title, sub: c.subtitle },
+              { thumb: c.thumb_url, collage: c.collage_urls, mixTag: c.mix_tag, title: c.title, sub: c.subtitle },
               { circular, attrs: `data-q="${esc(c.query)}" data-label="${esc(c.label)}"` }
             )).join("")}
           </div>
@@ -912,8 +919,14 @@
           <div style="margin-bottom:18px">
             <strong>Theme Mode</strong>
             <div class="chip-row">
-              ${["Ambient", "Oled", "StudioDark"].map((m) =>
-                `<button class="mood-chip ${state.theme_mode === m ? "active" : ""}" data-set-theme="${m}">${m}</button>`
+              ${[
+                { id: "Ambient", label: "FREQ Dark" },
+                { id: "Oled", label: "FREQ OLED" },
+                { id: "Light", label: "Studio Light" },
+                { id: "Spotify", label: "Spotify Skin" },
+                { id: "AppleMusic", label: "Apple Music Skin" }
+              ].map((m) =>
+                `<button class="mood-chip ${state.theme_mode === m.id ? "active" : ""}" data-set-theme="${m.id}">${m.label}</button>`
               ).join("")}
             </div>
           </div>

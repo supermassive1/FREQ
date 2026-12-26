@@ -8,9 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeMode {
+    #[serde(alias = "StudioDark")]
     Ambient,
     Oled,
-    StudioDark,
+    Light,
+    Spotify,
+    AppleMusic,
 }
 
 impl Default for ThemeMode {
