@@ -134,14 +134,16 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   cursor: pointer;
 }
 .brand-dot {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: var(--accent);
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: #14161a;
+  color: #eeede8;
+  border: 1.5px solid var(--accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 0 14px var(--accent-soft);
+  box-shadow: 0 2px 12px var(--accent-soft);
 }
 .brand-name {
   font-size: 18px;
@@ -1223,11 +1225,11 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   position: fixed;
   inset: 0;
   z-index: 180;
-  background: #050609;
+  background: #090a0d;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px;
+  padding: 36px 28px;
   overflow-y: auto;
 }
 .launcher-screen.hidden {
@@ -1237,52 +1239,79 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 70% 50% at 50% 0%, rgba(255, 0, 51, 0.16), transparent 65%),
-    radial-gradient(ellipse 60% 45% at 85% 90%, rgba(56, 189, 248, 0.10), transparent 65%);
+    radial-gradient(ellipse 68% 46% at 50% -4%, rgba(229, 57, 69, 0.17), transparent 64%),
+    radial-gradient(ellipse 52% 40% at 50% 108%, rgba(238, 237, 232, 0.05), transparent 65%);
   pointer-events: none;
 }
 .launcher-inner {
   position: relative;
   z-index: 2;
   width: 100%;
-  max-width: 880px;
+  max-width: 860px;
   text-align: center;
+  padding: 36px 34px 30px;
+  border-radius: 22px;
+  background: rgba(18, 19, 23, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(18px);
 }
 .launcher-header {
-  margin-bottom: 36px;
+  margin-bottom: 32px;
+}
+.launcher-kicker {
+  font-family: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #e53945;
+  margin-bottom: 12px;
 }
 .launcher-brand {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
+  gap: 14px;
+  margin-bottom: 12px;
 }
 .brand-dot.lg {
-  width: 42px;
-  height: 42px;
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  border-width: 2px;
+  background: #111216;
+  color: #eeede8;
+  box-shadow: 0 8px 24px rgba(229, 57, 69, 0.24);
 }
 .launcher-title {
-  font-size: 34px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #fff;
+  font-family: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
+  font-size: 42px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  color: #eeede8;
+  line-height: 1;
 }
 .launcher-ver {
-  font-size: 13px;
-  color: var(--text-muted);
+  font-size: 11.5px;
+  color: #a1a5ad;
   font-weight: 600;
-  margin-top: 8px;
+  letter-spacing: 0.04em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  margin-left: -2px;
 }
 .launcher-sub {
-  font-size: 15px;
-  color: var(--text-muted);
+  font-size: 14.5px;
+  color: #989b9f;
 }
 
 .launcher-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  margin-bottom: 28px;
+  gap: 16px;
+  margin-bottom: 26px;
 }
 @media (max-width: 680px) {
   .launcher-grid { grid-template-columns: 1fr; }
@@ -1293,18 +1322,18 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 22px 24px;
+  padding: 20px 22px;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #14161a;
+  border: 1px solid rgba(255, 255, 255, 0.085);
   text-align: left;
   transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
 }
 .platform-card.active-platform:hover {
-  transform: translateY(-3px);
-  background: rgba(255, 255, 255, 0.09);
-  border-color: var(--plat-accent, var(--accent));
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  transform: translateY(-2px);
+  background: #1b1e24;
+  border-color: var(--plat-accent, #e53945);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
 }
 .platform-card.coming-soon {
   opacity: 0.62;
@@ -1998,4 +2027,185 @@ body[data-theme="AppleMusic"] .lyrics-stage {
 }
 .mute-btn.muted {
   color: var(--accent);
+}
+
+/* ================= FREQ STUDIO SKIN (GEOMETRIC WORDMARK + OBSIDIAN/CRIMSON) ================= */
+body[data-theme="FreqStudio"] {
+  --bg: #0b0c0e;
+  --bg-elevated: #121316;
+  --bg-card: #16181c;
+  --bg-hover: #202329;
+  --border: rgba(255, 255, 255, 0.085);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --text: #f2f1ec;
+  --text-muted: #989b9f;
+  --accent: #e53945;
+  --accent-hover: #f24a56;
+  --accent-soft: rgba(229, 57, 69, 0.28);
+}
+
+body[data-theme="FreqStudio"] .app-shell {
+  background: #0b0c0e;
+}
+
+body[data-theme="FreqStudio"] .top-bar {
+  background: #101114;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Clean geometric off-white FREQ wordmark with normal Q (no circle dot) */
+body[data-theme="FreqStudio"] .brand {
+  gap: 8px;
+}
+body[data-theme="FreqStudio"] .brand-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: #14161a;
+  border: 1.5px solid var(--accent);
+  color: #eeede8;
+}
+body[data-theme="FreqStudio"] .brand-name {
+  font-family: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #eeede8;
+  line-height: 1;
+  text-transform: uppercase;
+}
+body[data-theme="FreqStudio"] .brand-ver {
+  font-size: 10.5px;
+  color: #7c8088;
+  letter-spacing: 0.04em;
+  margin-left: -2px;
+}
+
+body[data-theme="FreqStudio"] .sidebar {
+  background: #111215;
+  border-right: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+body[data-theme="FreqStudio"] .nav-item {
+  border-radius: 10px;
+  position: relative;
+  color: #b4b7bd;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+body[data-theme="FreqStudio"] .nav-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #f2f1ec;
+}
+body[data-theme="FreqStudio"] .nav-item.active {
+  background: rgba(255, 255, 255, 0.075);
+  color: #ffffff;
+  font-weight: 600;
+}
+body[data-theme="FreqStudio"] .nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+
+body[data-theme="FreqStudio"] .main-view {
+  background: radial-gradient(circle at 18% 0%, rgba(229, 57, 69, 0.05) 0%, #0b0c0e 42%);
+}
+
+body[data-theme="FreqStudio"] .search-pill {
+  background: #17191d;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+}
+body[data-theme="FreqStudio"] .search-pill:focus-within {
+  border-color: rgba(229, 57, 69, 0.55);
+  box-shadow: 0 0 0 2px rgba(229, 57, 69, 0.16);
+}
+
+body[data-theme="FreqStudio"] .mood-chip {
+  background: #17191d;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #c8cbd1;
+  border-radius: 999px;
+}
+body[data-theme="FreqStudio"] .mood-chip:hover {
+  background: #21242b;
+  color: #ffffff;
+}
+body[data-theme="FreqStudio"] .mood-chip.active {
+  background: #f2f1ec;
+  border-color: #f2f1ec;
+  color: #0b0c0e;
+  font-weight: 600;
+}
+
+/* Framed dark studio cards */
+body[data-theme="FreqStudio"] .card {
+  background: #15171b;
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-radius: 14px;
+  padding: 12px;
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+body[data-theme="FreqStudio"] .card:hover {
+  background: #1c1f25;
+  border-color: rgba(255, 255, 255, 0.15);
+  transform: translateY(-2px);
+}
+body[data-theme="FreqStudio"] .card-art {
+  border-radius: 10px;
+}
+body[data-theme="FreqStudio"] .card-play-circle {
+  background: rgba(14, 15, 18, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+body[data-theme="FreqStudio"] .card:hover .card-play-circle {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+body[data-theme="FreqStudio"] .panel-box {
+  background: #14161a;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+}
+
+/* Centered Studio Transport Bar: Track LEFT, Controls CENTER, Volume/Lyrics RIGHT */
+body[data-theme="FreqStudio"] .transport-bar {
+  background: #101114;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  height: 84px;
+}
+body[data-theme="FreqStudio"] .transport-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+body[data-theme="FreqStudio"] .transport-center {
+  order: 1;
+  justify-self: start;
+}
+body[data-theme="FreqStudio"] .transport-left {
+  order: 2;
+  justify-self: center;
+}
+body[data-theme="FreqStudio"] .transport-right {
+  order: 3;
+  justify-self: end;
+}
+body[data-theme="FreqStudio"] .play-btn {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(229, 57, 69, 0.35);
+}
+body[data-theme="FreqStudio"] .play-btn:hover {
+  background: var(--accent-hover);
+}
+body[data-theme="FreqStudio"] .scrub-fill {
+  background: var(--accent);
 }

@@ -955,6 +955,7 @@
             <div class="chip-row">
               ${[
                 { id: "Ambient", label: "FREQ Dark" },
+                { id: "FreqStudio", label: "FREQ Studio" },
                 { id: "Oled", label: "FREQ OLED" },
                 { id: "Light", label: "Studio Light" },
                 { id: "Spotify", label: "Spotify Skin" },
@@ -1180,6 +1181,19 @@
     if (stageDrawer === "options") {
       $("stage-drawer-options").innerHTML = `
         <h4 style="margin-bottom:10px">Stage Options</h4>
+        <div style="margin-bottom:12px">
+          <div style="font-size:12px;color:var(--text-muted)">App Skin</div>
+          <div class="chip-row" style="margin-top:6px">
+            ${[
+              { id: "Ambient", label: "FREQ Dark" },
+              { id: "FreqStudio", label: "FREQ Studio" },
+              { id: "Oled", label: "OLED" },
+              { id: "Light", label: "Light" },
+              { id: "Spotify", label: "Spotify" },
+              { id: "AppleMusic", label: "Apple Music" }
+            ].map((m) => `<button class="pill-btn ${state.theme_mode === m.id ? "active" : ""}" data-st-theme="${m.id}">${m.label}</button>`).join("")}
+          </div>
+        </div>
         <div style="margin-bottom:10px">
           <div style="font-size:12px;color:var(--text-muted)">Backdrop</div>
           <div class="chip-row">
@@ -1194,6 +1208,9 @@
           <input type="range" id="st-fs" min="18" max="42" value="${state.lyric_font_size}" style="width:100%" />
         </div>
       `;
+      $("stage-drawer-options").querySelectorAll("[data-st-theme]").forEach((b) => {
+        b.onclick = () => invoke("update_settings", { patch: { theme_mode: b.dataset.stTheme } });
+      });
       $("stage-drawer-options").querySelectorAll("[data-st-eff]").forEach((b) => {
         b.onclick = () => invoke("update_settings", { patch: { stage_effect: b.dataset.stEff } });
       });

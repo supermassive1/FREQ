@@ -4,6 +4,17 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.27] — 2026-12-26
+### Branded Platform Launcher & New Geometric "F" App Icon
+* **Branded Startup Launcher:** Redesigned the initial platform selection screen using the geometric **FREQ** wordmark, dark studio surfaces, crisp platform cards, and a cleaner footer toggle.
+* **New Geometric "F" App Icon:** Replaced the old red play-button icon across the Windows taskbar, title bar, top header, and startup launcher with a clean geometric **F** monogram badge.
+
+## [v0.4.26] — 2026-12-26
+### New "FREQ Studio" Skin & Clean Geometric Wordmark
+* **FREQ Studio Skin:** Added a brand-new **FREQ Studio** skin inspired by dark studio hardware—featuring deep matte charcoal surfaces, framed album cards, a crimson active-tab accent bar, and a centered playback bar with a bold crimson play button.
+* **Clean Geometric FREQ Wordmark:** Styled the **FREQ** brand mark in crisp off-white geometric lettering with a clean, balanced **Q**.
+* **Switch Skins in Settings & Stage Options:** Select **FREQ Studio** (or any of the 6 skins) from **Settings → Themes & Stage Appearance** or directly inside **Lyrics Stage → Options**.
+
 ## [v0.4.25] — 2026-12-26
 ### Keyboard Media Controls & Mute Button
 * **Dedicated Media Key Support:** Your keyboard's **Play/Pause**, **Previous**, **Next**, and **Stop** buttons now control FREQ seamlessly—even when the app is minimized or in the background.

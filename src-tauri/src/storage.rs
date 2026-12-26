@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum ThemeMode {
     #[serde(alias = "StudioDark")]
     Ambient,
+    FreqStudio,
     Oled,
     Light,
     Spotify,
