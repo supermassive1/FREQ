@@ -208,6 +208,8 @@ pub struct AppSnapshot {
     pub connected_email: String,
     pub email_scope_consented: bool,
     pub spotify_signed_in: bool,
+    pub spotify_session_connected: bool,
+    pub spotify_consent_accepted: bool,
     pub spotify_account: String,
     pub spotify_user_id: String,
     pub spotify_product: String,
@@ -379,7 +381,8 @@ impl BackendState {
     }
 
     fn is_spotify_signed_in(&self) -> bool {
-        !self.store.spotify_auth.access_token.is_empty()
+        self.store.spotify_auth.session_connected
+            || !self.store.spotify_auth.access_token.is_empty()
             || !self.store.spotify_auth.refresh_token.is_empty()
     }
 
@@ -1391,6 +1394,8 @@ impl BackendState {
             connected_email: self.store.yt_auth.connected_email.clone(),
             email_scope_consented: self.store.yt_auth.email_scope_consented,
             spotify_signed_in: self.is_spotify_signed_in(),
+            spotify_session_connected: self.store.spotify_auth.session_connected,
+            spotify_consent_accepted: self.store.spotify_auth.session_consent_accepted,
             spotify_account: self.store.spotify_auth.connected_account.clone(),
             spotify_user_id: self.store.spotify_auth.spotify_user_id.clone(),
             spotify_product: self.store.spotify_auth.product.clone(),
@@ -2030,9 +2035,80 @@ fn sync_spotify_library(app: AppHandle, state: State<'_, SharedState>) -> Result
 }
 
 #[tauri::command]
+fn open_spotify_login(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    consented: bool,
+) -> Result<(), String> {
+    if !consented {
+        return Err("Please review and accept the privacy consent before signing into Spotify.".to_string());
+    }
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.spotify_auth.session_consent_accepted = true;
+        if guard.store.theme_mode != ThemeMode::Spotify {
+            guard.store.last_youtube_theme = Some(guard.store.theme_mode);
+        }
+        guard.active_platform = Platform::Spotify;
+        guard.store.default_platform = Some(Platform::Spotify);
+        guard.store.theme_mode = ThemeMode::Spotify;
+        let _ = guard.store.save();
+        guard.player.open_spotify_login();
+        guard.status = "Enter your Spotify email & 2FA code in the Spotify sign-in window...".to_string();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn complete_spotify_login_manual(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.spotify_auth.session_connected = true;
+        guard.store.spotify_auth.session_consent_accepted = true;
+        if guard.store.spotify_auth.connected_account.trim().is_empty() {
+            let fallback = if !guard.store.display_name.trim().is_empty() {
+                guard.store.display_name.trim().to_string()
+            } else {
+                "Spotify Account".to_string()
+            };
+            guard.store.spotify_auth.connected_account = fallback;
+        }
+        if guard.store.theme_mode != ThemeMode::Spotify {
+            guard.store.last_youtube_theme = Some(guard.store.theme_mode);
+        }
+        guard.active_platform = Platform::Spotify;
+        guard.store.default_platform = Some(Platform::Spotify);
+        guard.store.theme_mode = ThemeMode::Spotify;
+        let _ = guard.store.save();
+        guard.player.close_spotify_login();
+        guard.status = "Signed in to Spotify — FREQ Spotify skin active.".to_string();
+    }
+    emit_snapshot(&app, &state);
+    let _ = app.emit("spotify-login-complete", true);
+    emit_toast(&app, "Signed in to Spotify!".to_string(), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn close_spotify_login(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.player.close_spotify_login();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
 fn sign_out_spotify(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.spotify_auth.session_connected = false;
+        guard.store.spotify_auth.session_consent_accepted = false;
         guard.store.spotify_auth.access_token.clear();
         guard.store.spotify_auth.refresh_token.clear();
         guard.store.spotify_auth.expires_at_unix = 0;
@@ -2043,8 +2119,14 @@ fn sign_out_spotify(app: AppHandle, state: State<'_, SharedState>) -> Result<(),
         guard.store.spotify_auth.product.clear();
         guard.store.spotify_auth.playlists_count = 0;
         guard.store.spotify_auth.saved_tracks_count = 0;
+        guard.player.sign_out_spotify_session();
         if guard.active_platform == Platform::Spotify {
             guard.active_platform = Platform::YouTubeMusic;
+            if guard.store.theme_mode == ThemeMode::Spotify {
+                if let Some(prev_theme) = guard.store.last_youtube_theme {
+                    guard.store.theme_mode = prev_theme;
+                }
+            }
         }
         let _ = guard.store.save();
         guard.status = "Signed out of Spotify.".to_string();
@@ -2066,6 +2148,16 @@ fn set_active_platform(
     };
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if target == Platform::Spotify {
+            if guard.store.theme_mode != ThemeMode::Spotify {
+                guard.store.last_youtube_theme = Some(guard.store.theme_mode);
+            }
+            guard.store.theme_mode = ThemeMode::Spotify;
+        } else if guard.store.theme_mode == ThemeMode::Spotify {
+            if let Some(prev_theme) = guard.store.last_youtube_theme {
+                guard.store.theme_mode = prev_theme;
+            }
+        }
         guard.active_platform = target;
         guard.store.default_platform = Some(target);
         let _ = guard.store.save();
@@ -4103,6 +4195,41 @@ fn main() {
                                 emit_toast(&app_handle, "Audio session connected!".to_string(), false);
                             }
                         }
+                        PlayerEvent::SpotifySessionSignedIn { display_name } => {
+                            let label = if let Ok(mut guard) = state_bg.lock() {
+                                guard.store.spotify_auth.session_connected = true;
+                                guard.store.spotify_auth.session_consent_accepted = true;
+                                let clean_name = display_name.trim().to_string();
+                                if !clean_name.is_empty() {
+                                    guard.store.spotify_auth.connected_account = clean_name.clone();
+                                } else if guard.store.spotify_auth.connected_account.trim().is_empty() {
+                                    guard.store.spotify_auth.connected_account = if !guard.store.display_name.trim().is_empty() {
+                                        guard.store.display_name.trim().to_string()
+                                    } else {
+                                        "Spotify Account".to_string()
+                                    };
+                                }
+                                if guard.store.theme_mode != ThemeMode::Spotify {
+                                    guard.store.last_youtube_theme = Some(guard.store.theme_mode);
+                                }
+                                guard.active_platform = Platform::Spotify;
+                                guard.store.default_platform = Some(Platform::Spotify);
+                                guard.store.theme_mode = ThemeMode::Spotify;
+                                let acct = guard.store.spotify_auth.connected_account.clone();
+                                guard.player.close_spotify_login();
+                                let _ = guard.store.save();
+                                guard.status = format!("Signed in to Spotify as {acct} — Spotify skin active.");
+                                Some(acct)
+                            } else {
+                                None
+                            };
+                            if let Some(acct) = label {
+                                logger::log_event("AUTH", &format!("SpotifySessionSignedIn handled for {acct}; applied Spotify skin."));
+                                emit_snapshot(&app_handle, &state_bg);
+                                let _ = app_handle.emit("spotify-login-complete", true);
+                                emit_toast(&app_handle, format!("Signed in to Spotify as {acct}"), false);
+                            }
+                        }
                         PlayerEvent::FallbackActive { video_id } => {
                             logger::log_event("FALLBACK", &format!("FallbackActive video_id={video_id}"));
                         }
@@ -4192,6 +4319,9 @@ fn main() {
             start_google_signin,
             sign_out_google,
             start_spotify_signin,
+            open_spotify_login,
+            complete_spotify_login_manual,
+            close_spotify_login,
             sync_spotify_library,
             sign_out_spotify,
             set_active_platform,

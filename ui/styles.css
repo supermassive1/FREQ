@@ -5737,6 +5737,12 @@ body[data-theme="Light"] .sp-acct-tile {
 .btn-spotify:active {
   transform: scale(0.98);
 }
+.btn-spotify:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.25);
+  transform: none;
+}
 
 
 

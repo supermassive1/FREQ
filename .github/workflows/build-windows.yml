@@ -33,19 +33,18 @@ jobs:
           shared-key: "freq-windows-fast-v1"
           cache-on-failure: true
 
-      - name: Build FREQ, Dark Fluent Setup.exe & Portable ZIP
+      - name: Build FREQ release binary (freq.exe)
         id: build
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           rustc --version
-          cargo --version
 
           $toml = Get-Content src-tauri/Cargo.toml -Raw
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.44"
+            $ver = "0.4.45"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
@@ -76,13 +75,17 @@ jobs:
           }
           Set-Content -Path "release-notes.md" -Value ($notesLines -join [Environment]::NewLine) -Encoding UTF8
 
-          # 1. Compile FREQ native Tauri v2 Windows binary directly (skips slow tauri-cli, WiX MSI & NSIS)
-          Write-Host "Building freq.exe (release)..."
+          # Compile FREQ native Tauri v2 binary directly (skips tauri-cli, WiX MSI & NSIS bundling)
           cargo build --release --manifest-path src-tauri/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          # 2. Compile Compact Dark Fluent Setup Installer embedding freq.exe + icon.ico
-          Write-Host "Building FREQ-v$ver-Setup.exe..."
+      - name: Build Dark Fluent Setup.exe & Portable ZIP
+        id: pkg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = "${{ steps.build.outputs.version }}"
+
           cargo build --release --manifest-path installer/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -90,7 +93,6 @@ jobs:
           Copy-Item "installer/target/release/freq-setup.exe" -Destination $setupName -Force
           echo "setup_exe=$setupName" >> $env:GITHUB_OUTPUT
 
-          # 3. Package Portable Windows ZIP with Fastest compression
           $zipName = "FREQ-v$ver-windows-x64.zip"
           $filesToZip = @("src-tauri/target/release/freq.exe")
           if (Test-Path "CHANGELOG.md") { $filesToZip += "CHANGELOG.md" }
@@ -104,7 +106,7 @@ jobs:
           name: FREQ ${{ steps.build.outputs.tag }}
           body_path: release-notes.md
           files: |
-            ${{ steps.build.outputs.setup_exe }}
+            ${{ steps.pkg.outputs.setup_exe }}
             src-tauri/target/release/freq.exe
-            ${{ steps.build.outputs.zip_name }}
+            ${{ steps.pkg.outputs.zip_name }}
           make_latest: true

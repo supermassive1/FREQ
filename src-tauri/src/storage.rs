@@ -150,6 +150,10 @@ pub struct SpotifyAuthState {
     pub playlists_count: usize,
     #[serde(default)]
     pub saved_tracks_count: usize,
+    #[serde(default)]
+    pub session_connected: bool,
+    #[serde(default)]
+    pub session_consent_accepted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -289,6 +293,8 @@ pub struct FreqProfileStore {
     pub yt_auth: YouTubeAuthState,
     #[serde(default)]
     pub spotify_auth: SpotifyAuthState,
+    #[serde(default)]
+    pub last_youtube_theme: Option<ThemeMode>,
     pub scrobbles: Vec<ScrobbleEntry>,
     pub artist_counts: HashMap<String, u64>,
     pub genre_counts: HashMap<String, u64>,
@@ -348,6 +354,7 @@ impl Default for FreqProfileStore {
             github_token: String::new(),
             yt_auth: YouTubeAuthState::default(),
             spotify_auth: SpotifyAuthState::default(),
+            last_youtube_theme: None,
             scrobbles: Vec::new(),
             artist_counts: HashMap::new(),
             genre_counts: HashMap::new(),

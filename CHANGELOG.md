@@ -4,6 +4,15 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.45] — 2026-12-27
+### Standard Spotify Email + 2FA Sign-In (No Developer Code) & Automatic Spotify Skin Default
+* **Reactivated Spotify Button on the Startup Launcher:**
+  * Removed the Spotify Developer Client ID requirement completely. Clicking **Spotify** on the Launcher now opens a standard consumer sign-in flow using your regular **Spotify email address** and Spotify's emailed **2FA verification code** directly on Spotify's official `accounts.spotify.com` page inside an isolated local WebView2 window.
+  * **Privacy-First Design:** FREQ never sees, handles, or stores your Spotify email, password, or 2FA code, and requires explicit opt-in privacy consent before opening the local sign-in window.
+  * Signing in automatically closes the login window and drops you into the full FREQ UI.
+* **Automatic Spotify Skin Default for the Spotify Section:**
+  * Selecting or signing into Spotify automatically switches FREQ to the **Spotify** skin (Dark Emerald `#000000` / `#181818` / `#1db954`) while preserving your preferred YouTube Music theme whenever you switch back.
+
 ## [v0.4.44] — 2026-12-27
 ### Fast Windows Cloud Build Pipeline (3–5× Faster GitHub Actions Builds)
 * **Streamlined GitHub Actions Release Pipeline:**

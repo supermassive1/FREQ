@@ -821,11 +821,11 @@
         id: "Spotify",
         name: "Spotify",
         desc: state.spotify_signed_in
-          ? `Connected as ${state.spotify_account || "Spotify User"} (${state.spotify_playlists_count || 0} playlists) — Click to manage or continue`
-          : "OAuth PKCE account sign-in & library sync — Click to log in",
+          ? `Signed in as ${state.spotify_account || "Spotify Account"} — Click to launch in Spotify skin`
+          : "Sign in with your Spotify email & 2FA code — defaults to the Spotify skin",
         accent: "#1db954",
-        status: "dev",
-        badgeText: state.spotify_signed_in ? "Connected · Dev" : "In Development",
+        status: "active",
+        badgeText: state.spotify_signed_in ? "Connected" : "In Development",
         badgeClass: state.spotify_signed_in ? "live" : "dev",
         icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/><path d="M6.5 13.5c3.5-1.1 8.2-.9 11.5.8"/><path d="M8 17.2c2.6-.7 6.1-.6 8.5.6"/></svg>`
       },
@@ -894,7 +894,11 @@
         } else if (pid === "Spotify") {
           invoke("update_settings", { patch: { remember_platform: remember } });
           invoke("set_active_platform", { platform: "Spotify" }).catch(() => {});
-          openSpotifyModal({ fromLauncher: true });
+          if (state.spotify_signed_in) {
+            closeLauncher();
+          } else {
+            openSpotifyModal({ fromLauncher: true });
+          }
         } else {
           showToast(`${pid.replace(/([A-Z])/g, " $1").trim()} integration is coming soon!`, false);
         }
@@ -969,16 +973,27 @@
       npNavBtn.classList.toggle("np-glow", nowPlayingGlow && activeTab !== "nowplaying");
     }
 
-    const fullyConnected = state.signed_in && state.yt_session_connected;
+    const isSpotifyMode = state.active_platform === "Spotify";
+    const fullyConnected = isSpotifyMode
+      ? !!state.spotify_signed_in
+      : (state.signed_in && state.yt_session_connected);
     const dot = $("status-dot");
     const accBtn = $("btn-account");
-    dot.className = "status-dot " + (fullyConnected ? "connected" : state.signed_in ? "partial" : "");
-    accBtn.className = "account-pill" + (state.signed_in ? "" : " disconnected");
-    $("account-label").textContent = fullyConnected
-      ? (getPreferredUserName() || "Connected")
-      : state.signed_in
-        ? "Finish Setup"
-        : "Connect Account";
+    if (isSpotifyMode) {
+      dot.className = "status-dot " + (state.spotify_signed_in ? "connected" : "");
+      accBtn.className = "account-pill" + (state.spotify_signed_in ? "" : " disconnected");
+      $("account-label").textContent = state.spotify_signed_in
+        ? `Spotify · ${state.spotify_account || getPreferredUserName() || "Connected"}`
+        : "Sign in to Spotify";
+    } else {
+      dot.className = "status-dot " + (fullyConnected ? "connected" : state.signed_in ? "partial" : "");
+      accBtn.className = "account-pill" + (state.signed_in ? "" : " disconnected");
+      $("account-label").textContent = fullyConnected
+        ? (getPreferredUserName() || "Connected")
+        : state.signed_in
+          ? "Finish Setup"
+          : "Connect Account";
+    }
 
     const sidebarTab = activeTab === "artist-info"
       ? (artistInfoReturn.tab || "stats")
@@ -3199,16 +3214,15 @@
             <div class="panel-box">
               <div class="settings-section-head">
                 <h3>Spotify Integration</h3>
-                <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected · Dev" : "In Development"}</span>
+                <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
               </div>
               <p class="settings-desc">
                 ${state.spotify_signed_in
-                  ? `Signed in as ${esc(state.spotify_account || "Spotify User")} (${state.spotify_playlists_count || 0} playlists · ${state.spotify_saved_tracks_count || 0} saved tracks). Direct Spotify playback is actively in development.`
-                  : "Connect your Spotify account using OAuth 2.0 PKCE (no client secret required) as we build native Spotify library and playback support."}
+                  ? `Signed in as ${esc(state.spotify_account || "Spotify Account")}. Selecting Spotify automatically defaults FREQ to the Spotify skin.`
+                  : "Sign in using your standard Spotify email and 2FA verification code — no developer code needed. Defaults FREQ to the Spotify skin."}
               </p>
               <div class="settings-actions">
-                <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Connect Spotify Account"}</button>
-                ${state.spotify_signed_in ? `<button id="settings-sync-spotify" class="btn-secondary">Sync Spotify Counts</button>` : ""}
+                <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
               </div>
             </div>
 
@@ -4222,8 +4236,8 @@
           <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
         </div>
         <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">${state.spotify_signed_in
-          ? `Connected as ${esc(state.spotify_account || "Spotify User")} · ${state.spotify_playlists_count || 0} playlists, ${state.spotify_saved_tracks_count || 0} saved tracks.`
-          : "Sign in with Spotify via OAuth 2.0 PKCE (public desktop client — no client secret stored)."}</p>
+          ? `Signed in as ${esc(state.spotify_account || "Spotify Account")} · Local Spotify session active (defaults to the Spotify skin).`
+          : "Sign in directly with your normal Spotify email & 2FA code — no developer code required."}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button id="m-open-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
         </div>
@@ -4251,13 +4265,10 @@
 
   function openSpotifyModal(opts = {}) {
     const fromLauncher = !!opts.fromLauncher;
+    const waitingForLogin = !!opts.waitingForLogin;
     const card = $("modal-card");
-    const redirectUri = state?.spotify_redirect_uri || "http://127.0.0.1:43822/callback";
     const spSignedIn = !!state?.spotify_signed_in;
-    const spRawEmail = (state?.spotify_email || "").trim();
-    const spEmailDisplay = !spRawEmail
-      ? (spSignedIn ? "Not requested (opt-in off)" : "—")
-      : (showSpotifyEmailPlain ? spRawEmail : maskEmailForPrivacy(spRawEmail));
+    const spConsentChecked = !!(opts.consented ?? state?.spotify_consent_accepted);
 
     card.innerHTML = `
       <div class="sp-modal-head">
@@ -4270,88 +4281,73 @@
         </div>
         <div style="flex:1;min-width:0">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <h2 style="font-size:18px;margin:0">Spotify Integration</h2>
-            <span class="platform-badge ${spSignedIn ? "live" : "dev"}">${spSignedIn ? "Connected · Dev" : "In Development"}</span>
+            <h2 style="font-size:18px;margin:0">Sign in to Spotify</h2>
+            <span class="platform-badge ${spSignedIn ? "live" : "dev"}">${spSignedIn ? "Connected" : "In Development"}</span>
           </div>
-          <p style="font-size:12px;color:var(--text-muted);margin:2px 0 0">OAuth 2.0 PKCE desktop sign-in — tokens stay strictly local on your device.</p>
+          <p style="font-size:12px;color:var(--text-muted);margin:2px 0 0">Standard Spotify email &amp; 2FA sign-in — no developer code required.</p>
         </div>
-      </div>
-
-      <div class="sp-dev-banner">
-        <strong>In Development:</strong> Spotify OAuth PKCE account sign-in, local token refresh, and profile/library count sync work today. Direct Spotify playlist browsing and Connect playback inside FREQ are actively being built next.
       </div>
 
       ${spSignedIn ? `
         <div class="modal-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-            <strong>Connected Spotify Account</strong>
-            <span style="color:var(--green);font-weight:600;font-size:12px">Active Session</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong>Connected Spotify Session</strong>
+            <span style="color:var(--green);font-weight:600;font-size:12px">Active · Spotify Skin</span>
           </div>
           <div class="sp-acct-grid">
             <div class="sp-acct-tile">
-              <div class="sp-acct-k">Display Name</div>
-              <div class="sp-acct-v">${esc(state.spotify_account || "Spotify User")}</div>
+              <div class="sp-acct-k">Spotify Account</div>
+              <div class="sp-acct-v">${esc(state.spotify_account || "Spotify Account")}</div>
             </div>
             <div class="sp-acct-tile">
-              <div class="sp-acct-k">Plan / Tier</div>
-              <div class="sp-acct-v" style="text-transform:capitalize">${esc(state.spotify_product || "free")}</div>
-            </div>
-            <div class="sp-acct-tile">
-              <div class="sp-acct-k">Playlists Synced</div>
-              <div class="sp-acct-v">${Number(state.spotify_playlists_count || 0)}</div>
-            </div>
-            <div class="sp-acct-tile">
-              <div class="sp-acct-k">Saved Tracks</div>
-              <div class="sp-acct-v">${Number(state.spotify_saved_tracks_count || 0)}</div>
+              <div class="sp-acct-k">Default Skin</div>
+              <div class="sp-acct-v">Spotify (Dark Emerald)</div>
             </div>
           </div>
-          <div style="font-size:12px;color:var(--text-muted);display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
-            <span>Email: <strong style="color:var(--text)">${esc(spEmailDisplay)}</strong></span>
-            ${spRawEmail ? `<button type="button" id="sp-toggle-email" class="btn-secondary" style="height:26px;padding:0 10px;font-size:11px">${showSpotifyEmailPlain ? "Hide" : "Reveal"}</button>` : ""}
-          </div>
+          <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;line-height:1.45">
+            Your Spotify session is stored strictly locally on this PC. FREQ automatically applies the <strong>Spotify</strong> skin whenever you use the Spotify section.
+          </p>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" id="sp-sync-now" class="btn-primary">Sync Library Counts</button>
-            ${fromLauncher ? `<button type="button" id="sp-continue-app" class="btn-spotify">Continue to FREQ</button>` : ""}
+            <button type="button" id="sp-continue-app" class="btn-spotify">Open FREQ (Spotify Skin)</button>
+            <button type="button" id="sp-reopen-login" class="btn-secondary">Switch Account</button>
             <button type="button" id="sp-signout" class="btn-secondary">Sign Out of Spotify</button>
           </div>
         </div>
-      ` : ""}
+      ` : `
+        <div class="modal-section">
+          <strong style="display:block;margin-bottom:6px">How Standard Spotify Sign-In Works</strong>
+          <ol class="sp-steps" style="margin-bottom:12px">
+            <li>Click <strong>Sign in with Spotify</strong> to open Spotify's official login window.</li>
+            <li>Enter your normal <strong>Spotify email address</strong> and confirm the <strong>6-digit 2FA code</strong> Spotify emails you.</li>
+            <li>Once confirmed, FREQ closes the sign-in window automatically and opens your library in the <strong>Spotify skin</strong>.</li>
+          </ol>
 
-      <div class="modal-section">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-          <strong>${spSignedIn ? "Reconnect or Update Client ID" : "Sign In with Spotify (PKCE)"}</strong>
-          <span style="font-size:11px;color:var(--text-muted)">No Client Secret needed</span>
+          <div class="sp-dev-banner" style="margin-bottom:12px">
+            <strong>Privacy First:</strong> You authenticate directly on Spotify's official page (<code>accounts.spotify.com</code>). FREQ <strong>never</strong> asks for, sees, or stores your Spotify email, password, or 2FA code. Session cookies stay strictly local inside FREQ's private WebView2 profile on this PC and can be cleared anytime by signing out.
+          </div>
+
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:14px;cursor:pointer;line-height:1.45">
+            <input type="checkbox" id="sp-session-consent" style="margin-top:2px" ${spConsentChecked ? "checked" : ""} />
+            <span><strong>Privacy Consent (Required):</strong> I consent to signing in on Spotify's official login page inside FREQ's local session window and allowing FREQ to read my Spotify display name locally to personalize the Spotify view.</span>
+          </label>
+
+          ${waitingForLogin ? `
+            <div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(29,185,84,0.35);background:rgba(29,185,84,0.08);margin-bottom:12px;font-size:12px;line-height:1.45">
+              <strong style="color:#4ade80">Waiting for Spotify sign-in...</strong><br/>
+              <span style="color:var(--text-muted)">Complete your email + 2FA confirmation in the Spotify window. FREQ will switch automatically once signed in, or click below if you already finished.</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button type="button" id="sp-finish-manual" class="btn-spotify">I've Finished Signing In — Enter FREQ</button>
+              <button type="button" id="sp-open-login" class="btn-secondary">Re-open Login Window</button>
+            </div>
+          ` : `
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button type="button" id="sp-open-login" class="btn-spotify" ${spConsentChecked ? "" : "disabled"}>Sign in with Spotify</button>
+              ${fromLauncher ? `<button type="button" id="sp-enter-anyway" class="btn-secondary">Preview Spotify Skin Now</button>` : ""}
+            </div>
+          `}
         </div>
-
-        <label for="sp-client-id" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">Spotify App Client ID</label>
-        <input id="sp-client-id" class="text-input" style="width:100%;margin-bottom:10px" placeholder="Paste your 32-character Spotify Client ID..." value="${esc(state?.spotify_client_id || "")}" autocomplete="off" spellcheck="false" />
-
-        <div style="font-size:11.5px;color:var(--text-muted);font-weight:600">Required Loopback Redirect URI (add in Spotify Developer Dashboard):</div>
-        <div class="sp-uri-box">
-          <span id="sp-redirect-uri-text">${esc(redirectUri)}</span>
-          <button type="button" id="sp-copy-uri" class="btn-secondary" style="height:24px;padding:0 8px;font-size:11px">Copy</button>
-        </div>
-
-        <ol class="sp-steps">
-          <li>Open <strong>developer.spotify.com/dashboard</strong> and click <strong>Create app</strong>.</li>
-          <li>Under <strong>Redirect URIs</strong>, add <code>${esc(redirectUri)}</code> and select <strong>Web API</strong>.</li>
-          <li>Copy your app's <strong>Client ID</strong> above (never paste a Client Secret).</li>
-        </ol>
-
-        <div style="font-size:11.5px;color:var(--text-muted);margin:10px 0 8px;line-height:1.45">
-          <strong>Default Scopes:</strong> <code>user-read-private</code>, <code>playlist-read-private</code>, <code>playlist-read-collaborative</code>, <code>user-library-read</code>, <code>user-read-recently-played</code>.
-        </div>
-
-        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:12px;cursor:pointer;line-height:1.4">
-          <input type="checkbox" id="sp-oauth-email" style="margin-top:2px" ${state?.spotify_email_consented ? "checked" : ""} />
-          <span><strong>Optional Consent — Include my Spotify email (<code>user-read-email</code>)</strong> <span style="color:var(--text-muted)">— Off by default. Stored strictly locally on this device only.</span></span>
-        </label>
-
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <button type="button" id="sp-start-oauth" class="btn-spotify">${spSignedIn ? "Reconnect Spotify Account" : "Sign in with Spotify"}</button>
-          ${fromLauncher && !spSignedIn ? `<button type="button" id="sp-enter-anyway" class="btn-secondary">Enter FREQ Now</button>` : ""}
-        </div>
-      </div>
+      `}
 
       <div style="display:flex;justify-content:flex-end;margin-top:14px">
         <button type="button" id="sp-modal-close" class="btn-secondary">Close</button>
@@ -4360,52 +4356,53 @@
 
     $("modal-backdrop").classList.remove("hidden");
 
-    $("sp-copy-uri")?.addEventListener("click", () => {
-      if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(redirectUri).then(() => showToast("Redirect URI copied!", false)).catch(() => {});
-      }
+    const consentEl = $("sp-session-consent");
+    const loginBtn = $("sp-open-login");
+    consentEl?.addEventListener("change", () => {
+      if (loginBtn) loginBtn.disabled = !consentEl.checked;
     });
 
-    $("sp-toggle-email")?.addEventListener("click", () => {
-      showSpotifyEmailPlain = !showSpotifyEmailPlain;
-      openSpotifyModal(opts);
-    });
-
-    $("sp-sync-now")?.addEventListener("click", () => {
-      invoke("sync_spotify_library").catch((e) => showToast(String(e), true));
-    });
-
-    $("sp-signout")?.addEventListener("click", async () => {
-      await invoke("sign_out_spotify").catch((e) => showToast(String(e), true));
-      setTimeout(() => openSpotifyModal(opts), 180);
-    });
-
-    $("sp-start-oauth")?.addEventListener("click", async () => {
-      const clientId = ($("sp-client-id")?.value || "").trim();
-      const includeEmail = !!$("sp-oauth-email")?.checked;
-      if (clientId.length < 16) {
-        showToast("Paste your Spotify Developer App Client ID first.", true);
-        $("sp-client-id")?.focus();
+    const launchLoginWindow = async () => {
+      const consented = spSignedIn || !!$("sp-session-consent")?.checked;
+      if (!consented) {
+        showToast("Please accept the Privacy Consent checkbox first.", true);
         return;
       }
       try {
-        await invoke("start_spotify_signin", { clientId, includeEmail });
-        showToast("Opening Spotify OAuth PKCE sign-in in your browser...", false);
+        await invoke("open_spotify_login", { consented: true });
+        openSpotifyModal({ fromLauncher, waitingForLogin: true, consented: true });
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    };
+
+    $("sp-open-login")?.addEventListener("click", launchLoginWindow);
+    $("sp-reopen-login")?.addEventListener("click", launchLoginWindow);
+
+    $("sp-finish-manual")?.addEventListener("click", async () => {
+      try {
+        await invoke("complete_spotify_login_manual");
       } catch (err) {
         showToast(String(err), true);
       }
     });
 
-    const enterFreq = () => {
+    $("sp-signout")?.addEventListener("click", async () => {
+      await invoke("sign_out_spotify").catch((e) => showToast(String(e), true));
+      setTimeout(() => openSpotifyModal({ fromLauncher }), 180);
+    });
+
+    const enterFreqSpotify = () => {
+      invoke("set_active_platform", { platform: "Spotify" }).catch(() => {});
       $("modal-backdrop").classList.add("hidden");
-      if (fromLauncher) {
-        closeLauncher();
-        if (state?.signed_in) invoke("bootstrap_profile");
-      }
+      closeLauncher();
     };
-    $("sp-continue-app")?.addEventListener("click", enterFreq);
-    $("sp-enter-anyway")?.addEventListener("click", enterFreq);
+    $("sp-continue-app")?.addEventListener("click", enterFreqSpotify);
+    $("sp-enter-anyway")?.addEventListener("click", enterFreqSpotify);
     $("sp-modal-close")?.addEventListener("click", () => {
+      if (waitingForLogin) {
+        invoke("close_spotify_login").catch(() => {});
+      }
       $("modal-backdrop").classList.add("hidden");
     });
   }
@@ -4871,7 +4868,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.44")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.45")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -4887,28 +4884,28 @@
           <div class="panel-box" style="margin-top:14px">
             <div class="settings-section-head">
               <h3>Connected Spotify Account</h3>
-              <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected · Dev" : "In Development"}</span>
+              <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
             </div>
             <div class="acct-info-grid">
               <div class="acct-field">
                 <div class="acct-field-label">Spotify Display Name</div>
-                <div class="acct-field-val">${state.spotify_signed_in ? esc(state.spotify_account || "Spotify User") : "Not connected"}</div>
+                <div class="acct-field-val">${state.spotify_signed_in ? esc(state.spotify_account || "Spotify Account") : "Not connected"}</div>
               </div>
               <div class="acct-field">
-                <div class="acct-field-label">Spotify Plan</div>
-                <div class="acct-field-val" style="text-transform:capitalize">${state.spotify_signed_in ? esc(state.spotify_product || "free") : "—"}</div>
+                <div class="acct-field-label">Session Mode</div>
+                <div class="acct-field-val">${state.spotify_signed_in ? "Local WebView2 Session (Email + 2FA)" : "Not signed in"}</div>
               </div>
               <div class="acct-field">
-                <div class="acct-field-label">Playlists &amp; Saved Tracks</div>
-                <div class="acct-field-val">${state.spotify_signed_in ? `${Number(state.spotify_playlists_count || 0)} playlists · ${Number(state.spotify_saved_tracks_count || 0)} saved` : "—"}</div>
+                <div class="acct-field-label">Spotify Section Skin</div>
+                <div class="acct-field-val">Spotify (Dark Emerald Default)</div>
               </div>
               <div class="acct-field">
-                <div class="acct-field-label">Spotify Email</div>
-                <div class="acct-field-val">${state.spotify_email ? esc(maskEmailForPrivacy(state.spotify_email)) : (state.spotify_signed_in ? "Not requested (opt-in off)" : "—")}</div>
+                <div class="acct-field-label">Credentials Stored</div>
+                <div class="acct-field-val">None (authenticated directly on accounts.spotify.com)</div>
               </div>
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
-              <button type="button" id="help-manage-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify Account" : "Connect Spotify Account"}</button>
+              <button type="button" id="help-manage-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
             </div>
           </div>
         ` : ""}
@@ -5023,7 +5020,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.44",
+            version: state.version || "0.4.45",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "WinterSnow",
@@ -5056,7 +5053,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.44"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.45"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -5145,7 +5142,13 @@
       await invoke("bootstrap_profile");
       setTimeout(() => $("btn-refresh").classList.remove("spinning"), 900);
     };
-    $("btn-account").onclick = () => openAccountModal();
+    $("btn-account").onclick = () => {
+      if (state?.active_platform === "Spotify") {
+        openSpotifyModal({ fromLauncher: false });
+      } else {
+        openAccountModal();
+      }
+    };
 
     $("btn-save-taste").onclick = () => {
       const chosen = [];
@@ -5753,6 +5756,10 @@
       await listen("state-updated", (ev) => {
         state = ev.payload;
         renderAll();
+      });
+      await listen("spotify-login-complete", () => {
+        $("modal-backdrop")?.classList.add("hidden");
+        closeLauncher();
       });
       await listen("playlist-created", (ev) => {
         if (ev.payload?.id) {

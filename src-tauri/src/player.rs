@@ -312,6 +312,47 @@ const FALLBACK_BRIDGE_JS: &str = r##"
   if (window.top !== window.self) {
     return;
   }
+  if (window.location && window.location.hostname === "open.spotify.com") {
+    var spReported = false;
+    function sendSpSignedIn(name) {
+      if (spReported) return;
+      spReported = true;
+      try {
+        if (window.ipc && window.ipc.postMessage) {
+          window.ipc.postMessage(JSON.stringify({
+            type: "spotify_session_signed_in",
+            display_name: String(name || "").trim()
+          }));
+        }
+      } catch (e) {}
+    }
+    var spChecks = 0;
+    var spTimer = setInterval(function () {
+      spChecks++;
+      try {
+        var userBtn = document.querySelector('button[data-testid="user-widget-link"]');
+        var avatar = document.querySelector('figure[data-testid="user-widget-avatar"]');
+        var loginBtn = document.querySelector('button[data-testid="login-button"]');
+        if (userBtn || avatar) {
+          var label = (userBtn && (userBtn.getAttribute("aria-label") || userBtn.getAttribute("title")))
+            || (avatar && avatar.getAttribute("title"))
+            || "";
+          clearInterval(spTimer);
+          sendSpSignedIn(label);
+          return;
+        }
+        if (spChecks >= 8 && !loginBtn && document.readyState === "complete") {
+          clearInterval(spTimer);
+          sendSpSignedIn("");
+        }
+      } catch (e) {}
+      if (spChecks > 45) {
+        clearInterval(spTimer);
+      }
+    }, 650);
+    return;
+  }
+
   if (!window.location || window.location.hostname !== "music.youtube.com") {
     return;
   }
@@ -722,6 +763,10 @@ enum PlayerCmd {
     OpenSessionLogin { volume_pct: f32 },
     CloseSessionLogin,
     SessionLoginCompleted,
+    OpenSpotifyLogin,
+    CloseSpotifyLogin,
+    SpotifyLoginCompleted { display_name: String },
+    SignOutSpotifySession,
     SyncStageDock {
         x: f64,
         y: f64,
@@ -738,6 +783,10 @@ pub enum PlayerEvent {
     Ready,
     FallbackActive { video_id: String },
     SessionSignedIn,
+    SpotifySessionSignedIn {
+        #[serde(default)]
+        display_name: String,
+    },
     State {
         playing: bool,
         current_time: f32,
@@ -770,6 +819,7 @@ struct RawIpcMessage {
     category: Option<String>,
     message: Option<String>,
     action: Option<String>,
+    display_name: Option<String>,
 }
 
 fn webview_data_dir() -> Option<PathBuf> {
@@ -868,10 +918,16 @@ pub fn run_engine_process() {
 
     let awaiting_session_login = Arc::new(AtomicBool::new(false));
     let saw_google_auth = Arc::new(AtomicBool::new(false));
+    let awaiting_spotify_login = Arc::new(AtomicBool::new(false));
+    let saw_spotify_auth = Arc::new(AtomicBool::new(false));
     let nav_awaiting = Arc::clone(&awaiting_session_login);
     let nav_saw_auth = Arc::clone(&saw_google_auth);
+    let nav_awaiting_sp = Arc::clone(&awaiting_spotify_login);
+    let nav_saw_sp = Arc::clone(&saw_spotify_auth);
     let nav_proxy = proxy.clone();
     let ipc_awaiting = Arc::clone(&awaiting_session_login);
+    let ipc_awaiting_sp = Arc::clone(&awaiting_spotify_login);
+    let ipc_proxy = proxy.clone();
 
     let mut web_context = WebContext::new(webview_data_dir());
     let webview = match WebViewBuilder::with_web_context(&mut web_context)
@@ -893,6 +949,27 @@ pub fn run_engine_process() {
                     let _ = nav_proxy.send_event(PlayerCmd::SessionLoginCompleted);
                 }
             }
+            if nav_awaiting_sp.load(Ordering::Relaxed) {
+                if url.contains("accounts.spotify.com")
+                    || url.contains("challenge.spotify.com")
+                    || url.contains("login.spotify.com")
+                {
+                    nav_saw_sp.store(true, Ordering::Relaxed);
+                } else if url.starts_with("https://open.spotify.com")
+                    && nav_saw_sp.load(Ordering::Relaxed)
+                {
+                    let flag = Arc::clone(&nav_awaiting_sp);
+                    let px = nav_proxy.clone();
+                    thread::spawn(move || {
+                        thread::sleep(std::time::Duration::from_millis(3600));
+                        if flag.swap(false, Ordering::SeqCst) {
+                            let _ = px.send_event(PlayerCmd::SpotifyLoginCompleted {
+                                display_name: String::new(),
+                            });
+                        }
+                    });
+                }
+            }
             true
         })
         .with_ipc_handler(move |req| {
@@ -906,6 +983,13 @@ pub fn run_engine_process() {
                         // emitting this caused main.rs to call close_session_login() and kill audio!
                         if ipc_awaiting.load(Ordering::Relaxed) {
                             emit_event_stdout(&PlayerEvent::SessionSignedIn);
+                        }
+                    }
+                    "spotify_session_signed_in" => {
+                        if ipc_awaiting_sp.swap(false, Ordering::SeqCst) {
+                            let _ = ipc_proxy.send_event(PlayerCmd::SpotifyLoginCompleted {
+                                display_name: msg.display_name.unwrap_or_default(),
+                            });
                         }
                     }
                     "state" | "progress" => {
@@ -981,6 +1065,7 @@ pub fn run_engine_process() {
             } => {
                 window.set_visible(false);
                 awaiting_session_login.store(false, Ordering::Relaxed);
+                awaiting_spotify_login.store(false, Ordering::Relaxed);
             }
             Event::UserEvent(cmd) => match cmd {
                 PlayerCmd::LoadVideo {
@@ -1049,12 +1134,14 @@ pub fn run_engine_process() {
                 }
                 PlayerCmd::OpenSessionLogin { volume_pct } => {
                     on_player_page = false;
+                    awaiting_spotify_login.store(false, Ordering::Relaxed);
                     saw_google_auth.store(false, Ordering::Relaxed);
                     awaiting_session_login.store(true, Ordering::Relaxed);
                     let vol = volume_pct.clamp(0.0, 100.0).round() as u32;
                     let url = format!(
                         "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F%23freq_vol%3D{vol}"
                     );
+                    window.set_title("FREQ — Sign in to YouTube Music Audio Session");
                     window.set_decorations(true);
                     window.set_inner_size(LogicalSize::new(520.0, 680.0));
                     let _ = webview.load_url(&url);
@@ -1077,6 +1164,43 @@ pub fn run_engine_process() {
                         on_player_page = true;
                     }
                 }
+                PlayerCmd::OpenSpotifyLogin => {
+                    on_player_page = false;
+                    awaiting_session_login.store(false, Ordering::Relaxed);
+                    saw_spotify_auth.store(false, Ordering::Relaxed);
+                    awaiting_spotify_login.store(true, Ordering::Relaxed);
+                    window.set_title("FREQ — Sign in to Spotify");
+                    window.set_decorations(true);
+                    window.set_inner_size(LogicalSize::new(520.0, 700.0));
+                    let _ = webview.load_url(
+                        "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
+                    );
+                    window.set_visible(true);
+                    window.set_focus();
+                }
+                PlayerCmd::SpotifyLoginCompleted { display_name } => {
+                    window.set_visible(false);
+                    awaiting_spotify_login.store(false, Ordering::Relaxed);
+                    if !on_player_page {
+                        let _ = webview.load_url(&player_url);
+                        on_player_page = true;
+                    }
+                    emit_event_stdout(&PlayerEvent::SpotifySessionSignedIn { display_name });
+                }
+                PlayerCmd::CloseSpotifyLogin => {
+                    window.set_visible(false);
+                    awaiting_spotify_login.store(false, Ordering::Relaxed);
+                    if !on_player_page {
+                        let _ = webview.load_url(&player_url);
+                        on_player_page = true;
+                    }
+                }
+                PlayerCmd::SignOutSpotifySession => {
+                    window.set_visible(false);
+                    awaiting_spotify_login.store(false, Ordering::Relaxed);
+                    on_player_page = false;
+                    let _ = webview.load_url("https://accounts.spotify.com/en/logout");
+                }
                 PlayerCmd::SyncStageDock {
                     x,
                     y,
@@ -1084,7 +1208,9 @@ pub fn run_engine_process() {
                     height,
                     visible,
                 } => {
-                    if !awaiting_session_login.load(Ordering::Relaxed) {
+                    if !awaiting_session_login.load(Ordering::Relaxed)
+                        && !awaiting_spotify_login.load(Ordering::Relaxed)
+                    {
                         if visible {
                             window.set_outer_position(LogicalPosition::new(x, y));
                             window.set_inner_size(LogicalSize::new(width.max(200.0), height.max(120.0)));
@@ -1114,6 +1240,7 @@ pub struct YouTubePlayerBridge {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     pub login_window_open: bool,
+    pub spotify_login_window_open: bool,
 }
 
 impl YouTubePlayerBridge {
@@ -1130,6 +1257,7 @@ impl YouTubePlayerBridge {
                         child: None,
                         stdin: None,
                         login_window_open: false,
+                        spotify_login_window_open: false,
                     },
                     event_rx,
                 );
@@ -1144,7 +1272,7 @@ impl YouTubePlayerBridge {
 
         #[cfg(target_os = "windows")]
         {
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
@@ -1157,6 +1285,7 @@ impl YouTubePlayerBridge {
                         child: None,
                         stdin: None,
                         login_window_open: false,
+                        spotify_login_window_open: false,
                     },
                     event_rx,
                 );
@@ -1181,6 +1310,7 @@ impl YouTubePlayerBridge {
                 child: Some(child),
                 stdin,
                 login_window_open: false,
+                spotify_login_window_open: false,
             },
             event_rx,
         )
@@ -1246,6 +1376,26 @@ impl YouTubePlayerBridge {
             logger::log_event("AUTH", "Closing Audio Session login window -> returning to headless mode");
         }
         self.send_cmd(PlayerCmd::CloseSessionLogin);
+    }
+
+    pub fn open_spotify_login(&mut self) {
+        self.spotify_login_window_open = true;
+        logger::log_event("AUTH", "Opening standard Spotify email + 2FA login window");
+        self.send_cmd(PlayerCmd::OpenSpotifyLogin);
+    }
+
+    pub fn close_spotify_login(&mut self) {
+        if self.spotify_login_window_open {
+            self.spotify_login_window_open = false;
+            logger::log_event("AUTH", "Closing Spotify login window");
+        }
+        self.send_cmd(PlayerCmd::CloseSpotifyLogin);
+    }
+
+    pub fn sign_out_spotify_session(&mut self) {
+        self.spotify_login_window_open = false;
+        logger::log_event("AUTH", "Signing out local Spotify WebView2 session");
+        self.send_cmd(PlayerCmd::SignOutSpotifySession);
     }
 }
 
