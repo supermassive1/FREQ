@@ -13,10 +13,10 @@ mod updater;
 
 use api::{
     add_video_to_youtube_playlist, clean_artist_name, create_youtube_playlist,
-    ensure_valid_access_token, fetch_artist_graph_zero_quota, fetch_channel_tracks,
+    ensure_valid_access_token, fetch_artist_graph_zero_quota, fetch_artist_info, fetch_channel_tracks,
     fetch_community_playlists, fetch_liked_music, fetch_listenbrainz_fresh_releases,
     fetch_playlist_tracks, fetch_video_comments_with_fallback, rename_youtube_playlist,
-    search_music_ranked, SearchDropdownResult, TrackCommentsResponse, fetch_subscribed_artists,
+    search_music_ranked, ArtistInfo, SearchDropdownResult, TrackCommentsResponse, fetch_subscribed_artists,
     fetch_suggested_music, fetch_user_playlists, now_unix_secs, open_folder_in_file_manager,
     rate_youtube_video, resolve_video_id_recursive, fetch_local_weather, fetch_vibe_radio_tracks,
     fetch_vibe_radio_tracks_with_peers, run_oauth_loopback_flow, search_music_ranked_zero_quota,
@@ -211,6 +211,7 @@ pub struct AppSnapshot {
     pub ui_skin: UiSkin,
     pub lyric_glow: bool,
     pub lyric_font_size: f32,
+    pub ui_font: String,
     pub show_stage_playback_bar: bool,
     pub show_stage_queue_history: bool,
     pub debug_logging: bool,
@@ -225,6 +226,10 @@ pub struct AppSnapshot {
     pub update_info: Option<updater::UpdateInfo>,
     pub release_notes: ReleaseNotesPayload,
     pub scrobbles: Vec<ScrobbleEntry>,
+    pub unlocked_achievements: HashMap<String, u64>,
+    pub playlists_created_count: u32,
+    pub lyrics_stage_opens: u32,
+    pub cabin_visits_triggered: u32,
     pub providers: Vec<ProviderSummary>,
     pub home: DynamicHomeData,
     pub lyrics: LyricsPayload,
@@ -237,6 +242,7 @@ pub struct SettingsPatch {
     pub ui_skin: Option<UiSkin>,
     pub lyric_glow: Option<bool>,
     pub lyric_font_size: Option<f32>,
+    pub ui_font: Option<String>,
     pub show_stage_playback_bar: Option<bool>,
     pub show_stage_queue_history: Option<bool>,
     pub onboarding_dismissed: Option<bool>,
@@ -362,10 +368,15 @@ impl BackendState {
         let mut out: Vec<TrackItem> = Vec::new();
         let mut seen_ids: HashSet<String> = HashSet::new();
         let mut artist_counts: HashMap<String, usize> = HashMap::new();
+        let cutoff_36h = now_unix_secs().saturating_sub(36 * 3600);
 
-        for s in self.store.scrobbles.iter().rev().take(60) {
+        // 1. Prioritize tracks actually listened to within the last 36 hours
+        for s in self.store.scrobbles.iter().rev().take(120) {
             if out.len() >= limit {
                 break;
+            }
+            if s.timestamp < cutoff_36h {
+                continue;
             }
             let key = if !s.video_id.trim().is_empty() {
                 s.video_id.trim().to_lowercase()
@@ -394,6 +405,12 @@ impl BackendState {
             });
         }
 
+        // If the user has an active last-36h listening session (>= 3 tracks), keep Listen Again authentic to it
+        if out.len() >= 3 {
+            return out;
+        }
+
+        // 2. Fallback for fresh sessions without 36h history yet
         for t in &self.liked_tracks {
             if out.len() >= limit {
                 break;
@@ -1164,6 +1181,122 @@ impl BackendState {
         }
     }
 
+    fn enrich_artist_context(&self, raw_artist: &str, matched_taste: bool) -> (String, String) {
+        let clean = clean_artist_name(raw_artist);
+        let key = clean.to_lowercase();
+        if key.is_empty() {
+            return (String::new(), "Based on your listening past".to_string());
+        }
+
+        let mut genre = String::new();
+        let mut context = String::new();
+
+        // 1. Direct MusicBrainz / ListenBrainz / Deezer artist graph cache
+        if let Some(graph) = self.store.artist_graphs.get(&key) {
+            if let Some(g) = graph.genres.iter().find(|x| !x.trim().is_empty()) {
+                genre = g.trim().to_string();
+            }
+            if let Some(peer) = graph.affiliated_artists.first().or_else(|| graph.related_artists.first()) {
+                let peer_clean = clean_artist_name(peer);
+                if !peer_clean.is_empty() && !peer_clean.eq_ignore_ascii_case(&clean) {
+                    context = format!("Similar to {peer_clean} in your scene");
+                }
+            }
+        }
+
+        // 2. Check if another artist in the user's cached graphs links to this artist
+        if context.is_empty() {
+            for graph in self.store.artist_graphs.values() {
+                let g_artist = clean_artist_name(&graph.artist);
+                if g_artist.is_empty() || g_artist.eq_ignore_ascii_case(&clean) {
+                    continue;
+                }
+                let is_aff = graph
+                    .affiliated_artists
+                    .iter()
+                    .any(|a| clean_artist_name(a).eq_ignore_ascii_case(&clean));
+                let is_rel = graph
+                    .related_artists
+                    .iter()
+                    .any(|a| clean_artist_name(a).eq_ignore_ascii_case(&clean));
+                if is_aff || is_rel {
+                    if genre.is_empty() {
+                        if let Some(g) = graph.genres.iter().find(|x| !x.trim().is_empty()) {
+                            genre = g.trim().to_string();
+                        }
+                    }
+                    context = if is_aff {
+                        format!("Affiliated with {g_artist} in your library")
+                    } else {
+                        format!("Similar to {g_artist} in your library")
+                    };
+                    break;
+                }
+            }
+        }
+
+        // 3. Real listening history (scrobbles)
+        let mut play_count: usize = 0;
+        for s in self.store.scrobbles.iter().rev().take(200) {
+            if clean_artist_name(&s.artist).eq_ignore_ascii_case(&clean) {
+                play_count += 1;
+                if genre.is_empty() {
+                    if let Some(g) = s.genres.iter().find(|x| {
+                        let gt = x.trim();
+                        !gt.is_empty()
+                            && !gt.eq_ignore_ascii_case("YouTube Music")
+                            && !gt.eq_ignore_ascii_case("Music")
+                            && !gt.eq_ignore_ascii_case("Unknown")
+                    }) {
+                        genre = g.trim().to_string();
+                    }
+                }
+            }
+        }
+
+        // 4. Shared genre with another artist in the user's library
+        if context.is_empty() && !genre.is_empty() {
+            for s in self.store.scrobbles.iter().rev().take(120) {
+                let other = clean_artist_name(&s.artist);
+                if other.is_empty()
+                    || other.eq_ignore_ascii_case(&clean)
+                    || other.eq_ignore_ascii_case("YouTube Music")
+                {
+                    continue;
+                }
+                if s.genres.iter().any(|g| g.eq_ignore_ascii_case(&genre)) {
+                    context = format!("Similar to {other} in your library");
+                    break;
+                }
+            }
+        }
+
+        // 5. Fallback context from play history, liked tracks, or taste seeds
+        if context.is_empty() {
+            let in_liked = self
+                .liked_tracks
+                .iter()
+                .any(|t| clean_artist_name(&t.artist).eq_ignore_ascii_case(&clean));
+            if play_count >= 2 {
+                context = "Based on your listening past".to_string();
+            } else if in_liked {
+                context = "In your liked library".to_string();
+            } else if matched_taste {
+                context = "Matches your listening profile".to_string();
+            } else {
+                context = "From your YouTube Music taste".to_string();
+            }
+        }
+
+        if genre.is_empty() {
+            if let Some(seed) = self.store.taste_seeds.first() {
+                genre = seed.trim().to_string();
+            }
+        }
+
+        (genre, context)
+    }
+
     fn snapshot(&self) -> AppSnapshot {
         let cur = self.current_track();
         let lyrics_payload = LyricsPayload {
@@ -1172,6 +1305,36 @@ impl BackendState {
             lines: cur.lyrics,
             status: self.lyrics_status.clone(),
         };
+        let enriched_subscribed: Vec<SubscribedArtist> = self
+            .subscribed_artists
+            .iter()
+            .map(|a| {
+                let mut item = a.clone();
+                let (g, ctx) = self.enrich_artist_context(&item.name, false);
+                if item.genre.is_empty() {
+                    item.genre = g;
+                }
+                if item.context_note.is_empty() {
+                    item.context_note = ctx;
+                }
+                item
+            })
+            .collect();
+        let enriched_fresh: Vec<FreshRelease> = self
+            .fresh_releases
+            .iter()
+            .map(|r| {
+                let mut item = r.clone();
+                let (g, ctx) = self.enrich_artist_context(&item.artist, item.matched_taste);
+                if item.genre.is_empty() {
+                    item.genre = g;
+                }
+                if item.context_note.is_empty() {
+                    item.context_note = ctx;
+                }
+                item
+            })
+            .collect();
         AppSnapshot {
             version: env!("CARGO_PKG_VERSION").to_string(),
             signed_in: self.is_signed_in(),
@@ -1182,8 +1345,8 @@ impl BackendState {
             tracks: self.tracks.clone(),
             playlists: self.playlists.clone(),
             liked_tracks: self.liked_tracks.clone(),
-            subscribed_artists: self.subscribed_artists.clone(),
-            fresh_releases: self.fresh_releases.clone(),
+            subscribed_artists: enriched_subscribed,
+            fresh_releases: enriched_fresh,
             selected_playlist_id: self.selected_playlist_id.clone(),
             current_idx: self.current_idx,
             is_playing: self.is_playing,
@@ -1196,6 +1359,7 @@ impl BackendState {
             ui_skin: self.store.ui_skin,
             lyric_glow: self.store.lyric_glow,
             lyric_font_size: self.store.lyric_font_size,
+            ui_font: self.store.ui_font.clone(),
             show_stage_playback_bar: self.store.show_stage_playback_bar,
             show_stage_queue_history: self.store.show_stage_queue_history,
             debug_logging: self.store.debug_logging,
@@ -1213,6 +1377,10 @@ impl BackendState {
                 env!("CARGO_PKG_VERSION"),
             ),
             scrobbles: self.store.scrobbles.clone(),
+            unlocked_achievements: self.store.unlocked_achievements.clone(),
+            playlists_created_count: self.store.playlists_created_count,
+            lyrics_stage_opens: self.store.lyrics_stage_opens,
+            cabin_visits_triggered: self.store.cabin_visits_triggered,
             providers: provider::catalog_providers(),
             home: self.build_dynamic_home(),
             lyrics: lyrics_payload,
@@ -1596,10 +1764,15 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
 }
 
 #[tauri::command]
-fn start_google_signin(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+fn start_google_signin(app: AppHandle, state: State<'_, SharedState>, read_only: Option<bool>) -> Result<(), String> {
+    let ro = read_only.unwrap_or(false);
     let (client_id, client_secret) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
-        guard.status = "Opening browser for Google / YouTube Music sign-in...".to_string();
+        guard.status = if ro {
+            "Opening browser for Google sign-in (Read-Only mode)...".to_string()
+        } else {
+            "Opening browser for Google / YouTube Music sign-in...".to_string()
+        };
         (
             guard.store.yt_auth.client_id.trim().to_string(),
             guard.store.yt_auth.client_secret.trim().to_string(),
@@ -1607,7 +1780,7 @@ fn start_google_signin(app: AppHandle, state: State<'_, SharedState>) -> Result<
     };
     emit_snapshot(&app, &state);
     let shared = state.inner().clone();
-    thread::spawn(move || match run_oauth_loopback_flow(client_id, client_secret) {
+    thread::spawn(move || match run_oauth_loopback_flow(client_id, client_secret, ro) {
         Ok((access_token, refresh_token, expires_in, account_label)) => {
             if let Ok(mut guard) = shared.lock() {
                 guard.store.yt_auth.access_token = access_token;
@@ -2971,6 +3144,8 @@ fn create_playlist_with_current_track(
 
         if let Ok(mut guard) = shared.lock() {
             guard.playlists = next_playlists;
+            guard.store.playlists_created_count = guard.store.playlists_created_count.saturating_add(1);
+            let _ = guard.store.save();
         }
         let _ = app.emit(
             "playlist-created",
@@ -3021,6 +3196,14 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
         if let Some(v) = patch.ui_skin { guard.store.ui_skin = v; }
         if let Some(v) = patch.lyric_glow { guard.store.lyric_glow = v; }
         if let Some(v) = patch.lyric_font_size { guard.store.lyric_font_size = v.clamp(16.0, 44.0); }
+        if let Some(v) = patch.ui_font {
+            let trimmed = v.trim();
+            guard.store.ui_font = if trimmed.eq_ignore_ascii_case("default") {
+                String::new()
+            } else {
+                trimmed.chars().take(64).collect()
+            };
+        }
         if let Some(v) = patch.show_stage_playback_bar { guard.store.show_stage_playback_bar = v; }
         if let Some(v) = patch.show_stage_queue_history { guard.store.show_stage_queue_history = v; }
         if let Some(v) = patch.onboarding_dismissed { guard.store.onboarding_dismissed = v; }
@@ -3167,13 +3350,12 @@ fn get_local_weather(state: State<'_, SharedState>) -> Result<LocalWeather, Stri
 
 #[tauri::command]
 fn get_track_comments(state: State<'_, SharedState>, video_id: String) -> Result<TrackCommentsResponse, String> {
-    let (mut auth, artist, title) = {
+    let (artist, title) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
         let t = guard.current_track();
-        (guard.store.yt_auth.clone(), t.artist, t.title)
+        (t.artist, t.title)
     };
-    let token = ensure_valid_access_token(&mut auth)?;
-    Ok(fetch_video_comments_with_fallback(&token, &video_id, &artist, &title))
+    Ok(fetch_video_comments_with_fallback("", &video_id, &artist, &title))
 }
 
 #[tauri::command]
@@ -3508,8 +3690,70 @@ fn main() {
             run_pending_batches_now,
             clear_pending_batches,
             get_local_weather,
-            resync_lyrics
+            resync_lyrics,
+            record_achievement_unlock,
+            record_ui_milestone,
+            get_artist_info
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");
+}
+
+#[tauri::command]
+fn record_achievement_unlock(
+    state: State<'_, SharedState>,
+    id: String,
+    unlocked_at: u64,
+) -> Result<(), String> {
+    let key = id.trim().to_string();
+    if key.is_empty() {
+        return Ok(());
+    }
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
+    let ts = if unlocked_at > 0 { unlocked_at } else { now_unix_secs() };
+    guard.store.unlocked_achievements.entry(key).or_insert(ts);
+    let _ = guard.store.save();
+    Ok(())
+}
+
+#[tauri::command]
+fn record_ui_milestone(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    kind: String,
+) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        match kind.trim() {
+            "lyrics_stage" => {
+                guard.store.lyrics_stage_opens = guard.store.lyrics_stage_opens.saturating_add(1);
+            }
+            "cabin_visit" => {
+                guard.store.cabin_visits_triggered = guard.store.cabin_visits_triggered.saturating_add(1);
+            }
+            _ => return Ok(()),
+        }
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_artist_info(
+    state: State<'_, SharedState>,
+    artist_name: String,
+) -> Result<ArtistInfo, String> {
+    let clean = clean_artist_name(&artist_name);
+    let lookup = if clean.is_empty() { artist_name.trim().to_string() } else { clean };
+    if lookup.is_empty() {
+        return Err("No artist specified.".to_string());
+    }
+    let cached_graph = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.artist_graphs.get(&lookup.to_lowercase()).cloned()
+    };
+    tauri::async_runtime::spawn_blocking(move || fetch_artist_info(&lookup, cached_graph.as_ref()))
+        .await
+        .map_err(|e| format!("Artist info lookup failed: {e}"))
 }

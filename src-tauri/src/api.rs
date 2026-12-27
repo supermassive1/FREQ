@@ -16,6 +16,8 @@ pub struct SubscribedArtist {
     pub name: String,
     pub channel_id: String,
     pub thumbnail_url: String,
+    pub genre: String,
+    pub context_note: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,6 +28,8 @@ pub struct FreshRelease {
     pub release_type: String,
     pub thumbnail_url: String,
     pub matched_taste: bool,
+    pub genre: String,
+    pub context_note: String,
 }
 
 pub fn decode_html_entities(input: &str) -> String {
@@ -279,12 +283,20 @@ fn extract_query_param(target: &str, key: &str) -> Option<String> {
     None
 }
 
-pub fn run_oauth_loopback_flow(client_id: String, client_secret: String) -> Result<(String, String, u64, String), String> {
+pub fn run_oauth_loopback_flow(client_id: String, client_secret: String, read_only: bool) -> Result<(String, String, u64, String), String> {
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Local callback server error: {e}"))?;
     let port = server.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| "Unable to read local callback port".to_string())?;
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
 
-    let scope = "https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.force-ssl";
+    // Least-privilege YouTube OAuth scopes:
+    // - We intentionally omit `youtube.force-ssl` (public comments are fetched without OAuth).
+    // - Read-only mode uses `youtube.readonly` (sync playlists/likes/subscriptions only).
+    // - Standard mode uses `youtube` (Google's minimum scope required to create/rename playlists & rate tracks).
+    let scope = if read_only {
+        "https://www.googleapis.com/auth/youtube.readonly"
+    } else {
+        "https://www.googleapis.com/auth/youtube"
+    };
     let csrf_state = {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
@@ -702,6 +714,8 @@ pub fn fetch_subscribed_artists(token: &str) -> Result<Vec<SubscribedArtist>, St
                 .thumbnails
                 .map(|t| t.best_url())
                 .unwrap_or_default(),
+            genre: String::new(),
+            context_note: String::new(),
         })
         .collect();
 
@@ -802,6 +816,8 @@ pub fn fetch_listenbrainz_fresh_releases(seed_artists: &[String]) -> Result<Vec<
                     .unwrap_or_else(|| "Release".to_string()),
                 thumbnail_url,
                 matched_taste,
+                genre: String::new(),
+                context_note: String::new(),
             })
         })
         .collect();
@@ -1694,146 +1710,294 @@ pub fn search_music_ranked(token: &str, query: &str) -> Result<SearchDropdownRes
 enum CommentFetchOutcome {
     Ok(Vec<VideoComment>),
     CommentsDisabled,
-    NeedsReauth,
     Err(String),
 }
 
-fn fetch_comments_raw(token: &str, video_id: &str) -> CommentFetchOutcome {
+fn find_comments_continuation(val: &serde_json::Value) -> Option<String> {
+    match val {
+        serde_json::Value::Object(map) => {
+            if let Some(isr) = map.get("itemSectionRenderer") {
+                let is_comments = isr
+                    .get("targetId")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.eq_ignore_ascii_case("comments-section"))
+                    .unwrap_or(false)
+                    || isr
+                        .get("sectionIdentifier")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.eq_ignore_ascii_case("comment-item-section"))
+                        .unwrap_or(false);
+                if is_comments {
+                    if let Some(tok) = find_any_continuation_token(isr) {
+                        return Some(tok);
+                    }
+                }
+            }
+            if let Some(ep) = map.get("engagementPanelSectionListRenderer") {
+                let is_comments = ep
+                    .get("panelIdentifier")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.contains("comment"))
+                    .unwrap_or(false);
+                if is_comments {
+                    if let Some(tok) = find_any_continuation_token(ep) {
+                        return Some(tok);
+                    }
+                }
+            }
+            for v in map.values() {
+                if let Some(tok) = find_comments_continuation(v) {
+                    return Some(tok);
+                }
+            }
+            None
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                if let Some(tok) = find_comments_continuation(item) {
+                    return Some(tok);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn find_any_continuation_token(val: &serde_json::Value) -> Option<String> {
+    match val {
+        serde_json::Value::Object(map) => {
+            if let Some(tok) = map
+                .pointer("/continuationCommand/token")
+                .and_then(|v| v.as_str())
+            {
+                if !tok.is_empty() {
+                    return Some(tok.to_string());
+                }
+            }
+            for v in map.values() {
+                if let Some(tok) = find_any_continuation_token(v) {
+                    return Some(tok);
+                }
+            }
+            None
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                if let Some(tok) = find_any_continuation_token(item) {
+                    return Some(tok);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn parse_like_count_str(s: &str) -> u64 {
+    let t = s.trim().to_uppercase().replace(',', "");
+    if t.is_empty() {
+        return 0;
+    }
+    if let Some(num) = t.strip_suffix('K') {
+        return (num.trim().parse::<f64>().unwrap_or(0.0) * 1_000.0) as u64;
+    }
+    if let Some(num) = t.strip_suffix('M') {
+        return (num.trim().parse::<f64>().unwrap_or(0.0) * 1_000_000.0) as u64;
+    }
+    t.parse::<u64>().unwrap_or(0)
+}
+
+fn collect_public_comments(val: &serde_json::Value, out: &mut Vec<VideoComment>) {
+    if out.len() >= 15 {
+        return;
+    }
+    match val {
+        serde_json::Value::Object(map) => {
+            if let Some(payload) = map.get("commentEntityPayload") {
+                let text = payload
+                    .pointer("/properties/content/content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !text.is_empty() {
+                    let author = payload
+                        .pointer("/author/displayName")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("YouTube Listener")
+                        .to_string();
+                    let avatar = payload
+                        .pointer("/author/avatarThumbnailUrl")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let published_at = payload
+                        .pointer("/properties/publishedTime")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let like_str = payload
+                        .pointer("/toolbar/likeCountNotliked")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("0");
+                    out.push(VideoComment {
+                        author,
+                        author_avatar: avatar,
+                        text,
+                        like_count: parse_like_count_str(like_str),
+                        published_at,
+                    });
+                }
+                return;
+            }
+            if let Some(cr) = map.get("commentRenderer") {
+                let text = cr.get("contentText").map(yt_text_field).unwrap_or_default();
+                if !text.is_empty() {
+                    let author = cr
+                        .get("authorText")
+                        .map(yt_text_field)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| "YouTube Listener".to_string());
+                    let avatar = cr
+                        .pointer("/authorThumbnail/thumbnails/0/url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let published_at = cr
+                        .get("publishedTimeText")
+                        .map(yt_text_field)
+                        .unwrap_or_default();
+                    let like_str = cr.get("voteCount").map(yt_text_field).unwrap_or_default();
+                    out.push(VideoComment {
+                        author,
+                        author_avatar: avatar,
+                        text,
+                        like_count: parse_like_count_str(&like_str),
+                        published_at,
+                    });
+                }
+                return;
+            }
+            for v in map.values() {
+                collect_public_comments(v, out);
+                if out.len() >= 15 {
+                    break;
+                }
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_public_comments(item, out);
+                if out.len() >= 15 {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn fetch_comments_public(video_id: &str) -> CommentFetchOutcome {
     let vid = video_id.trim();
     if vid.len() != 11 {
         return CommentFetchOutcome::Ok(Vec::new());
     }
-    let url = format!(
-        "https://www.googleapis.com/youtube/v3/commentThreads?part=snippet&videoId={vid}&order=relevance&maxResults=15&textFormat=plainText"
-    );
-    let resp = match ureq::get(&url)
-        .set("Authorization", &format!("Bearer {token}"))
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .build();
+    let watch_url = format!("https://www.youtube.com/watch?v={vid}");
+    let html = match agent
+        .get(&watch_url)
+        .set("Accept-Language", "en-US,en;q=0.9")
         .call()
     {
-        Ok(r) => r,
-        Err(ureq::Error::Status(403, err_resp)) => {
-            let body = err_resp.into_string().unwrap_or_default();
-            let lower = body.to_lowercase();
-            if lower.contains("insufficient") || lower.contains("scope") || lower.contains("forbidden") && !lower.contains("commentsdisabled") {
-                return CommentFetchOutcome::NeedsReauth;
-            }
-            if lower.contains("commentsdisabled") {
-                return CommentFetchOutcome::CommentsDisabled;
-            }
-            if lower.contains("quota") {
-                return CommentFetchOutcome::Err("YouTube API daily quota exceeded.".to_string());
-            }
-            return CommentFetchOutcome::CommentsDisabled;
-        }
+        Ok(r) => match r.into_string() {
+            Ok(s) => s,
+            Err(e) => return CommentFetchOutcome::Err(format!("Could not read YouTube page: {e}")),
+        },
         Err(e) => return CommentFetchOutcome::Err(format!("Could not load YouTube comments: {e}")),
+    };
+
+    let api_key = match html.find("\"INNERTUBE_API_KEY\":\"") {
+        Some(pos) => {
+            let rest = &html[pos + "\"INNERTUBE_API_KEY\":\"".len()..];
+            rest.chars().take_while(|c| *c != '"').collect::<String>()
+        }
+        None => return CommentFetchOutcome::CommentsDisabled,
+    };
+    let initial = match extract_yt_initial_data(&html) {
+        Some(v) => v,
+        None => return CommentFetchOutcome::CommentsDisabled,
+    };
+    let continuation = match find_comments_continuation(&initial) {
+        Some(tok) => tok,
+        None => return CommentFetchOutcome::CommentsDisabled,
+    };
+
+    let next_url = format!("https://www.youtube.com/youtubei/v1/next?key={api_key}");
+    let payload = serde_json::json!({
+        "context": {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": "2.20241201.00.00",
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "continuation": continuation
+    });
+    let resp = match agent
+        .post(&next_url)
+        .set("Content-Type", "application/json")
+        .set("Origin", "https://www.youtube.com")
+        .send_json(payload)
+    {
+        Ok(r) => r,
+        Err(_) => return CommentFetchOutcome::CommentsDisabled,
     };
     let val: serde_json::Value = match resp.into_json() {
         Ok(v) => v,
-        Err(e) => return CommentFetchOutcome::Err(format!("Failed to parse comments JSON: {e}")),
+        Err(_) => return CommentFetchOutcome::CommentsDisabled,
     };
-
     let mut out = Vec::new();
-    if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
-        for item in items {
-            let sn = match item.pointer("/snippet/topLevelComment/snippet") {
-                Some(s) => s,
-                None => continue,
-            };
-            let author = sn
-                .get("authorDisplayName")
-                .and_then(|v| v.as_str())
-                .unwrap_or("YouTube Listener")
-                .to_string();
-            let avatar = sn
-                .get("authorProfileImageUrl")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let text = sn
-                .get("textDisplay")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            let like_count = sn
-                .get("likeCount")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0);
-            let published_at = sn
-                .get("publishedAt")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .split('T')
-                .next()
-                .unwrap_or("")
-                .to_string();
-            if !text.is_empty() {
-                out.push(VideoComment {
-                    author,
-                    author_avatar: avatar,
-                    text,
-                    like_count,
-                    published_at,
-                });
-            }
-        }
+    collect_public_comments(&val, &mut out);
+    if out.is_empty() {
+        return CommentFetchOutcome::CommentsDisabled;
     }
     CommentFetchOutcome::Ok(out)
 }
 
 pub fn fetch_video_comments_with_fallback(
-    token: &str,
+    _token: &str,
     video_id: &str,
     artist: &str,
     title: &str,
 ) -> TrackCommentsResponse {
-    match fetch_comments_raw(token, video_id) {
+    match fetch_comments_public(video_id) {
         CommentFetchOutcome::Ok(comments) => TrackCommentsResponse {
             comments,
             source_note: String::new(),
             needs_reauth: false,
             error: None,
         },
-        CommentFetchOutcome::NeedsReauth => TrackCommentsResponse {
-            comments: Vec::new(),
-            source_note: String::new(),
-            needs_reauth: true,
-            error: Some(
-                "YouTube comments require the youtube.force-ssl permission. Reconnect your Google account once to enable comments."
-                    .to_string(),
-            ),
-        },
         CommentFetchOutcome::CommentsDisabled => {
-            // Auto-generated YouTube Music Art Tracks often disable comments; try the official music video
+            // Auto-generated YouTube Music Art Tracks often disable comments; try the official music video (0 quota)
             let clean_a = clean_artist_name(artist);
             let fallback_query = format!("{clean_a} {title} official video");
-            let encoded = urlencoding::encode(&fallback_query).into_owned();
-            let search_url = format!(
-                "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=3&q={encoded}"
-            );
-            if let Ok(resp) = ureq::get(&search_url)
-                .set("Authorization", &format!("Bearer {token}"))
-                .call()
-            {
-                if let Ok(val) = resp.into_json::<serde_json::Value>() {
-                    if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
-                        for item in items {
-                            let alt_vid = item
-                                .pointer("/id/videoId")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .trim();
-                            if alt_vid.len() == 11 && alt_vid != video_id.trim() {
-                                if let CommentFetchOutcome::Ok(comments) = fetch_comments_raw(token, alt_vid) {
-                                    if !comments.is_empty() {
-                                        return TrackCommentsResponse {
-                                            comments,
-                                            source_note: "Comments from official YouTube video".to_string(),
-                                            needs_reauth: false,
-                                            error: None,
-                                        };
-                                    }
-                                }
+            if let Ok(search) = search_music_ranked_zero_quota(&fallback_query) {
+                for item in search.tracks.into_iter().take(3) {
+                    let alt_vid = item.video_id.trim();
+                    if alt_vid.len() == 11 && alt_vid != video_id.trim() {
+                        if let CommentFetchOutcome::Ok(comments) = fetch_comments_public(alt_vid) {
+                            if !comments.is_empty() {
+                                return TrackCommentsResponse {
+                                    comments,
+                                    source_note: "Comments from official YouTube video".to_string(),
+                                    needs_reauth: false,
+                                    error: None,
+                                };
                             }
                         }
                     }
@@ -2342,4 +2506,297 @@ pub fn fetch_vibe_radio_tracks_with_peers(
     }
     out
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtistInfo {
+    pub name: String,
+    pub summary: String,
+    pub full_extract: String,
+    pub image_url: String,
+    pub wikipedia_url: String,
+    pub artist_type: String,
+    pub country: String,
+    pub active_years: String,
+    pub disambiguation: String,
+    pub genres: Vec<String>,
+    pub related_artists: Vec<String>,
+    pub affiliated_artists: Vec<String>,
+    pub source_label: String,
+}
+
+fn looks_like_music_wiki(text: &str) -> bool {
+    let low = text.to_lowercase();
+    let cues = [
+        "band",
+        "musician",
+        "singer",
+        "rapper",
+        "songwriter",
+        "composer",
+        "producer",
+        "disc jockey",
+        "dj",
+        "record label",
+        "studio album",
+        "album",
+        "musical",
+        "rock",
+        "pop",
+        "hip hop",
+        "metal",
+        "electronic",
+        "synth",
+        "indie",
+        "folk",
+        "jazz",
+        "vocalist",
+        "guitarist",
+        "duo",
+        "trio",
+        "quartet",
+        "orchestra",
+        "discography",
+    ];
+    cues.iter().any(|c| low.contains(c))
+}
+
+fn fetch_wikipedia_page_details(agent: &ureq::Agent, title: &str) -> Option<(String, String, String, String, String, bool)> {
+    let enc_title = urlencoding::encode(title);
+    let url = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages|description|info&inprop=url&exintro=1&explaintext=1&pithumbsize=640&redirects=1&titles={enc_title}&format=json"
+    );
+    let resp = agent.get(&url).call().ok()?;
+    let val: serde_json::Value = resp.into_json().ok()?;
+    let pages = val.get("query")?.get("pages")?.as_object()?;
+    for (pid, page) in pages {
+        if pid == "-1" || page.get("missing").is_some() {
+            continue;
+        }
+        let resolved_title = page.get("title").and_then(|v| v.as_str()).unwrap_or(title).to_string();
+        let extract = page.get("extract").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let desc = page.get("description").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        let fullurl = page
+            .get("fullurl")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("https://en.wikipedia.org/wiki/{}", urlencoding::encode(&resolved_title.replace(' ', "_"))));
+        let thumb = page
+            .get("thumbnail")
+            .and_then(|t| t.get("source"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let is_disambig = desc.to_lowercase().contains("disambiguation")
+            || extract.to_lowercase().contains("may refer to:");
+        if !extract.is_empty() {
+            return Some((resolved_title, desc, extract, thumb, fullurl, is_disambig));
+        }
+    }
+    None
+}
+
+pub fn fetch_artist_info(artist_name: &str, cached_graph: Option<&CachedArtistGraph>) -> ArtistInfo {
+    let clean = clean_artist_name(artist_name);
+    let display_name = if clean.is_empty() {
+        artist_name.trim().to_string()
+    } else {
+        clean.clone()
+    };
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("FREQ/0.4.38 (Desktop Music Player; https://github.com/freq-music)")
+        .build();
+
+    let mut summary = String::new();
+    let mut full_extract = String::new();
+    let mut image_url = String::new();
+    let mut wikipedia_url = String::new();
+    let mut disambiguation = String::new();
+    let mut source_parts: Vec<&str> = Vec::new();
+
+    // 1. Try direct Wikipedia lookups with music-aware disambiguation
+    let mut candidate_titles: Vec<String> = vec![
+        format!("{display_name} (band)"),
+        format!("{display_name} (musician)"),
+        format!("{display_name} (singer)"),
+        display_name.clone(),
+    ];
+
+    // Also query Wikipedia search API for music-specific titles if needed
+    let search_q = format!("\"{display_name}\" musician OR band OR singer OR rapper");
+    let search_url = format!(
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=4&format=json",
+        urlencoding::encode(&search_q)
+    );
+    if let Ok(resp) = agent.get(&search_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("query").and_then(|q| q.get("search")).and_then(|s| s.as_array()) {
+                for item in arr {
+                    if let Some(t) = item.get("title").and_then(|v| v.as_str()) {
+                        let t_low = t.to_lowercase();
+                        let n_low = display_name.to_lowercase();
+                        if t_low == n_low || t_low.starts_with(&format!("{n_low} (")) {
+                            if !candidate_titles.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                                candidate_titles.insert(0, t.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut fallback_wiki: Option<(String, String, String, String)> = None;
+    for title in &candidate_titles {
+        if let Some((_rt, desc, extract, thumb, url, is_disambig)) = fetch_wikipedia_page_details(&agent, title) {
+            if is_disambig {
+                continue;
+            }
+            let combined = format!("{desc} {extract}");
+            if looks_like_music_wiki(&combined) {
+                full_extract = extract.clone();
+                summary = extract.split('\n').next().unwrap_or(&extract).trim().to_string();
+                image_url = thumb;
+                wikipedia_url = url;
+                if !desc.is_empty() {
+                    disambiguation = desc;
+                }
+                source_parts.push("Wikipedia");
+                break;
+            } else if fallback_wiki.is_none() {
+                fallback_wiki = Some((desc, extract, thumb, url));
+            }
+        }
+    }
+
+    if full_extract.is_empty() {
+        if let Some((desc, extract, thumb, url)) = fallback_wiki {
+            full_extract = extract.clone();
+            summary = extract.split('\n').next().unwrap_or(&extract).trim().to_string();
+            image_url = thumb;
+            wikipedia_url = url;
+            if !desc.is_empty() {
+                disambiguation = desc;
+            }
+            source_parts.push("Wikipedia");
+        }
+    }
+
+    // 2. Enrich with MusicBrainz structured artist metadata (origin, active years, type, tags)
+    let mut artist_type = String::new();
+    let mut country = String::new();
+    let mut active_years = String::new();
+    let mut genres: Vec<String> = Vec::new();
+    let mut genre_seen: HashSet<String> = HashSet::new();
+
+    let mb_query = format!("artist:\"{}\"", display_name.replace('"', ""));
+    let mb_url = format!(
+        "https://musicbrainz.org/ws/2/artist/?query={}&fmt=json&limit=1",
+        urlencoding::encode(&mb_query)
+    );
+    if let Ok(resp) = agent.get(&mb_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(first) = val.get("artists").and_then(|a| a.as_array()).and_then(|a| a.first()) {
+                let score = first.get("score").and_then(|v| v.as_u64()).unwrap_or(0);
+                if score >= 80 {
+                    source_parts.push("MusicBrainz");
+                    if let Some(t) = first.get("type").and_then(|v| v.as_str()) {
+                        artist_type = t.to_string();
+                    }
+                    let area_name = first
+                        .get("begin-area")
+                        .and_then(|a| a.get("name"))
+                        .and_then(|v| v.as_str())
+                        .or_else(|| first.get("area").and_then(|a| a.get("name")).and_then(|v| v.as_str()))
+                        .unwrap_or("");
+                    let cc = first.get("country").and_then(|v| v.as_str()).unwrap_or("");
+                    country = match (area_name.is_empty(), cc.is_empty()) {
+                        (false, false) if !area_name.eq_ignore_ascii_case(cc) => format!("{area_name}, {cc}"),
+                        (false, _) => area_name.to_string(),
+                        (true, false) => cc.to_string(),
+                        _ => String::new(),
+                    };
+                    if let Some(ls) = first.get("life-span") {
+                        let begin = ls.get("begin").and_then(|v| v.as_str()).unwrap_or("").chars().take(4).collect::<String>();
+                        let end = ls.get("end").and_then(|v| v.as_str()).unwrap_or("").chars().take(4).collect::<String>();
+                        let ended = ls.get("ended").and_then(|v| v.as_bool()).unwrap_or(false);
+                        if !begin.is_empty() {
+                            active_years = if !end.is_empty() {
+                                format!("{begin} – {end}")
+                            } else if ended {
+                                begin
+                            } else {
+                                format!("{begin} – Present")
+                            };
+                        }
+                    }
+                    if disambiguation.is_empty() {
+                        if let Some(d) = first.get("disambiguation").and_then(|v| v.as_str()) {
+                            disambiguation = d.trim().to_string();
+                        }
+                    }
+                    if let Some(tags) = first.get("tags").and_then(|v| v.as_array()) {
+                        let mut sorted: Vec<(i64, String)> = tags
+                            .iter()
+                            .filter_map(|t| {
+                                let name = t.get("name")?.as_str()?.trim();
+                                let cnt = t.get("count").and_then(|c| c.as_i64()).unwrap_or(0);
+                                if is_valid_genre_tag(name) {
+                                    Some((cnt, title_case_genre(name)))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        sorted.sort_by(|a, b| b.0.cmp(&a.0));
+                        for (_cnt, g) in sorted.into_iter().take(6) {
+                            let k = g.to_lowercase();
+                            if genre_seen.insert(k) {
+                                genres.push(g);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Merge cached FREQ Artist Scene Graph peers & genres
+    let mut related_artists: Vec<String> = Vec::new();
+    let mut affiliated_artists: Vec<String> = Vec::new();
+    if let Some(graph) = cached_graph {
+        for g in &graph.genres {
+            let k = g.to_lowercase();
+            if genre_seen.insert(k) && genres.len() < 8 {
+                genres.push(g.clone());
+            }
+        }
+        related_artists = graph.related_artists.iter().take(10).cloned().collect();
+        affiliated_artists = graph.affiliated_artists.iter().take(8).cloned().collect();
+    }
+
+    let source_label = if source_parts.is_empty() {
+        "FREQ Library".to_string()
+    } else {
+        source_parts.join(" · ")
+    };
+
+    ArtistInfo {
+        name: display_name,
+        summary,
+        full_extract,
+        image_url,
+        wikipedia_url,
+        artist_type,
+        country,
+        active_years,
+        disambiguation,
+        genres,
+        related_artists,
+        affiliated_artists,
+        source_label,
+    }
+}
+
 

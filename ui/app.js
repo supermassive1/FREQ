@@ -38,6 +38,348 @@
   let lyricSyncTimer = null;
   let lastAutoLyricCheckMs = 0;
   let activeSearchContext = "";
+  let fontFilterQuery = "";
+  let fontCatalogInjected = false;
+  const loadedFonts = new Set(["Plus Jakarta Sans", "Outfit", "Manrope", "DM Sans"]);
+
+  // Nested Artist Info state (never added to sidebar!)
+  let artistInfoName = "";
+  let artistInfoReturn = { tab: "stats", reopenStage: false };
+  const artistInfoCache = {};
+
+  // Achievement System state & catalog
+  const ACH_STORAGE_KEY = "freq_unlocked_achievements_v1";
+  let achievementsBootstrapped = false;
+  let achievementToastQueue = [];
+  let achievementToastActive = false;
+  let achievementToastTimer = null;
+  let localUnlockedAchievements = {};
+  try {
+    const savedAch = localStorage.getItem(ACH_STORAGE_KEY);
+    if (savedAch) localUnlockedAchievements = JSON.parse(savedAch) || {};
+  } catch {
+    localUnlockedAchievements = {};
+  }
+
+  const ACHIEVEMENTS_CATALOG = [
+    {
+      id: "first_spin",
+      icon: "▶",
+      title: "First Spin",
+      desc: "Listen to your very first track in FREQ",
+      target: 1,
+      unit: "song",
+      measure: (m) => m.totalPlays
+    },
+    {
+      id: "songs_25",
+      icon: "♫",
+      title: "Warming Up",
+      desc: "Listen to 25 songs",
+      target: 25,
+      unit: "songs",
+      measure: (m) => m.totalPlays
+    },
+    {
+      id: "songs_100",
+      icon: "★",
+      title: "Centurion",
+      desc: "Listen to 100 songs",
+      target: 100,
+      unit: "songs",
+      measure: (m) => m.totalPlays
+    },
+    {
+      id: "songs_500",
+      icon: "◎",
+      title: "Vinyl Devotee",
+      desc: "Listen to 500 songs",
+      target: 500,
+      unit: "songs",
+      measure: (m) => m.totalPlays
+    },
+    {
+      id: "songs_1000",
+      icon: "♛",
+      title: "Thousand-Track Legend",
+      desc: "Listen to 1,000 songs",
+      target: 1000,
+      unit: "songs",
+      measure: (m) => m.totalPlays
+    },
+    {
+      id: "playlists_1",
+      icon: "▤",
+      title: "Mixtape Maker",
+      desc: "Create your first playlist",
+      target: 1,
+      unit: "playlist",
+      measure: (m) => m.playlistCount
+    },
+    {
+      id: "playlists_5",
+      icon: "✦",
+      title: "Master Curator",
+      desc: "Build or curate 5 playlists",
+      target: 5,
+      unit: "playlists",
+      measure: (m) => m.playlistCount
+    },
+    {
+      id: "artists_15",
+      icon: "◈",
+      title: "Crate Digger",
+      desc: "Listen to 15 unique artists",
+      target: 15,
+      unit: "artists",
+      measure: (m) => m.uniqueArtists
+    },
+    {
+      id: "artists_50",
+      icon: "❖",
+      title: "Scene Explorer",
+      desc: "Listen to 50 unique artists",
+      target: 50,
+      unit: "artists",
+      measure: (m) => m.uniqueArtists
+    },
+    {
+      id: "liked_10",
+      icon: "♥",
+      title: "Heartfelt",
+      desc: "Like 10 tracks",
+      target: 10,
+      unit: "likes",
+      measure: (m) => m.likedCount
+    },
+    {
+      id: "genres_8",
+      icon: "◐",
+      title: "Genre Hopper",
+      desc: "Explore 8 different genres",
+      target: 8,
+      unit: "genres",
+      measure: (m) => m.uniqueGenres
+    },
+    {
+      id: "night_owl",
+      icon: "☾",
+      title: "Night Owl",
+      desc: "Listen to a song between midnight and 4 AM",
+      target: 1,
+      unit: "session",
+      measure: (m) => m.nightPlays
+    },
+    {
+      id: "lyrics_5",
+      icon: "¶",
+      title: "Lyrics Lover",
+      desc: "Open Lyrics Stage 5 times",
+      target: 5,
+      unit: "visits",
+      measure: (m) => m.lyricsOpens
+    },
+    {
+      id: "cabin_caller",
+      icon: "❄",
+      title: "Alpine Signal",
+      desc: "Summon the snowy owl & bunny to the glowing mountain cabin",
+      target: 1,
+      unit: "visit",
+      secret: true,
+      measure: (m) => m.cabinVisits
+    }
+  ];
+
+  function computeAchievementMetrics() {
+    const scrobbles = state?.scrobbles || [];
+    const artistSet = new Set();
+    const genreSet = new Set();
+    let nightPlays = 0;
+    for (const s of scrobbles) {
+      if (s?.artist) artistSet.add(cleanArtist(s.artist).toLowerCase());
+      for (const g of (s?.genres || [])) {
+        if (g && g.trim()) genreSet.add(g.trim().toLowerCase());
+      }
+      if (s?.timestamp) {
+        const hr = new Date(s.timestamp * 1000).getHours();
+        if (hr >= 0 && hr < 4) nightPlays += 1;
+      }
+    }
+    const createdCount = Number(state?.playlists_created_count) || 0;
+    const ytPlaylists = (state?.playlists || []).length;
+    return {
+      totalPlays: scrobbles.length,
+      uniqueArtists: artistSet.size,
+      uniqueGenres: genreSet.size,
+      likedCount: (state?.liked_tracks || []).length,
+      playlistCount: Math.max(createdCount, ytPlaylists),
+      nightPlays,
+      lyricsOpens: Number(state?.lyrics_stage_opens) || 0,
+      cabinVisits: Number(state?.cabin_visits_triggered) || 0
+    };
+  }
+
+  function getMergedUnlockedAchievements() {
+    return {
+      ...localUnlockedAchievements,
+      ...(state?.unlocked_achievements || {})
+    };
+  }
+
+  function drainAchievementToastQueue() {
+    if (achievementToastActive || !achievementToastQueue.length) return;
+    const ach = achievementToastQueue.shift();
+    const el = $("achievement-toast");
+    if (!el || !ach) return;
+    achievementToastActive = true;
+    el.innerHTML = `
+      <div class="ach-toast-badge" aria-hidden="true">${esc(ach.icon)}</div>
+      <div class="ach-toast-body">
+        <div class="ach-toast-kicker">ACHIEVEMENT UNLOCKED</div>
+        <div class="ach-toast-title">${esc(ach.title)}</div>
+        <div class="ach-toast-desc">${esc(ach.desc)}</div>
+      </div>
+    `;
+    el.classList.remove("hidden");
+    el.onclick = () => {
+      el.classList.add("hidden");
+      clearTimeout(achievementToastTimer);
+      achievementToastActive = false;
+      if (stageOpen) closeLyricsStage();
+      activeTab = "stats";
+      renderAll();
+      setTimeout(() => $("stats-achievements-shelf")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+      drainAchievementToastQueue();
+    };
+    clearTimeout(achievementToastTimer);
+    achievementToastTimer = setTimeout(() => {
+      el.classList.add("hidden");
+      achievementToastActive = false;
+      setTimeout(drainAchievementToastQueue, 260);
+    }, 4600);
+  }
+
+  function evaluateAchievements(silent = false) {
+    if (!state) return;
+    const metrics = computeAchievementMetrics();
+    const merged = getMergedUnlockedAchievements();
+    const nowSec = Math.floor(Date.now() / 1000);
+    let changed = false;
+
+    for (const ach of ACHIEVEMENTS_CATALOG) {
+      if (merged[ach.id]) continue;
+      const val = ach.measure(metrics);
+      if (val >= ach.target) {
+        merged[ach.id] = nowSec;
+        localUnlockedAchievements[ach.id] = nowSec;
+        if (!state.unlocked_achievements) state.unlocked_achievements = {};
+        state.unlocked_achievements[ach.id] = nowSec;
+        changed = true;
+        if (invoke) {
+          invoke("record_achievement_unlock", { id: ach.id, unlockedAt: nowSec }).catch(() => {});
+        }
+        if (!silent) {
+          achievementToastQueue.push(ach);
+        }
+      }
+    }
+
+    if (changed) {
+      try {
+        localStorage.setItem(ACH_STORAGE_KEY, JSON.stringify(localUnlockedAchievements));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    if (!silent && achievementToastQueue.length) {
+      drainAchievementToastQueue();
+    }
+  }
+
+  // Alphabetized A-Z theme catalog
+  const THEMES_CATALOG = [
+    { id: "AppleMusic", label: "Apple Music", mood: "Frosted Top Bar", swatches: ["#ffffff", "#f5f5f7", "#fa243c"] },
+    { id: "Ambient", label: "FREQ Dark", mood: "Midnight Sonar", swatches: ["#070b14", "#101829", "#38bdf8"] },
+    { id: "Oled", label: "FREQ OLED", mood: "True-Black Hi-Fi", swatches: ["#000000", "#080b0a", "#10b981"] },
+    { id: "FreqStudio", label: "FREQ Studio", mood: "Analog Console", swatches: ["#110f0d", "#1c1814", "#f59e0b"] },
+    { id: "Spotify", label: "Spotify", mood: "Dark Emerald", swatches: ["#000000", "#181818", "#1db954"] },
+    { id: "Light", label: "Studio Light", mood: "Editorial Paper", swatches: ["#f3efe6", "#fbf9f4", "#c2410c"] },
+    { id: "WinterSnow", label: "Winter Snow ❄", mood: "Living Alpine", swatches: ["#091426", "#162640", "#7dd3fc"] }
+  ];
+
+  // 25 popular desktop application fonts (Google Fonts, alphabetized A-Z)
+  const DESKTOP_FONTS = [
+    { name: "Archivo", category: "Sans", fallback: "sans-serif" },
+    { name: "Barlow", category: "Sans", fallback: "sans-serif" },
+    { name: "Bricolage Grotesque", category: "Display", fallback: "sans-serif" },
+    { name: "DM Sans", category: "Sans", fallback: "sans-serif" },
+    { name: "Figtree", category: "Sans", fallback: "sans-serif" },
+    { name: "Fira Sans", category: "Sans", fallback: "sans-serif" },
+    { name: "IBM Plex Mono", category: "Mono", fallback: "monospace" },
+    { name: "IBM Plex Sans", category: "Sans", fallback: "sans-serif" },
+    { name: "Inter", category: "Sans", fallback: "sans-serif" },
+    { name: "JetBrains Mono", category: "Mono", fallback: "monospace" },
+    { name: "Lato", category: "Sans", fallback: "sans-serif" },
+    { name: "Lexend", category: "Sans", fallback: "sans-serif" },
+    { name: "Lora", category: "Serif", fallback: "serif" },
+    { name: "Manrope", category: "Sans", fallback: "sans-serif" },
+    { name: "Montserrat", category: "Display", fallback: "sans-serif" },
+    { name: "Nunito Sans", category: "Sans", fallback: "sans-serif" },
+    { name: "Open Sans", category: "Sans", fallback: "sans-serif" },
+    { name: "Outfit", category: "Display", fallback: "sans-serif" },
+    { name: "Playfair Display", category: "Serif", fallback: "serif" },
+    { name: "Plus Jakarta Sans", category: "Sans", fallback: "sans-serif" },
+    { name: "Poppins", category: "Display", fallback: "sans-serif" },
+    { name: "Public Sans", category: "Sans", fallback: "sans-serif" },
+    { name: "Roboto", category: "Sans", fallback: "sans-serif" },
+    { name: "Sora", category: "Display", fallback: "sans-serif" },
+    { name: "Work Sans", category: "Sans", fallback: "sans-serif" }
+  ];
+
+  function fontCssStack(fontName) {
+    if (!fontName) return "";
+    const meta = DESKTOP_FONTS.find((f) => f.name.toLowerCase() === fontName.toLowerCase());
+    const fb = meta ? meta.fallback : "sans-serif";
+    return `"${fontName}", ${fb}, system-ui`;
+  }
+
+  function ensureFontLoaded(fontName) {
+    if (!fontName || loadedFonts.has(fontName)) return;
+    loadedFonts.add(fontName);
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(fontName).replace(/%20/g, "+")}:wght@400;500;600;700&display=swap`;
+    document.head.appendChild(link);
+  }
+
+  function ensureFontCatalogLoaded() {
+    if (fontCatalogInjected) return;
+    fontCatalogInjected = true;
+    const chunks = [DESKTOP_FONTS.slice(0, 13), DESKTOP_FONTS.slice(13)];
+    chunks.forEach((chunk) => {
+      const toLoad = chunk.filter((f) => !loadedFonts.has(f.name));
+      if (!toLoad.length) return;
+      toLoad.forEach((f) => loadedFonts.add(f.name));
+      const params = toLoad
+        .map((f) => `family=${encodeURIComponent(f.name).replace(/%20/g, "+")}:wght@400;600;700`)
+        .join("&");
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = `https://fonts.googleapis.com/css2?${params}&display=swap`;
+      document.head.appendChild(link);
+    });
+  }
+
+  function applyUniversalFont(fontName) {
+    const clean = (fontName || "").trim();
+    if (!clean || clean.toLowerCase() === "default") {
+      document.documentElement.style.removeProperty("--user-font");
+      return;
+    }
+    ensureFontLoaded(clean);
+    document.documentElement.style.setProperty("--user-font", fontCssStack(clean));
+  }
 
   const $ = (id) => document.getElementById(id);
 
@@ -133,8 +475,10 @@
     launcherStep = "platform";
     const grid = $("launcher-grid");
     if (grid) grid.style.gridTemplateColumns = "";
+    document.body.classList.add("launcher-open");
     $("launcher-screen").classList.remove("hidden");
     renderLauncher();
+    requestAnimationFrame(() => window.FreqWinterSnow?.rescan());
   }
 
   function closeLauncher() {
@@ -148,7 +492,9 @@
     launcherStep = "platform";
     const grid = $("launcher-grid");
     if (grid) grid.style.gridTemplateColumns = "";
+    document.body.classList.remove("launcher-open");
     $("launcher-screen").classList.add("hidden");
+    requestAnimationFrame(() => window.FreqWinterSnow?.rescan());
   }
 
   function renderLauncher() {
@@ -286,6 +632,7 @@
     if (!state) return;
     const activeTheme = state.theme_mode || "Ambient";
     document.body.dataset.theme = activeTheme;
+    applyUniversalFont(state.ui_font || "");
     window.FreqWinterSnow?.syncTheme(activeTheme);
     $("app-version").textContent = `v${state.version}`;
     const curT = currentTrack();
@@ -315,8 +662,9 @@
         ? "Finish Setup"
         : "Connect Account";
 
+    const sidebarTab = activeTab === "artist-info" ? (artistInfoReturn.tab || "stats") : activeTab;
     document.querySelectorAll(".nav-item").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === activeTab);
+      btn.classList.toggle("active", btn.dataset.tab === sidebarTab);
     });
 
     // Sidebar playlists
@@ -443,6 +791,143 @@
     `;
   }
 
+  let exploreShowAllArtists = false;
+  let exploreShowAllReleases = false;
+
+  function renderDynShelf(kicker, title, items, circular = false) {
+    if (!items || !items.length) return "";
+    return `
+      <section class="shelf">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">${esc(kicker)}</div>
+            <h2 class="shelf-title sm">${esc(title)}</h2>
+          </div>
+        </div>
+        <div class="card-row">
+          ${items.map((c) => renderCard(
+            { thumb: c.thumb_url, collage: c.collage_urls, mixTag: c.mix_tag, title: c.title, sub: c.subtitle },
+            { circular, attrs: `data-q="${esc(c.query)}" data-label="${esc(c.label)}"` }
+          )).join("")}
+        </div>
+      </section>
+    `;
+  }
+
+  function resolveSpotlightContext(rawArtist, existingGenre, existingContext, matchedTaste = false) {
+    const artist = cleanArtist(rawArtist);
+    const artistLow = artist.toLowerCase();
+    let genre = (existingGenre || "").trim();
+    let context = (existingContext || "").trim();
+
+    const scrobbles = state.scrobbles || [];
+    const liked = state.liked_tracks || [];
+    const simShelves = (state.home && state.home.similar_to_shelves) || [];
+
+    if (!genre) {
+      for (let i = scrobbles.length - 1; i >= 0; i--) {
+        const s = scrobbles[i];
+        if (cleanArtist(s.artist).toLowerCase() === artistLow && Array.isArray(s.genres) && s.genres.length) {
+          genre = String(s.genres[0] || "").trim();
+          if (genre) break;
+        }
+      }
+    }
+
+    if (!context) {
+      for (const shelf of simShelves) {
+        const match = (shelf.items || []).find((it) => cleanArtist(it.title).toLowerCase() === artistLow);
+        if (match && match.subtitle) {
+          context = match.subtitle;
+          break;
+        }
+      }
+    }
+
+    if (!context && genre) {
+      const peerScrobble = scrobbles.find((s) => {
+        const other = cleanArtist(s.artist);
+        return other && other.toLowerCase() !== artistLow &&
+          Array.isArray(s.genres) && s.genres.some((g) => String(g).toLowerCase() === genre.toLowerCase());
+      });
+      if (peerScrobble) {
+        context = `Similar to ${cleanArtist(peerScrobble.artist)} in your library`;
+      }
+    }
+
+    if (!context) {
+      const playedBefore = scrobbles.some((s) => cleanArtist(s.artist).toLowerCase() === artistLow);
+      const inLiked = liked.some((t) => cleanArtist(t.artist).toLowerCase() === artistLow);
+      if (playedBefore) {
+        context = "Based on your listening past";
+      } else if (inLiked) {
+        context = "In your liked library";
+      } else if (matchedTaste) {
+        context = "Matches your listening profile";
+      } else {
+        const topSeedArtist = scrobbles[0] ? cleanArtist(scrobbles[0].artist) : "";
+        context = topSeedArtist && topSeedArtist.toLowerCase() !== artistLow
+          ? `Similar to ${topSeedArtist} in your library`
+          : "Based on your listening past";
+      }
+    }
+
+    if (!genre && Array.isArray(state.taste_seeds) && state.taste_seeds.length) {
+      genre = String(state.taste_seeds[0] || "").trim();
+    }
+
+    return { genre, context };
+  }
+
+  function renderArtistSpotCard(a) {
+    const { genre, context } = resolveSpotlightContext(a.name, a.genre, a.context_note, false);
+    return `
+      <div class="explore-spot-card" data-ch-id="${esc(a.channel_id)}" data-ch-name="${esc(a.name)}">
+        <div class="explore-spot-art is-circle">
+          ${artHtml(a.thumbnail_url, a.name, true)}
+          <div class="explore-spot-play" aria-hidden="true">
+            <div class="explore-spot-play-circle">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="8,5 19,12 8,19"></polygon></svg>
+            </div>
+          </div>
+        </div>
+        <div class="explore-spot-body">
+          <div class="explore-spot-title">${esc(a.name)}</div>
+          ${genre ? `<div class="explore-spot-genre">${esc(genre)}</div>` : ""}
+          <div class="explore-spot-context">${esc(context)}</div>
+          <button type="button" class="inline-more-info-link" data-artist-info="${esc(cleanArtist(a.name))}" title="View artist biography and stats">More info</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderReleaseSpotCard(r) {
+    const { genre, context } = resolveSpotlightContext(r.artist, r.genre, r.context_note, !!r.matched_taste);
+    const metaLine = r.release_date ? `${cleanArtist(r.artist)} · ${r.release_date}` : cleanArtist(r.artist);
+    const genreLine = r.matched_taste && genre
+      ? `${genre} · For You`
+      : (genre || (r.matched_taste ? "For You" : ""));
+    return `
+      <div class="explore-spot-card" data-q="${esc(`${r.artist} ${r.release_name} official audio`)}" data-label="${esc(`${r.artist} — ${r.release_name}`)}">
+        <div class="explore-spot-art">
+          ${artHtml(r.thumbnail_url, r.release_name, false)}
+          <div class="explore-spot-play" aria-hidden="true">
+            <div class="explore-spot-play-circle">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="8,5 19,12 8,19"></polygon></svg>
+            </div>
+          </div>
+        </div>
+        <div class="explore-spot-body">
+          <div class="explore-spot-title">${esc(r.release_name)}</div>
+          <div class="explore-spot-sub">${esc(metaLine)}</div>
+          ${genreLine ? `<div class="explore-spot-genre">${esc(genreLine)}</div>` : ""}
+          <div class="explore-spot-context">${esc(context)}</div>
+          <button type="button" class="inline-more-info-link" data-artist-info="${esc(cleanArtist(r.artist))}" title="View artist biography and stats">Artist info</button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderHome() {
     const main = $("main-view");
     const h = state.home;
@@ -451,25 +936,12 @@
     const acctName = (state.connected_account || "YOUR LIBRARY").toUpperCase();
     const acctInitial = acctName.replace(/[^A-Z0-9]/g, "")[0] || "F";
 
-    const renderDynShelf = (kicker, title, items, circular = false) => {
-      if (!items || !items.length) return "";
-      return `
-        <section class="shelf">
-          <div class="shelf-header">
-            <div>
-              <div class="shelf-kicker">${esc(kicker)}</div>
-              <h2 class="shelf-title sm">${esc(title)}</h2>
-            </div>
-          </div>
-          <div class="card-row">
-            ${items.map((c) => renderCard(
-              { thumb: c.thumb_url, collage: c.collage_urls, mixTag: c.mix_tag, title: c.title, sub: c.subtitle },
-              { circular, attrs: `data-q="${esc(c.query)}" data-label="${esc(c.label)}"` }
-            )).join("")}
-          </div>
-        </section>
-      `;
-    };
+    const nowSec = Math.floor(Date.now() / 1000);
+    const recent36hScrobbles = (state.scrobbles || []).filter(
+      (s) => s && typeof s.timestamp === "number" && (nowSec - s.timestamp) <= 36 * 3600
+    );
+    const hasRecent36h = recent36hScrobbles.length > 0;
+    const sessionKicker = hasRecent36h ? `LAST 36 HOURS · ${acctName}` : `RECENT SESSION · ${acctName}`;
 
     let html = `
       <div class="mood-bar" role="tablist" aria-label="Moods and genres">
@@ -481,7 +953,7 @@
           <div class="shelf-header-left">
             <div class="avatar-badge" aria-hidden="true">${esc(acctInitial)}</div>
             <div>
-              <div class="shelf-kicker">${esc(acctName)}</div>
+              <div class="shelf-kicker">${esc(sessionKicker)}</div>
               <h1 class="shelf-title">Listen again</h1>
             </div>
           </div>
@@ -496,16 +968,17 @@
       </section>
     `;
 
-    // Quick Picks
+    // Quick Picks (Jump Back In — anchored to your last 36 hours listening session)
     if (h.quick_picks.length) {
       const likedIds = new Set((state.liked_tracks || []).map((lt) => lt.video_id).filter(Boolean));
       html += `
         <section class="shelf">
           <div class="shelf-header">
             <div>
-              <div class="shelf-kicker">JUMP BACK IN</div>
+              <div class="shelf-kicker">${hasRecent36h ? "JUMP BACK IN · LAST 36 HOURS" : "JUMP BACK IN"}</div>
               <h2 class="shelf-title sm">Quick picks</h2>
             </div>
+            <button class="more-btn" id="btn-home-explore-discover">Explore</button>
           </div>
           <div class="quick-picks-grid">
             ${h.quick_picks.map((t, i) => {
@@ -536,55 +1009,15 @@
                     <button type="button" class="qp-icon-btn" data-mix-qp="${i}" title="Start similar mix" aria-label="Similar mix for ${esc(t.title)}">
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"></circle><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"></path></svg>
                     </button>
+                    <button type="button" class="qp-icon-btn" data-artist-info="${esc(artistLabel)}" title="More info about ${esc(artistLabel)}" aria-label="More info about ${esc(artistLabel)}">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+                    </button>
                   </div>
                   ${durText ? `<span class="qp-dur">${esc(durText)}</span>` : ""}
                 </div>
               </div>
               `;
             }).join("")}
-          </div>
-        </section>
-      `;
-    }
-
-    // Discovered for You (Live similar-genre tracks seeded by recent listening history)
-    if (h.discovered_for_you && h.discovered_for_you.length) {
-      html += `
-        <section class="shelf">
-          <div class="shelf-header">
-            <div>
-              <div class="shelf-kicker">SIMILAR TO YOUR RECENT LISTENING</div>
-              <h2 class="shelf-title sm">Discovered for You</h2>
-            </div>
-          </div>
-          <div class="card-row">
-            ${h.discovered_for_you.map((t, i) => renderCard(
-              { thumb: t.thumbnail_url, title: t.title, sub: `Song • ${cleanArtist(t.artist)}` },
-              { active: curVid && t.video_id === curVid, attrs: `data-play-disc="${i}"` }
-            )).join("")}
-          </div>
-        </section>
-      `;
-    }
-
-    // Mixed for You (promoted right under Discovered for You)
-    html += renderDynShelf("GENRE MIXES", "Mixed for You", h.mixed_for_you, false);
-
-    // Live Community Playlists (seeded by your searches, history & taste profile)
-    if (h.community_playlists_live && h.community_playlists_live.length) {
-      html += `
-        <section class="shelf">
-          <div class="shelf-header">
-            <div>
-              <div class="shelf-kicker">CURATED FROM YOUTUBE COMMUNITY</div>
-              <h2 class="shelf-title sm">Community Playlists for You</h2>
-            </div>
-          </div>
-          <div class="card-row">
-            ${h.community_playlists_live.map((pl) => renderCard(
-              { thumb: pl.thumbnail_url, title: pl.title, sub: `${pl.channel} • Seeded by ${pl.seed_label}` },
-              { attrs: `data-open-pl="${esc(pl.id)}" data-open-pl-title="${esc(pl.title)}"` }
-            )).join("")}
           </div>
         </section>
       `;
@@ -610,7 +1043,7 @@
       `;
     }
 
-    // Subscribed Artists
+    // Subscribed Artists (compact centered 5-artist module linking to Explore)
     if (state.subscribed_artists.length) {
       html += `
         <section class="shelf">
@@ -621,48 +1054,12 @@
             </div>
             <button class="more-btn" id="btn-home-explore">Explore</button>
           </div>
-          <div class="card-row">
-            ${state.subscribed_artists.slice(0, 16).map((a) => renderCard(
-              { thumb: a.thumbnail_url, title: a.name, sub: "Subscribed Channel" },
-              { circular: true, attrs: `data-ch-id="${esc(a.channel_id)}" data-ch-name="${esc(a.name)}"` }
-            )).join("")}
+          <div class="explore-spotlight-grid">
+            ${state.subscribed_artists.slice(0, 5).map((a) => renderArtistSpotCard(a)).join("")}
           </div>
         </section>
       `;
     }
-
-    // Fresh Releases
-    if (state.fresh_releases.length) {
-      html += `
-        <section class="shelf">
-          <div class="shelf-header">
-            <div>
-              <div class="shelf-kicker">POWERED BY LISTENBRAINZ</div>
-              <h2 class="shelf-title sm">Fresh Releases</h2>
-            </div>
-          </div>
-          <div class="card-row">
-            ${state.fresh_releases.slice(0, 16).map((r) => renderCard(
-              { thumb: r.thumbnail_url, title: r.release_name, sub: `${r.artist} • ${r.release_date}` },
-              {
-                badge: r.matched_taste ? "FOR YOU" : null,
-                attrs: `data-q="${esc(`${r.artist} ${r.release_name} official audio`)}" data-label="${esc(`${r.artist} — ${r.release_name}`)}"`
-              }
-            )).join("")}
-          </div>
-        </section>
-      `;
-    }
-
-    for (const grp of (h.recent_artist_shelves || [])) {
-      html += renderDynShelf(grp.kicker, grp.heading, grp.items, grp.circular);
-    }
-    for (const grp of (h.similar_to_shelves || [])) {
-      html += renderDynShelf(grp.kicker, grp.heading, grp.items, true);
-    }
-    html += renderDynShelf("ROTATION & STAPLES", "Daily Discover & All Time Essentials", h.daily_and_essentials, false);
-    html += renderDynShelf("CURATORS & LISTENER PICKS", "Featured & Trending Community Playlists", h.curated_and_community, false);
-    html += renderDynShelf("SHOWS & EPISODES", "Podcasts", h.podcasts_shelf, false);
 
     html += `<div style="font-size:12px;color:var(--text-muted);margin-top:12px">${esc(state.status)}</div>`;
     main.innerHTML = html;
@@ -687,6 +1084,7 @@
 
     $("btn-home-more")?.addEventListener("click", () => { activeTab = "library"; renderAll(); });
     $("btn-home-explore")?.addEventListener("click", () => { activeTab = "explore"; renderAll(); });
+    $("btn-home-explore-discover")?.addEventListener("click", () => { activeTab = "explore"; renderAll(); });
 
     main.querySelectorAll("[data-play-la]").forEach((el) => {
       el.addEventListener("click", () => {
@@ -720,22 +1118,6 @@
         });
       });
     });
-    main.querySelectorAll("[data-play-disc]").forEach((el) => {
-      el.addEventListener("click", () => {
-        const track = h.discovered_for_you[Number(el.dataset.playDisc)];
-        if (track) invoke("play_or_inject_track", { track });
-      });
-    });
-    main.querySelectorAll("[data-open-pl]").forEach((el) => {
-      el.addEventListener("click", () => {
-        invoke("load_playlist_tracks", {
-          playlistId: el.dataset.openPl,
-          playlistTitle: el.dataset.openPlTitle || "Community Playlist"
-        });
-        activeTab = "nowplaying";
-        renderAll();
-      });
-    });
     main.querySelectorAll("[data-home-pl-id]").forEach((el) => {
       el.addEventListener("click", () => {
         invoke("load_playlist_tracks", {
@@ -755,6 +1137,12 @@
     main.querySelectorAll("[data-q]").forEach((el) => {
       el.addEventListener("click", () => {
         invoke("search_and_play", { query: el.dataset.q, label: el.dataset.label });
+      });
+    });
+    main.querySelectorAll("[data-artist-info]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openArtistInfo(el.dataset.artistInfo, { tab: "home", reopenStage: false });
       });
     });
   }
@@ -794,48 +1182,156 @@
 
   function renderExplore() {
     const main = $("main-view");
-    main.innerHTML = `
+    const h = state.home || {};
+    const cur = currentTrack();
+    const curVid = cur?.video_id || "";
+    const allArtists = state.subscribed_artists || [];
+    const visibleArtists = exploreShowAllArtists ? allArtists : allArtists.slice(0, 5);
+    const allReleases = state.fresh_releases || [];
+    const visibleReleases = exploreShowAllReleases ? allReleases : allReleases.slice(0, 5);
+
+    let html = `
       <div class="shelf-header">
         <div>
-          <div class="shelf-kicker">DISCOVER</div>
+          <div class="shelf-kicker">DISCOVER &amp; CURATED</div>
           <h1 class="shelf-title">Explore</h1>
         </div>
         <button class="more-btn" id="btn-exp-refresh">Refresh Feed</button>
       </div>
-      <div class="stats-grid" style="grid-template-columns: 1fr 1fr;">
-        <div class="panel-box">
-          <h3 style="margin-bottom:12px">Your YouTube Artists (${state.subscribed_artists.length})</h3>
-          <div class="track-list">
-            ${state.subscribed_artists.map((a) => `
-              <div class="track-row" data-ch-id="${esc(a.channel_id)}" data-ch-name="${esc(a.name)}">
-                <div class="track-thumb" style="border-radius:50%">${artHtml(a.thumbnail_url, a.name, true)}</div>
-                <div class="track-info"><div class="track-title">${esc(a.name)}</div></div>
-              </div>
-            `).join("") || `<p style="color:var(--text-muted)">Connect your account and refresh to load subscribed artists.</p>`}
+
+      <section class="shelf">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">SUBSCRIBED CHANNELS</div>
+            <h2 class="shelf-title sm">Your YouTube Artists</h2>
+          </div>
+          <div class="explore-header-actions">
+            ${allArtists.length ? `<span class="explore-count-meta">Showing ${visibleArtists.length} of ${allArtists.length}</span>` : ""}
+            ${allArtists.length > 5 ? `<button class="more-btn" id="btn-exp-toggle-artists">${exploreShowAllArtists ? "Show top 5" : `Show all (${allArtists.length})`}</button>` : ""}
           </div>
         </div>
-        <div class="panel-box">
-          <h3 style="margin-bottom:12px">Fresh Releases (${state.fresh_releases.length})</h3>
-          <div class="track-list">
-            ${state.fresh_releases.map((r) => `
-              <div class="track-row" data-q="${esc(`${r.artist} ${r.release_name} official audio`)}" data-label="${esc(`${r.artist} — ${r.release_name}`)}">
-                <div class="track-thumb">${artHtml(r.thumbnail_url, r.release_name, false)}</div>
-                <div class="track-info">
-                  <div class="track-title">${esc(r.release_name)} ${r.matched_taste ? "★" : ""}</div>
-                  <div class="track-sub">${esc(r.artist)} • ${esc(r.release_date)}</div>
-                </div>
-              </div>
-            `).join("") || `<p style="color:var(--text-muted)">Click Refresh Feed to load ListenBrainz Fresh Releases.</p>`}
+        ${visibleArtists.length
+          ? `<div class="explore-spotlight-grid">${visibleArtists.map((a) => renderArtistSpotCard(a)).join("")}</div>`
+          : `<div class="explore-empty-note">Connect your account and click Refresh Feed to load your subscribed YouTube artists.</div>`}
+      </section>
+
+      <section class="shelf">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">POWERED BY LISTENBRAINZ</div>
+            <h2 class="shelf-title sm">Fresh Releases</h2>
+          </div>
+          <div class="explore-header-actions">
+            ${allReleases.length ? `<span class="explore-count-meta">Showing ${visibleReleases.length} of ${allReleases.length}</span>` : ""}
+            ${allReleases.length > 5 ? `<button class="more-btn" id="btn-exp-toggle-releases">${exploreShowAllReleases ? "Show top 5" : `Show all (${allReleases.length})`}</button>` : ""}
           </div>
         </div>
-      </div>
+        ${visibleReleases.length
+          ? `<div class="explore-spotlight-grid">${visibleReleases.map((r) => renderReleaseSpotCard(r)).join("")}</div>`
+          : `<div class="explore-empty-note">Click Refresh Feed to load ListenBrainz Fresh Releases matched to your library.</div>`}
+      </section>
     `;
+
+    // Moved from Home: Discovered for You
+    if (h.discovered_for_you && h.discovered_for_you.length) {
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">SIMILAR TO YOUR RECENT LISTENING</div>
+              <h2 class="shelf-title sm">Discovered for You</h2>
+            </div>
+          </div>
+          <div class="card-row">
+            ${h.discovered_for_you.map((t, i) => renderCard(
+              { thumb: t.thumbnail_url, title: t.title, sub: `Song • ${cleanArtist(t.artist)}` },
+              { active: curVid && t.video_id === curVid, attrs: `data-play-disc="${i}"` }
+            )).join("")}
+          </div>
+        </section>
+      `;
+    }
+
+    // Moved from Home: Mixed for You
+    html += renderDynShelf("GENRE MIXES", "Mixed for You", h.mixed_for_you, false);
+
+    // Moved from Home: More from Current / Recent Artists
+    for (const grp of (h.recent_artist_shelves || [])) {
+      html += renderDynShelf(grp.kicker, grp.heading, grp.items, grp.circular);
+    }
+
+    // Moved from Home: Affiliated & Listener-Matched Artists
+    for (const grp of (h.similar_to_shelves || [])) {
+      html += renderDynShelf(grp.kicker, grp.heading, grp.items, true);
+    }
+
+    // Moved from Home: Live Community Playlists for You
+    if (h.community_playlists_live && h.community_playlists_live.length) {
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">CURATED FROM YOUTUBE COMMUNITY</div>
+              <h2 class="shelf-title sm">Community Playlists for You</h2>
+            </div>
+          </div>
+          <div class="card-row">
+            ${h.community_playlists_live.map((pl) => renderCard(
+              { thumb: pl.thumbnail_url, title: pl.title, sub: `${pl.channel} • Seeded by ${pl.seed_label}` },
+              { attrs: `data-open-pl="${esc(pl.id)}" data-open-pl-title="${esc(pl.title)}"` }
+            )).join("")}
+          </div>
+        </section>
+      `;
+    }
+
+    // Moved from Home: Featured & Trending Community Playlists
+    html += renderDynShelf("CURATORS & LISTENER PICKS", "Featured & Trending Community Playlists", h.curated_and_community, false);
+
+    // Moved from Home: Rotation & Staples
+    html += renderDynShelf("ROTATION & STAPLES", "Daily Discover & All Time Essentials", h.daily_and_essentials, false);
+
+    // Moved from Home: Podcasts
+    html += renderDynShelf("SHOWS & EPISODES", "Podcasts", h.podcasts_shelf, false);
+
+    main.innerHTML = html;
+
     $("btn-exp-refresh")?.addEventListener("click", () => invoke("bootstrap_profile"));
+    $("btn-exp-toggle-artists")?.addEventListener("click", () => {
+      exploreShowAllArtists = !exploreShowAllArtists;
+      renderExplore();
+    });
+    $("btn-exp-toggle-releases")?.addEventListener("click", () => {
+      exploreShowAllReleases = !exploreShowAllReleases;
+      renderExplore();
+    });
+    main.querySelectorAll("[data-play-disc]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const track = h.discovered_for_you[Number(el.dataset.playDisc)];
+        if (track) invoke("play_or_inject_track", { track });
+      });
+    });
     main.querySelectorAll("[data-ch-id]").forEach((el) => {
       el.addEventListener("click", () => invoke("play_channel", { channelId: el.dataset.chId, channelName: el.dataset.chName }));
     });
+    main.querySelectorAll("[data-open-pl]").forEach((el) => {
+      el.addEventListener("click", () => {
+        invoke("load_playlist_tracks", {
+          playlistId: el.dataset.openPl,
+          playlistTitle: el.dataset.openPlTitle || "Community Playlist"
+        });
+        activeTab = "nowplaying";
+        renderAll();
+      });
+    });
     main.querySelectorAll("[data-q]").forEach((el) => {
       el.addEventListener("click", () => invoke("search_and_play", { query: el.dataset.q, label: el.dataset.label }));
+    });
+    main.querySelectorAll("[data-artist-info]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openArtistInfo(el.dataset.artistInfo, { tab: "explore", reopenStage: false });
+      });
     });
   }
 
@@ -928,6 +1424,14 @@
                 </svg>
                 <span>Similar Mix</span>
               </button>
+              <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="16" x2="12" y2="12"></line>
+                  <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                </svg>
+                <span>More Info</span>
+              </button>
             </div>
           `;
           })() : ""}
@@ -999,6 +1503,11 @@
         invoke("search_and_play", { query: `${artist} similar bands official audio`, label: `Similar to ${artist}` });
       }
     });
+    $("np-artist-info")?.addEventListener("click", () => {
+      if (t) {
+        openArtistInfo(cleanArtist(t.artist) || t.title, { tab: "nowplaying", reopenStage: false });
+      }
+    });
     $("np-reauth-comments")?.addEventListener("click", () => {
       commentsCache = {};
       invoke("start_google_signin");
@@ -1011,6 +1520,214 @@
     });
     main.querySelectorAll("[data-idx]").forEach((row) => {
       row.addEventListener("click", () => invoke("select_track", { idx: Number(row.dataset.idx) }));
+    });
+  }
+
+  function openArtistInfo(name, returnCtx = null) {
+    const clean = cleanArtist(name || "");
+    if (!clean) return;
+    if (returnCtx) {
+      artistInfoReturn = {
+        tab: returnCtx.tab && returnCtx.tab !== "artist-info" ? returnCtx.tab : "stats",
+        reopenStage: !!returnCtx.reopenStage
+      };
+    } else if (activeTab !== "artist-info") {
+      artistInfoReturn = { tab: activeTab, reopenStage: false };
+    }
+    artistInfoName = clean;
+    if (stageOpen) {
+      closeLyricsStage();
+    }
+    activeTab = "artist-info";
+    renderAll();
+    ensureArtistInfoLoaded(clean);
+  }
+
+  function closeArtistInfo() {
+    const ret = artistInfoReturn || { tab: "stats", reopenStage: false };
+    activeTab = ret.tab && ret.tab !== "artist-info" ? ret.tab : "stats";
+    renderAll();
+    if (ret.reopenStage) {
+      openLyricsStage();
+    }
+  }
+
+  async function ensureArtistInfoLoaded(name) {
+    const key = name.toLowerCase();
+    if (artistInfoCache[key] && !artistInfoCache[key].error) return;
+    artistInfoCache[key] = { loading: true, data: null, error: null };
+    if (activeTab === "artist-info" && artistInfoName.toLowerCase() === key) {
+      renderArtistInfo();
+    }
+    try {
+      const data = await invoke("get_artist_info", { artistName: name });
+      artistInfoCache[key] = { loading: false, data: data || null, error: null };
+    } catch (err) {
+      artistInfoCache[key] = { loading: false, data: null, error: String(err) };
+    }
+    if (activeTab === "artist-info" && artistInfoName.toLowerCase() === key) {
+      renderArtistInfo();
+    }
+  }
+
+  function renderArtistInfo() {
+    const main = $("main-view");
+    const name = artistInfoName || cleanArtist(currentTrack()?.artist || "");
+    if (!name) {
+      closeArtistInfo();
+      return;
+    }
+    const key = name.toLowerCase();
+    const entry = artistInfoCache[key];
+    const info = entry?.data;
+    const isLoading = !entry || entry.loading;
+
+    // Gather personal listening stats for this artist from local scrobbles
+    const artistScrobbles = (state.scrobbles || []).filter(
+      (s) => cleanArtist(s.artist || "").toLowerCase() === key
+    );
+    const trackCounts = new Map();
+    for (const s of artistScrobbles) {
+      const tk = (s.title || "").trim();
+      if (!tk) continue;
+      const cur = trackCounts.get(tk.toLowerCase()) || {
+        title: tk,
+        thumb: s.thumbnail_url || "",
+        count: 0,
+        lastTs: 0
+      };
+      cur.count += 1;
+      cur.lastTs = Math.max(cur.lastTs, s.timestamp || 0);
+      if (!cur.thumb && s.thumbnail_url) cur.thumb = s.thumbnail_url;
+      trackCounts.set(tk.toLowerCase(), cur);
+    }
+    const topArtistTracks = [...trackCounts.values()].sort((a, b) => b.count - a.count).slice(0, 6);
+
+    // Fallback portrait from subscribed artists, tracks, or scrobbles if Wikipedia has no image
+    const localThumb =
+      info?.image_url ||
+      (state.subscribed_artists || []).find((a) => cleanArtist(a.name).toLowerCase() === key)?.thumbnail_url ||
+      (state.tracks || []).find((t) => cleanArtist(t.artist).toLowerCase() === key)?.thumbnail_url ||
+      topArtistTracks[0]?.thumb ||
+      "";
+
+    const backLabel = artistInfoReturn.reopenStage
+      ? "Back to Lyrics Stage"
+      : artistInfoReturn.tab === "stats"
+        ? "Back to Stats"
+        : artistInfoReturn.tab === "explore"
+          ? "Back to Explore"
+          : artistInfoReturn.tab === "nowplaying"
+            ? "Back to Now Playing"
+            : "Back";
+
+    const bioParagraphs = (info?.full_extract || info?.summary || "")
+      .split(/\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .slice(0, 5);
+
+    const genres = info?.genres || [];
+    const peers = [...new Set([...(info?.affiliated_artists || []), ...(info?.related_artists || [])])].slice(0, 12);
+
+    main.innerHTML = `
+      <div class="artist-info-page">
+        <div class="artist-info-nav">
+          <button type="button" class="artist-back-btn" id="btn-artist-back">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            <span>${esc(backLabel)}</span>
+          </button>
+          <span class="artist-source-note">${isLoading ? "Looking up Wikipedia & MusicBrainz..." : `Source: ${esc(info?.source_label || "FREQ Library")}`}</span>
+        </div>
+
+        <div class="panel-box artist-info-hero">
+          <div class="artist-info-portrait">
+            ${artHtml(localThumb, name, false)}
+          </div>
+          <div class="artist-info-meta">
+            <div class="shelf-kicker">ABOUT THE ARTIST</div>
+            <h1 class="artist-info-name">${esc(info?.name || name)}</h1>
+            ${info?.disambiguation ? `<div class="artist-info-tagline">${esc(info.disambiguation)}</div>` : ""}
+            <div class="artist-facts-row">
+              ${info?.artist_type ? `<span>Type: <strong>${esc(info.artist_type)}</strong></span>` : ""}
+              ${info?.country ? `<span>Origin: <strong>${esc(info.country)}</strong></span>` : ""}
+              ${info?.active_years ? `<span>Active: <strong>${esc(info.active_years)}</strong></span>` : ""}
+              <span>Your Plays: <strong>${artistScrobbles.length}</strong></span>
+            </div>
+            ${genres.length ? `<div class="artist-genre-line">${esc(genres.slice(0, 5).join(" · "))}</div>` : ""}
+            <div class="artist-info-actions">
+              <button type="button" class="btn-primary" id="btn-ai-play">Play Top Tracks</button>
+              <button type="button" class="btn-secondary" id="btn-ai-radio">Start Vibe Radio</button>
+              ${info?.wikipedia_url ? `<a class="btn-secondary" href="${esc(info.wikipedia_url)}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>` : ""}
+            </div>
+          </div>
+        </div>
+
+        <div class="artist-info-grid">
+          <div class="panel-box">
+            <div class="shelf-kicker">BIOGRAPHY</div>
+            <h3 style="margin-top:2px">Background &amp; Overview</h3>
+            ${isLoading
+              ? `<p style="color:var(--text-muted);margin-top:12px;font-size:13.5px">Fetching artist biography from Wikipedia &amp; MusicBrainz...</p>`
+              : bioParagraphs.length
+                ? `<div class="artist-bio-paragraphs">${bioParagraphs.map((p) => `<p>${esc(p)}</p>`).join("")}</div>`
+                : `<p style="color:var(--text-muted);margin-top:12px;font-size:13.5px">No Wikipedia biography was found for "${esc(name)}" yet. You can still explore your listening history or launch a Vibe Radio station above.</p>`}
+            ${peers.length ? `
+              <div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border)">
+                <div class="shelf-kicker">SCENE &amp; AFFILIATED PEERS</div>
+                <h3 style="margin-top:2px">Related Artists</h3>
+                <div class="artist-peers-list">
+                  ${peers.map((p) => `<button type="button" class="artist-peer-btn" data-peer-artist="${esc(p)}">${esc(p)}</button>`).join("")}
+                </div>
+              </div>
+            ` : ""}
+          </div>
+
+          <div class="panel-box">
+            <div class="shelf-kicker">YOUR LISTENING HISTORY</div>
+            <h3 style="margin-top:2px">In Your Library</h3>
+            <div class="artist-stat-metrics">
+              <div class="artist-stat-box">
+                <div class="artist-stat-val">${artistScrobbles.length}</div>
+                <div class="artist-stat-lbl">Total Plays</div>
+              </div>
+              <div class="artist-stat-box">
+                <div class="artist-stat-val">${trackCounts.size}</div>
+                <div class="artist-stat-lbl">Unique Songs</div>
+              </div>
+            </div>
+            ${topArtistTracks.length ? `
+              <div class="track-list">
+                ${topArtistTracks.map((tr) => `
+                  <div class="track-row" data-ai-track-q="${esc(`${name} ${tr.title} official audio`)}" data-ai-track-lbl="${esc(`${name} — ${tr.title}`)}">
+                    <div class="track-thumb">${artHtml(tr.thumb || localThumb, tr.title, false)}</div>
+                    <div class="track-info">
+                      <div class="track-title">${esc(tr.title)}</div>
+                      <div class="track-sub">${tr.count} ${tr.count === 1 ? "play" : "plays"}</div>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            ` : `<p style="color:var(--text-muted);font-size:13px">No recorded plays for ${esc(name)} yet. Listen for 30+ seconds to track your favorites.</p>`}
+          </div>
+        </div>
+      </div>
+    `;
+
+    $("btn-artist-back")?.addEventListener("click", () => closeArtistInfo());
+    $("btn-ai-play")?.addEventListener("click", () => {
+      invoke("search_and_play", { query: `${name} official audio`, label: `Artist Mix: ${name}` });
+    });
+    $("btn-ai-radio")?.addEventListener("click", () => {
+      invoke("search_and_play", { query: `${name} similar artists official audio`, label: `Vibe Radio: ${name}` });
+    });
+    main.querySelectorAll("[data-peer-artist]").forEach((btn) => {
+      btn.addEventListener("click", () => openArtistInfo(btn.dataset.peerArtist));
+    });
+    main.querySelectorAll("[data-ai-track-q]").forEach((row) => {
+      row.addEventListener("click", () => {
+        invoke("search_and_play", { query: row.dataset.aiTrackQ, label: row.dataset.aiTrackLbl });
+      });
     });
   }
 
@@ -1037,6 +1754,10 @@
     const topSongs = [...songMap.values()].sort((a, b) => b.count - a.count).slice(0, 10);
     const topArtists = [...artistMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
     const topGenres = [...genreMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+
+    const achMetrics = computeAchievementMetrics();
+    const unlockedMap = getMergedUnlockedAchievements();
+    const unlockedCount = ACHIEVEMENTS_CATALOG.filter((a) => !!unlockedMap[a.id]).length;
 
     main.innerHTML = `
       <div class="shelf-header">
@@ -1070,11 +1791,12 @@
           <h3 style="margin-bottom:10px">Top Artists</h3>
           <div class="track-list">
             ${topArtists.map(([a, c]) => `
-              <div class="track-row" data-q="${esc(`${a} official audio`)}" data-label="${esc(`Artist Mix: ${a}`)}">
+              <div class="track-row stats-artist-row" data-stats-artist="${esc(cleanArtist(a))}" title="View artist info for ${esc(cleanArtist(a))}">
                 <div class="track-info">
-                  <div class="track-title">${esc(a)}</div>
-                  <div class="track-sub">${c} plays</div>
+                  <div class="track-title">${esc(cleanArtist(a))}</div>
+                  <div class="track-sub">${c} ${c === 1 ? "play" : "plays"}</div>
                 </div>
+                <span class="stats-artist-cta">Artist Info →</span>
               </div>
             `).join("") || `<p style="color:var(--text-muted)">No artist data yet.</p>`}
           </div>
@@ -1093,6 +1815,46 @@
           </div>
         </div>
       </div>
+
+      <section class="panel-box achievements-section" id="stats-achievements-shelf">
+        <div class="ach-header-row">
+          <div>
+            <div class="shelf-kicker">MILESTONES &amp; BADGES</div>
+            <h2 class="shelf-title sm" style="margin-top:2px">Achievements</h2>
+          </div>
+          <span class="ach-summary-meta">${unlockedCount} of ${ACHIEVEMENTS_CATALOG.length} unlocked</span>
+        </div>
+        <div class="ach-grid">
+          ${ACHIEVEMENTS_CATALOG.map((ach) => {
+            const unlockedTs = unlockedMap[ach.id];
+            const isUnlocked = !!unlockedTs;
+            const currentVal = Math.min(ach.target, ach.measure(achMetrics));
+            const pct = Math.min(100, Math.round((currentVal / Math.max(1, ach.target)) * 100));
+            const displayDesc = ach.secret && !isUnlocked ? "Secret winter discovery — explore the alpine backdrop." : ach.desc;
+            const statusText = isUnlocked
+              ? new Date(unlockedTs * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+              : `${pct}%`;
+            return `
+              <div class="ach-card ${isUnlocked ? "unlocked" : "locked"}">
+                <div class="ach-icon" aria-hidden="true">${esc(isUnlocked || !ach.secret ? ach.icon : "?")}</div>
+                <div class="ach-card-body">
+                  <div class="ach-card-top">
+                    <div class="ach-card-title">${esc(ach.title)}</div>
+                    <span class="ach-status-tag">${esc(isUnlocked ? `✓ ${statusText}` : statusText)}</span>
+                  </div>
+                  <div class="ach-card-desc">${esc(displayDesc)}</div>
+                  <div class="ach-progress-row">
+                    <div class="ach-progress-track">
+                      <div class="ach-progress-fill" style="width:${isUnlocked ? 100 : pct}%"></div>
+                    </div>
+                    <span class="ach-progress-label">${isUnlocked ? ach.target : currentVal}/${ach.target}</span>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </section>
     `;
     main.querySelectorAll("[data-int]").forEach((btn) => {
       btn.addEventListener("click", () => { statsInterval = btn.dataset.int; renderStats(); });
@@ -1100,127 +1862,301 @@
     main.querySelectorAll("[data-q]").forEach((el) => {
       el.addEventListener("click", () => invoke("search_and_play", { query: el.dataset.q, label: el.dataset.label }));
     });
+    main.querySelectorAll("[data-stats-artist]").forEach((el) => {
+      el.addEventListener("click", () => openArtistInfo(el.dataset.statsArtist, { tab: "stats", reopenStage: false }));
+    });
   }
 
   function renderSettings() {
+    ensureFontCatalogLoaded();
     const main = $("main-view");
+    const activeTheme = state.theme_mode || "Ambient";
+    const activeThemeObj = THEMES_CATALOG.find((t) => t.id === activeTheme) || THEMES_CATALOG[1];
+    const activeFont = (state.ui_font || "").trim();
+    const curT = currentTrack();
+    const sampleTitle = curT?.title || "Midnight Telemetry";
+    const sampleArtist = curT?.artist || "Sable Coast";
+
+    const renderFontButtons = (query) => {
+      const q = (query || "").trim().toLowerCase();
+      const filtered = q
+        ? DESKTOP_FONTS.filter((f) => f.name.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))
+        : DESKTOP_FONTS;
+      if (!filtered.length) {
+        return `<div style="grid-column:1/-1;padding:16px;text-align:center;font-size:12.5px;color:var(--text-muted)">No matching fonts in the 25-font desktop collection.</div>`;
+      }
+      return filtered.map((f) => {
+        const isSelected = activeFont.toLowerCase() === f.name.toLowerCase();
+        return `
+          <button
+            class="font-option-btn ${isSelected ? "active" : ""}"
+            data-font-choice="${esc(f.name)}"
+            style="font-family:${esc(fontCssStack(f.name))}"
+            title="Preview and apply ${esc(f.name)} across FREQ"
+          >
+            <span class="font-option-name">${esc(f.name)}</span>
+            <span class="font-option-cat">${esc(f.category)}</span>
+          </button>
+        `;
+      }).join("");
+    };
+
     main.innerHTML = `
       <div class="shelf-header">
         <div>
-          <div class="shelf-kicker">PREFERENCES &amp; DIAGNOSTICS</div>
+          <div class="shelf-kicker">PREFERENCES &amp; APPEARANCE</div>
           <h1 class="shelf-title">Settings</h1>
         </div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:20px;max-width:600px">
+
+      <div class="settings-page">
+        <!-- 1. APPEARANCE, THEMES & UNIVERSAL TYPOGRAPHY -->
         <div class="panel-box">
-          <h3 style="margin-bottom:14px">Themes &amp; Stage Appearance</h3>
-          <div style="margin-bottom:18px">
-            <strong>Theme Mode</strong>
-            <div class="chip-row">
-              ${[
-                { id: "Ambient", label: "FREQ Dark" },
-                { id: "FreqStudio", label: "FREQ Studio" },
-                { id: "WinterSnow", label: "Winter Snow ❄" },
-                { id: "Oled", label: "FREQ OLED" },
-                { id: "Light", label: "Studio Light" },
-                { id: "Spotify", label: "Spotify Skin" },
-                { id: "AppleMusic", label: "Apple Music Skin" }
-              ].map((m) =>
-                `<button class="mood-chip ${state.theme_mode === m.id ? "active" : ""}" data-set-theme="${m.id}">${m.label}</button>`
-              ).join("")}
+          <div class="settings-section-head">
+            <h3>Appearance &amp; Typography</h3>
+            <span class="settings-section-meta">${esc(activeThemeObj.label)} · ${activeFont ? esc(activeFont) : "Theme Default Font"}</span>
+          </div>
+
+          <div class="settings-sublabel">
+            <span>Theme (A–Z)</span>
+            <span class="settings-subnote">7 distinct visual themes</span>
+          </div>
+          <div class="theme-swatch-grid">
+            ${THEMES_CATALOG.map((m) => `
+              <button class="theme-swatch-card ${activeTheme === m.id ? "active" : ""}" data-set-theme="${m.id}">
+                <div class="theme-swatch-bar" aria-hidden="true">
+                  <span class="theme-swatch-chip" style="background:${m.swatches[0]}"></span>
+                  <span class="theme-swatch-chip" style="background:${m.swatches[1]}"></span>
+                  <span class="theme-swatch-chip accent" style="background:${m.swatches[2]}"></span>
+                </div>
+                <span class="theme-swatch-name">${m.label}</span>
+                <span class="theme-swatch-mood">${m.mood}</span>
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="settings-divider"></div>
+
+          <div class="settings-sublabel">
+            <span>Universal App Font</span>
+            <span class="settings-subnote">Hover any font to preview · Click to apply everywhere</span>
+          </div>
+          <div class="font-studio-layout">
+            <div class="font-preview-stage" id="font-preview-stage" style="${activeFont ? `font-family:${esc(fontCssStack(activeFont))}` : ""}">
+              <div>
+                <div class="font-preview-kicker">
+                  <span id="font-preview-name">${activeFont ? esc(activeFont) : `${esc(activeThemeObj.label)} Default`}</span>
+                  <span id="font-preview-badge">${activeFont ? "Applied" : "Theme Default"}</span>
+                </div>
+                <div class="font-preview-sample-title">${esc(sampleTitle)}</div>
+                <div class="font-preview-sample-sub">${esc(sampleArtist)} · Quick Picks &amp; Live Lyrics</div>
+                <div class="font-preview-sample-row">
+                  <span>Aa Bb Cc · The quick brown fox jumps over 0123456789</span>
+                  <span class="font-preview-sample-num">3:42</span>
+                </div>
+              </div>
+              <div class="font-preview-controls">
+                <button id="settings-font-default" class="btn-secondary" style="height:32px;font-size:12px" ${!activeFont ? "disabled" : ""}>Use Theme Default</button>
+                <span style="font-size:11.5px;color:var(--text-muted)">25 desktop fonts via Google Fonts</span>
+              </div>
+            </div>
+
+            <div class="font-picker-col">
+              <input
+                type="text"
+                id="settings-font-filter"
+                class="font-filter-input"
+                placeholder="Filter 25 fonts by name or style (Sans, Serif, Display, Mono)..."
+                value="${esc(fontFilterQuery)}"
+                autocomplete="off"
+              />
+              <div class="font-list-grid" id="settings-font-list">
+                ${renderFontButtons(fontFilterQuery)}
+              </div>
             </div>
           </div>
-          <div style="margin-bottom:18px">
-            <strong>Lyrics Stage Backdrop</strong>
-            <div class="chip-row">
+
+          <div class="settings-divider"></div>
+
+          <div class="settings-sublabel">
+            <span>Lyrics Stage</span>
+            <span class="settings-subnote">Backdrop, glow &amp; lyric scale</span>
+          </div>
+          <div class="settings-stage-grid">
+            <div class="chip-row" style="margin:0">
               ${["Blur", "Pulse", "Minimal"].map((e) =>
                 `<button class="mood-chip ${state.stage_effect === e ? "active" : ""}" data-set-effect="${e}">${e}</button>`
               ).join("")}
             </div>
-          </div>
-          <div style="margin-bottom:18px">
-            <label style="display:flex;align-items:center;gap:10px;cursor:pointer">
+            <div class="settings-slider-wrap">
+              <div class="settings-slider-label">
+                <span>Lyric Font Size</span>
+                <strong id="lbl-fs">${Math.round(state.lyric_font_size)}px</strong>
+              </div>
+              <input type="range" id="rng-fs" min="18" max="42" step="1" value="${state.lyric_font_size}" style="width:100%" />
+            </div>
+            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;white-space:nowrap">
               <input type="checkbox" id="chk-glow" ${state.lyric_glow ? "checked" : ""} />
-              <span>Enable Subtle Lyric Glow</span>
+              <span>Subtle Lyric Glow</span>
             </label>
           </div>
-          <div>
-            <label>Lyric Font Size: <strong id="lbl-fs">${Math.round(state.lyric_font_size)}px</strong></label>
-            <input type="range" id="rng-fs" min="18" max="42" step="1" value="${state.lyric_font_size}" style="width:100%;margin-top:6px" />
-          </div>
         </div>
 
-        <div class="panel-box">
-          <h3 style="margin-bottom:8px">Platform Launcher</h3>
-          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">
-            Choose whether FREQ remembers your streaming platform on startup or opens the platform launcher.
-          </p>
-          <label style="display:flex;align-items:center;gap:10px;margin-bottom:12px;cursor:pointer">
-            <input type="checkbox" id="settings-remember-plat" ${state.remember_platform ? "checked" : ""} />
-            <span>Remember my platform choice on startup</span>
-          </label>
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <button id="settings-open-launcher" class="btn-secondary">Open Platform Launcher</button>
-            <button id="settings-tune-buffet" class="btn-secondary">Tune My Music Buffet</button>
-          </div>
-        </div>
-
-        <div class="panel-box">
-          <h3 style="margin-bottom:8px">Updates (GitHub Releases)</h3>
-          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">
-            Current version: <strong>v${esc(state.version)}</strong>. ${esc(state.update_info?.status_note || "Checks supermassive1/FREQ releases automatically.")}
-          </p>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <button id="settings-check-updates" class="btn-secondary">Check for Updates</button>
-            <button id="settings-view-changelog" class="btn-secondary">View What's New</button>
-            ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary">Update to v${esc(state.update_info.latest_version)} &amp; Relaunch</button>` : ""}
-          </div>
-        </div>
-
-        <div class="panel-box">
-          <h3 style="margin-bottom:8px">Playlist Import &amp; Transfer</h3>
-          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">
-            Import playlists from Spotify, Apple Music, or your Last.fm profile and save them directly to your connected YouTube Google account.
-          </p>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <button id="settings-import-csv" class="btn-primary">Import CSV &amp; Analyze Taste</button>
-            <button id="settings-import-spotify" class="btn-secondary">Spotify URL</button>
-            <button id="settings-import-apple" class="btn-secondary">Apple Music URL</button>
-            <button id="settings-import-lastfm" class="btn-secondary">Last.fm Profile</button>
-          </div>
-          ${(state.pending_import_batches || []).length ? `
-            <div class="batch-queue-box">
-              <div style="font-size:12.5px;font-weight:600;margin-bottom:6px">Silent Background Batch Queue (YouTube Limit Pacing)</div>
-              ${state.pending_import_batches.map((b) => `
-                <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px">
-                  • <strong style="color:var(--text)">${esc(b.playlist_title)}</strong>: ${b.completed_tracks} / ${b.total_tracks} added (${b.remaining_tracks.length} remaining silently${b.priority_focus ? ` • Started with ${esc(b.priority_focus)}` : ""})
-                </div>
-              `).join("")}
-              <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-                <button id="settings-run-batch-now" class="btn-secondary" style="height:30px;font-size:12px">Run Next Batch Now</button>
-                <button id="settings-clear-batches" class="btn-secondary" style="height:30px;font-size:12px">Cancel Queue</button>
+        <!-- 2. BALANCED TWO-COLUMN UTILITY SECTIONS -->
+        <div class="settings-grid-two">
+          <div class="settings-col">
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>YouTube Music Library &amp; Account</h3>
+              </div>
+              <p class="settings-desc">
+                FREQ automatically syncs your playlists, liked tracks, and subscribed artists on startup. Trigger a manual sync anytime after editing playlists on another device.
+              </p>
+              <div class="settings-actions">
+                <button id="settings-sync-library" class="btn-primary">${state.signed_in ? "Sync Library Now" : "Sign In to Sync Library"}</button>
+                <button id="settings-open-account" class="btn-secondary">Manage Google Account</button>
               </div>
             </div>
-          ` : ""}
-        </div>
 
-        <div class="panel-box">
-          <h3 style="margin-bottom:8px">Diagnostics &amp; Logs</h3>
-          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">
-            Toggle verbose player &amp; engine logging or open the logs folder in File Explorer.
-          </p>
-          <div style="display:flex;align-items:center;gap:10px">
-            <button id="settings-log-toggle" class="${state.debug_logging ? "btn-primary" : "btn-secondary"}">
-              ${state.debug_logging ? "Debug Logging: ON" : "Debug Logging: OFF"}
-            </button>
-            <button id="settings-open-logs" class="btn-secondary">Open Logs Folder</button>
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Playlist Import &amp; Transfer</h3>
+              </div>
+              <p class="settings-desc">
+                Import playlists from Spotify, Apple Music, CSV files, or Last.fm and save them directly to your connected YouTube account.
+              </p>
+              <div class="settings-actions">
+                <button id="settings-import-csv" class="btn-primary">Import CSV &amp; Analyze Taste</button>
+                <button id="settings-import-spotify" class="btn-secondary">Spotify URL</button>
+                <button id="settings-import-apple" class="btn-secondary">Apple Music URL</button>
+                <button id="settings-import-lastfm" class="btn-secondary">Last.fm Profile</button>
+              </div>
+              ${(state.pending_import_batches || []).length ? `
+                <div class="batch-queue-box">
+                  <div style="font-size:12.5px;font-weight:600;margin-bottom:6px">Silent Background Batch Queue (YouTube Limit Pacing)</div>
+                  ${state.pending_import_batches.map((b) => `
+                    <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px">
+                      • <strong style="color:var(--text)">${esc(b.playlist_title)}</strong>: ${b.completed_tracks} / ${b.total_tracks} added (${b.remaining_tracks.length} remaining silently${b.priority_focus ? ` • Started with ${esc(b.priority_focus)}` : ""})
+                    </div>
+                  `).join("")}
+                  <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+                    <button id="settings-run-batch-now" class="btn-secondary" style="height:30px;font-size:12px">Run Next Batch Now</button>
+                    <button id="settings-clear-batches" class="btn-secondary" style="height:30px;font-size:12px">Cancel Queue</button>
+                  </div>
+                </div>
+              ` : ""}
+            </div>
+          </div>
+
+          <div class="settings-col">
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Startup &amp; Discovery</h3>
+              </div>
+              <p class="settings-desc">
+                Choose whether FREQ remembers your streaming platform on launch or refine the taste seeds used to shape your discovery shelves.
+              </p>
+              <label style="display:flex;align-items:center;gap:10px;margin-bottom:14px;cursor:pointer">
+                <input type="checkbox" id="settings-remember-plat" ${state.remember_platform ? "checked" : ""} />
+                <span>Remember my platform choice on startup</span>
+              </label>
+              <div class="settings-actions">
+                <button id="settings-open-launcher" class="btn-secondary">Open Platform Launcher</button>
+                <button id="settings-tune-buffet" class="btn-secondary">Tune My Music Buffet</button>
+              </div>
+            </div>
+
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Updates &amp; Diagnostics</h3>
+                <span class="settings-section-meta" style="font-variant-numeric:tabular-nums">v${esc(state.version)}</span>
+              </div>
+              <p class="settings-desc">
+                ${esc(state.update_info?.status_note || "Checks supermassive1/FREQ GitHub releases automatically.")}
+              </p>
+              <div class="settings-actions">
+                <button id="settings-check-updates" class="btn-secondary">Check for Updates</button>
+                <button id="settings-view-changelog" class="btn-secondary">View What's New</button>
+                ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary">Update to v${esc(state.update_info.latest_version)} &amp; Relaunch</button>` : ""}
+              </div>
+
+              <div class="settings-divider"></div>
+
+              <p class="settings-desc" style="margin-bottom:10px">
+                Toggle verbose player &amp; engine logging or inspect the local logs folder.
+              </p>
+              <div class="settings-actions">
+                <button id="settings-log-toggle" class="${state.debug_logging ? "btn-primary" : "btn-secondary"}">
+                  ${state.debug_logging ? "Debug Logging: ON" : "Debug Logging: OFF"}
+                </button>
+                <button id="settings-open-logs" class="btn-secondary">Open Logs Folder</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
     `;
+
+    // Wire Theme Swatches
     main.querySelectorAll("[data-set-theme]").forEach((b) => {
       b.addEventListener("click", () => invoke("update_settings", { patch: { theme_mode: b.dataset.setTheme } }));
     });
+
+    // Wire Universal 25-Font Live Previewer
+    const previewStage = $("font-preview-stage");
+    const previewName = $("font-preview-name");
+    const previewBadge = $("font-preview-badge");
+    const updateFontPreview = (fontName, isPreviewOnly) => {
+      if (!previewStage) return;
+      if (!fontName) {
+        previewStage.style.fontFamily = "";
+        if (previewName) previewName.textContent = `${activeThemeObj.label} Default`;
+        if (previewBadge) previewBadge.textContent = "Theme Default";
+        return;
+      }
+      ensureFontLoaded(fontName);
+      previewStage.style.fontFamily = fontCssStack(fontName);
+      if (previewName) previewName.textContent = fontName;
+      if (previewBadge) {
+        previewBadge.textContent = !isPreviewOnly || activeFont.toLowerCase() === fontName.toLowerCase()
+          ? "Applied"
+          : "Live Preview";
+      }
+    };
+
+    const bindFontButtons = () => {
+      const listEl = $("settings-font-list");
+      if (!listEl) return;
+      listEl.querySelectorAll("[data-font-choice]").forEach((btn) => {
+        const fname = btn.dataset.fontChoice;
+        btn.addEventListener("mouseenter", () => updateFontPreview(fname, true));
+        btn.addEventListener("focus", () => updateFontPreview(fname, true));
+        btn.addEventListener("click", () => {
+          applyUniversalFont(fname);
+          invoke("update_settings", { patch: { ui_font: fname } });
+          showToast(`Font set to ${fname}`, false);
+        });
+      });
+      listEl.onmouseleave = () => updateFontPreview(activeFont, false);
+    };
+    bindFontButtons();
+
+    $("settings-font-filter")?.addEventListener("input", (e) => {
+      fontFilterQuery = e.target.value || "";
+      const listEl = $("settings-font-list");
+      if (listEl) {
+        listEl.innerHTML = renderFontButtons(fontFilterQuery);
+        bindFontButtons();
+      }
+    });
+
+    $("settings-font-default")?.addEventListener("click", () => {
+      applyUniversalFont("");
+      invoke("update_settings", { patch: { ui_font: "" } });
+      showToast("Using theme default font", false);
+    });
+
+    // Wire Lyrics Stage controls
     main.querySelectorAll("[data-set-effect]").forEach((b) => {
       b.addEventListener("click", () => invoke("update_settings", { patch: { stage_effect: b.dataset.setEffect } }));
     });
@@ -1229,6 +2165,17 @@
       $("lbl-fs").textContent = `${e.target.value}px`;
       invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
     });
+
+    // Wire Library, Import, Startup, Updates & Diagnostics
+    $("settings-sync-library")?.addEventListener("click", () => {
+      if (state?.signed_in) {
+        invoke("bootstrap_profile");
+        showToast("Syncing your YouTube Music library...", false);
+      } else {
+        openAccountModal();
+      }
+    });
+    $("settings-open-account")?.addEventListener("click", () => openAccountModal());
     $("settings-import-csv")?.addEventListener("click", () => openPlaylistImportModal("Csv"));
     $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
     $("settings-import-apple")?.addEventListener("click", () => openPlaylistImportModal("AppleMusic"));
@@ -1265,6 +2212,9 @@
     $("lyrics-stage").classList.remove("hidden");
     renderLyricsStage();
     renderTransport();
+    if (invoke) {
+      invoke("record_ui_milestone", { kind: "lyrics_stage" }).catch(() => {});
+    }
   }
 
   function closeLyricsStage() {
@@ -1289,6 +2239,12 @@
     $("stage-art").innerHTML = artHtml(t.thumbnail_url, t.title, false);
     $("stage-title").textContent = t.title;
     $("stage-sub").textContent = formatTrackSub(t);
+    const stageMoreBtn = $("stage-more-info");
+    if (stageMoreBtn) {
+      const artistName = cleanArtist(t.artist) || t.title;
+      stageMoreBtn.textContent = "More Info";
+      stageMoreBtn.onclick = () => openArtistInfo(artistName, { tab: activeTab === "artist-info" ? artistInfoReturn.tab : activeTab, reopenStage: true });
+    }
 
     const lines = state.lyrics?.lines || [];
     const listEl = $("stage-lyrics-list");
@@ -1424,15 +2380,7 @@
         <div style="margin-bottom:12px">
           <div style="font-size:12px;color:var(--text-muted)">App Skin</div>
           <div class="chip-row" style="margin-top:6px">
-            ${[
-              { id: "Ambient", label: "FREQ Dark" },
-              { id: "FreqStudio", label: "FREQ Studio" },
-              { id: "WinterSnow", label: "Winter Snow ❄" },
-              { id: "Oled", label: "OLED" },
-              { id: "Light", label: "Light" },
-              { id: "Spotify", label: "Spotify" },
-              { id: "AppleMusic", label: "Apple Music" }
-            ].map((m) => `<button class="pill-btn ${state.theme_mode === m.id ? "active" : ""}" data-st-theme="${m.id}">${m.label}</button>`).join("")}
+            ${THEMES_CATALOG.map((m) => `<button class="pill-btn ${state.theme_mode === m.id ? "active" : ""}" data-st-theme="${m.id}">${m.label}</button>`).join("")}
           </div>
         </div>
         <div style="margin-bottom:10px">
@@ -2000,8 +2948,12 @@
           <strong>1. YouTube Music Library (Google OAuth)</strong>
           <span style="color:${state.signed_in ? "var(--green)" : "var(--text-muted)"};font-weight:600">${state.signed_in ? "Connected" : "Not connected"}</span>
         </div>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Syncs your playlists, liked music, subscribed artists, and Home shelves.</p>
-        <div style="display:flex;gap:8px">
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Syncs your playlists, liked music, subscribed artists, and Home shelves. Google groups playlist &amp; like editing under its generic "Manage your YouTube account" wording—FREQ never posts comments or deletes videos.</p>
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:12px;cursor:pointer;line-height:1.4">
+          <input type="checkbox" id="m-oauth-readonly" style="margin-top:2px" />
+          <span><strong>Read-Only Mode</strong> <span style="color:var(--text-muted)">(View-only access — syncs your library without write permissions; disables creating/renaming playlists or liking tracks from FREQ)</span></span>
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button id="m-oauth" class="btn-primary">${state.signed_in ? "Reconnect Google OAuth" : "Sign in with Google"}</button>
           ${state.signed_in ? `<button id="m-signout" class="btn-secondary">Sign Out</button>` : ""}
         </div>
@@ -2024,7 +2976,10 @@
       </div>
     `;
     $("modal-backdrop").classList.remove("hidden");
-    $("m-oauth").onclick = () => invoke("start_google_signin");
+    $("m-oauth").onclick = () => {
+      const readOnly = !!$("m-oauth-readonly")?.checked;
+      invoke("start_google_signin", { readOnly });
+    };
     $("m-signout")?.addEventListener("click", () => invoke("sign_out_google"));
     $("m-sess").onclick = () => invoke("open_session_login");
     $("m-sess-done").onclick = () => invoke("close_session_login");
@@ -2248,10 +3203,15 @@
     else if (activeTab === "explore") renderExplore();
     else if (activeTab === "nowplaying") renderNowPlaying();
     else if (activeTab === "stats") renderStats();
+    else if (activeTab === "artist-info") renderArtistInfo();
     else if (activeTab === "settings") renderSettings();
   }
 
   function renderAll() {
+    if (state) {
+      evaluateAchievements(!achievementsBootstrapped);
+      achievementsBootstrapped = true;
+    }
     renderUpdateBanner();
     renderTopAndSidebar();
     renderTransport();
@@ -2271,7 +3231,6 @@
       setTimeout(() => $("btn-refresh").classList.remove("spinning"), 900);
     };
     $("btn-account").onclick = () => openAccountModal();
-    $("btn-sync-sidebar").onclick = () => state?.signed_in ? invoke("bootstrap_profile") : openAccountModal();
 
     $("btn-save-taste").onclick = () => {
       const chosen = [];
@@ -2517,6 +3476,14 @@
         hidePlaylistContextMenu();
         if (!$("modal-backdrop").classList.contains("hidden")) $("modal-backdrop").classList.add("hidden");
         else if (stageOpen) closeLyricsStage();
+        else if (activeTab === "artist-info") closeArtistInfo();
+      }
+    });
+
+    // Track Winter Snow mountain cabin secret interaction for the Alpine Signal achievement
+    window.addEventListener("freq-cabin-clicked", () => {
+      if (invoke) {
+        invoke("record_ui_milestone", { kind: "cabin_visit" }).catch(() => {});
       }
     });
 

@@ -4,6 +4,28 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.38] — 2026-12-26
+### Achievements, Nested Wikipedia Artist Info, Redesigned Home/Explore, 25-Font Switcher & Living Winter Snow Polish
+* **Listening Achievements & Unlock Notifications:**
+  * Added a persistent **Achievement System** with sleek unlock toast notifications for **25 songs**, **100 songs**, **1,000 songs**, and **5 created playlists**, alongside curated milestones like *First Spin*, *Vinyl Devotee (500)*, *Crate Digger*, *Scene Explorer*, *Genre Hopper*, *Heartfelt*, *Night Owl*, *Lyrics Lover*, and a hidden *Alpine Signal* easter egg—complete with live progress bars and badges on the **Stats** page.
+* **Nested Artist Info ("More Info") Page (Wikipedia + MusicBrainz):**
+  * Clicking an artist on the **Stats** page now opens a nested **About the Artist** view instead of immediately interrupting playback, keeping the left sidebar clean with a simple **← Back** return path.
+  * Pulls real multi-paragraph artist biographies, portraits, origin, active years, and genres from **Wikipedia** and **MusicBrainz** (zero API keys, zero YouTube quota), paired with your personal FREQ listening stats, clickable related artists, and quick **Play Artist Mix** / **View Channel** actions.
+  * Added **More Info** links right under the artist & track title in **Lyrics Stage**, inside **Now Playing**, on **Explore** artist/release cards, and on **Home** Quick Picks tiles.
+* **Last-36-Hours Focused Home & Full Explore Discovery Hub:**
+  * Streamlined **Home** to reflect your recent listening session (**Listen Again** and **Jump Back In · Quick Picks** prioritized around what you listened to within the **last 36 hours**, plus your playlists and subscribed channels).
+  * Moved **Discovered for You**, **Mixed for You**, **Fresh Releases**, **More from [Artist]**, **Affiliated & Listener-Matched Artists**, **Community Playlists**, **Rotation & Staples**, and **Podcasts** into the redesigned **Explore** page, with compact centered 5-card spotlight grids showing each artist's genre and personalized listening context.
+  * Moved **Sync Library Now** out of the sidebar into **Settings → YouTube Music Library & Account**.
+* **Reorganized Settings, Refreshed Core Themes & 25-Font Universal Switcher:**
+  * Reorganized **Settings** with alphabetized **A–Z theme swatch cards**, refreshed **FREQ Dark**, **FREQ Studio**, **FREQ OLED**, and **Studio Light** with distinct palettes and typefaces, and added a searchable **25-font Universal App Font** picker with live hover previews.
+* **Snowy Platform Launcher & Tightened OAuth Permissions:**
+  * Applied the living **Winter Snow** theme directly to the startup **Platform Launcher**.
+  * Removed the overly broad `youtube.force-ssl` OAuth scope completely (public comments load with zero OAuth scope and zero quota) and added an optional **Read-Only Mode (`youtube.readonly`)** in Google sign-in.
+* **3D Living "Winter Snow ❄" & Header Polish:**
+  * **Clean FREQ Wordmark, Aligned Hamburger & 20-Second Owl Jam Session:** Removed the boxed `F` badge next to `FREQ`, lowered the wordmark for full owl visibility, and lined up the hamburger button cleanly on the same baseline. When perched on `FREQ`, the snowy owl jams for **20 seconds**—lighting up and pulsing the logo while emitting floating musical notes (`♪`, `♫`, `♩`).
+  * **Calm, Steady Winter Sky & Snowfall:** Decoupled mouse cursor movement from the clouds, alpine mountain backdrop, and falling snow direction.
+  * **Clickable Cozy Cabin, Alpine Hikers & Snowman Icicle Gag:** Clicking the glowing mountain cabin summons the owl to fly the snow bunny deep into the background cabin (with extra firelight & chimney smoke) before returning safely; tiny mountain hikers periodically plant a summit flag, and falling icicles knock the snowman's hat off until he picks it back up.
+
 ## [v0.4.37] — 2026-12-26
 ### Zero-Quota Music Graph Discovery, Playlist Editing, Minimalist Now Playing & 3D Living Winter Snow
 * **Zero-Quota Music Graph Discovery Engine (MusicBrainz + ListenBrainz + Deezer):**
@@ -17,11 +39,8 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
   * Refined the **Like**, **Dislike**, **Playlist**, and **Similar Mix** controls in the Now Playing view into a sleek, compact action strip with crisp line icons, subtle hairline dividers, and active liked-state styling.
 * **Balanced Quick Picks Grid:**
   * Redesigned the Home **Quick Picks** section into a compact, balanced 8-track responsive tile grid featuring hover play overlays, `Artist · Context` subtitles, right-aligned tabular durations, and hover-revealed **Like** and **Similar Mix** icon buttons that let you save or launch a mix without interrupting playback.
-* **3D Living "Winter Snow ❄" Upgrade:**
-  * **Layered Alpine Mountain Backdrop & Distant Cozy Cabin:** Moved the winter sky, traveling moon, and sculpted snow-capped mountains onto a dedicated background canvas behind the interface so peaks never clip through album artwork or cards—complete with a distant mountain cabin glowing with warm flickering window light and a chimney smokestack billowing wind-drifted smoke.
-  * **Snowman, Winter-Bundled Bunny & Rare Owl Hangout:** A cartoon snowman stands on a deeper, cursor-sculptable snowbank resting cleanly above the bottom playback toolbar. The hopping snow bunny—wearing a knit winter beanie with both ears poking through and a matching scarf—leaps over or tumbles into the snowman. Every so often, the visiting snowy owl swoops down, scoops up the bunny, flies it to a perch on screen to sit side-by-side and hang out, and gently returns it safely to the snowbank.
-  * **Snowy Owl Cloud Poofs, Corner-Drifting Ledge Snow & Search-Bar Icicles:** Whenever the snowy owl lands or takes flight, it kicks up a soft snow-cloud poof. Ledge snow resting on cards and panels now drifts gracefully off corners as spindrift in the wind, while growing, breaking icicles are kept exclusively on the search bar for a cleaner layout.
-  * **Top-Bar Moon Phase & Local Weather:** Moved the **Moon Phase & Local Temperature** readout right beside the search bar so it stays clearly visible across every screen.
+* **3D Living "Winter Snow ❄" Foundation:**
+  * Moved the winter sky, traveling moon, and sculpted snow-capped mountains onto a dedicated background canvas behind the interface so peaks never clip through album artwork or cards—joined by the standing snowman, winter-bundled hopping bunny, snowy owl cloud poofs, corner-drifting ledge snow, search-bar icicles, and top-bar moon phase & local weather.
 
 ## [v0.4.36] — 2026-12-26
 ### Precision Lyrics Resync & Vibe-Locked Smart Radio

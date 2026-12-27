@@ -45,6 +45,21 @@
   let lastOwlPerchKey = "";
   let owlHangoutCooldown = 0;
 
+  let cabinHitRect = null;
+  let cabinBeaconTimer = 0;
+  let cabinHovered = false;
+  let forceOwlBunnyCabinVisit = false;
+
+  let musicNotes = [];
+  let nextMusicNoteAt = 0;
+  let brandJammingActive = false;
+
+  let mountainHikers = null;
+  let nextHikersAt = 8.5;
+  let summitFlag = null;
+
+  let nextSnowmanIcicleAt = 13.0;
+
   let moonProgress = 0.16; // Starts gently rising on the left-upper sky
   let lastMoonX = 0.2;
 
@@ -344,11 +359,45 @@
 
     const stageEl = document.getElementById("lyrics-stage");
     const stageVisible = !!(stageEl && !stageEl.classList.contains("hidden"));
+    const launcherEl = document.getElementById("launcher-screen");
+    const launcherVisible = !!(launcherEl && !launcherEl.classList.contains("hidden"));
 
     const mainEl = document.querySelector(".main-view");
     const mainRect = mainEl ? mainEl.getBoundingClientRect() : null;
 
-    if (!stageVisible) {
+    if (launcherVisible) {
+      // Launcher owl perches: top edge of launcher card & FREQ launcher title
+      const lInner = document.querySelector(".launcher-inner");
+      if (lInner) {
+        const lr = lInner.getBoundingClientRect();
+        if (lr.width > 180 && lr.top >= 18) {
+          perches.push({
+            key: "launcher-left",
+            el: lInner,
+            x: lr.left + Math.min(110, lr.width * 0.16),
+            y: lr.top - 1
+          });
+          perches.push({
+            key: "launcher-right",
+            el: lInner,
+            x: lr.right - Math.min(110, lr.width * 0.16),
+            y: lr.top - 1
+          });
+        }
+      }
+      const lTitle = document.querySelector(".launcher-title");
+      if (lTitle) {
+        const tr = lTitle.getBoundingClientRect();
+        if (tr.width > 40 && tr.top >= 12) {
+          perches.push({
+            key: "launcher-brand",
+            el: lTitle,
+            x: tr.left + tr.width * 0.5,
+            y: tr.top + 1
+          });
+        }
+      }
+    } else if (!stageVisible) {
       // Perch 1: FREQ brand logo in the top-left near the hamburger menu
       const brandNameEl = document.querySelector(".brand-name") || document.getElementById("btn-brand-home");
       if (brandNameEl) {
@@ -392,15 +441,20 @@
       }
     }
 
-    const selectors = stageVisible
-      ? [{ sel: ".transport-bar", maxH: 34, radius: 4, seed: 13.5 }]
-      : [
-          { sel: ".search-pill", maxH: 15, radius: 10, seed: 4.5, icicles: true },
-          { sel: ".nav-item.active", maxH: 10, radius: 8, seed: 3.0 },
-          { sel: ".card-art-wrap, .card-art, .np-art-frame", maxH: 13, radius: 10, seed: 4.0, owlPerch: true, inMain: true },
-          { sel: ".panel-box", maxH: 12, radius: 12, seed: 3.2, inMain: true },
-          { sel: ".transport-bar", maxH: 34, radius: 4, seed: 14.0 }
-        ];
+    const selectors = launcherVisible
+      ? [
+          { sel: ".launcher-inner", maxH: 15, radius: 18, seed: 4.8 },
+          { sel: ".platform-card", maxH: 11, radius: 12, seed: 3.2 }
+        ]
+      : stageVisible
+        ? [{ sel: ".transport-bar", maxH: 34, radius: 4, seed: 13.5 }]
+        : [
+            { sel: ".search-pill", maxH: 15, radius: 10, seed: 4.5, icicles: true },
+            { sel: ".nav-item.active", maxH: 10, radius: 8, seed: 3.0 },
+            { sel: ".card-art-wrap, .card-art, .np-art-frame, .explore-spot-card", maxH: 13, radius: 10, seed: 4.0, owlPerch: true, inMain: true },
+            { sel: ".panel-box", maxH: 12, radius: 12, seed: 3.2, inMain: true },
+            { sel: ".transport-bar", maxH: 34, radius: 4, seed: 14.0 }
+          ];
 
     const seenEls = new Set();
     let cardPerchCount = 0;
@@ -516,6 +570,46 @@
         }
       }
     }
+    // When the Platform Launcher is open, place a full-width snowbank right along the bottom edge
+    // so the alpine mountain horizon, snow bunny, snowman, and snow owl all play around the launcher.
+    if (launcherVisible && launcherEl) {
+      const binCount = Math.max(12, Math.floor(vw / BIN_PX));
+      let cached = ledgeCache.get(launcherEl);
+      if (!cached || cached.bins.length !== binCount || cached.maxH !== 36) {
+        const bins = new Float32Array(binCount);
+        seedGentleDrift(bins, 36, 15.0);
+        cached = { bins, maxH: 36 };
+        ledgeCache.set(launcherEl, cached);
+      }
+      found.push({
+        sel: ".transport-bar",
+        left: 0,
+        right: vw,
+        top: vh - 6,
+        bottom: vh,
+        width: vw,
+        maxH: 36,
+        radius: 0,
+        bins: cached.bins
+      });
+      if (vw > 420) {
+        perches.push({
+          key: "snow-left",
+          el: launcherEl,
+          x: Math.min(118, vw * 0.14),
+          y: vh - 16,
+          onSnow: true
+        });
+        perches.push({
+          key: "snow-right",
+          el: launcherEl,
+          x: vw - Math.min(108, vw * 0.12),
+          y: vh - 16,
+          onSnow: true
+        });
+      }
+    }
+
     ledges = found;
     icicleHosts = foundIcicles;
     owlPerches = perches;
@@ -915,23 +1009,32 @@
       g.lineWidth = 1.1;
       g.stroke();
 
-      // Distant cozy alpine cabin on the main peak's gentle snow shoulder
+      // Distant cozy alpine cabin on the main peak's gentle snow shoulder (clickable secret trigger!)
       if (pk.hasCabin) {
         const cabX = pk.cx - pk.span * 0.22;
         const cabY = baseY - pk.h * 0.455;
-        const flicker = 0.86 + 0.14 * Math.sin(simTime * 5.2) * Math.cos(simTime * 2.7);
+        cabinHitRect = { cx: cabX, cy: cabY - 3, x: cabX - 20, y: cabY - 20, w: 40, h: 30 };
 
-        // Emit soft curling chimney smoke puffs drifting into the winter wind
+        if (cabinBeaconTimer > 0) {
+          cabinBeaconTimer = Math.max(0, cabinBeaconTimer - dt);
+        }
+        const insideCabin = owl && owl.state === "cabin_visit";
+        const beaconBoost = cabinBeaconTimer > 0
+          ? Math.sin(cabinBeaconTimer * 10) * 0.25 + 0.55
+          : (insideCabin ? 0.42 + Math.sin(simTime * 4.6) * 0.14 : (cabinHovered ? 0.22 : 0));
+        const flicker = Math.min(1.5, 0.86 + 0.14 * Math.sin(simTime * 5.2) * Math.cos(simTime * 2.7) + beaconBoost);
+
+        // Emit soft curling chimney smoke puffs drifting into the winter wind (cozier & livelier during a cabin visit!)
         if (simTime >= nextSmokeAt) {
-          nextSmokeAt = simTime + 0.42 + Math.random() * 0.28;
-          if (chimneySmoke.length < 24) {
+          nextSmokeAt = simTime + (insideCabin ? 0.22 + Math.random() * 0.14 : 0.42 + Math.random() * 0.28);
+          if (chimneySmoke.length < 32) {
             chimneySmoke.push({
               x: cabX + 3.2,
               y: cabY - 9.8,
               vx: windX * 10 + 3.5 + (Math.random() - 0.5) * 3,
-              vy: -9.5 - Math.random() * 4.5,
-              r: 1.9 + Math.random() * 1.1,
-              grow: 3.4 + Math.random() * 2.1,
+              vy: (insideCabin ? -11.5 : -9.5) - Math.random() * 4.5,
+              r: (insideCabin ? 2.2 : 1.9) + Math.random() * 1.1,
+              grow: (insideCabin ? 4.0 : 3.4) + Math.random() * 2.1,
               life: 2.6 + Math.random() * 1.4,
               maxLife: 4.0
             });
@@ -961,14 +1064,15 @@
           g.fill();
         }
 
-        // Subtle warm snow-slope halo cast by the cabin window
-        const halo = g.createRadialGradient(cabX, cabY - 2, 1, cabX, cabY - 1, 18);
-        halo.addColorStop(0, `rgba(251, 191, 36, ${(0.28 * flicker).toFixed(3)})`);
-        halo.addColorStop(0.55, `rgba(245, 158, 11, ${(0.09 * flicker).toFixed(3)})`);
+        // Subtle warm snow-slope halo cast by the cabin window (brightens warmly on hover / click!)
+        const haloR = 18 + beaconBoost * 16;
+        const halo = g.createRadialGradient(cabX, cabY - 2, 1, cabX, cabY - 1, haloR);
+        halo.addColorStop(0, `rgba(251, 191, 36, ${Math.min(0.62, 0.28 * flicker).toFixed(3)})`);
+        halo.addColorStop(0.55, `rgba(245, 158, 11, ${Math.min(0.26, 0.09 * flicker).toFixed(3)})`);
         halo.addColorStop(1, "rgba(245, 158, 11, 0)");
         g.fillStyle = halo;
         g.beginPath();
-        g.arc(cabX, cabY - 1, 18, 0, Math.PI * 2);
+        g.arc(cabX, cabY - 1, haloR, 0, Math.PI * 2);
         g.fill();
 
         // Tiny snowy shelf under cabin
@@ -995,12 +1099,188 @@
         g.fill();
 
         // Warm glowing amber window
-        g.fillStyle = `rgba(253, 224, 71, ${(0.95 * flicker).toFixed(3)})`;
+        g.fillStyle = `rgba(253, 224, 71, ${Math.min(1, 0.95 * flicker).toFixed(3)})`;
         g.fillRect(cabX - 2.3, cabY - 3.6, 3.0, 2.4);
-        g.fillStyle = `rgba(251, 191, 36, ${(0.82 * flicker).toFixed(3)})`;
+        g.fillStyle = `rgba(251, 191, 36, ${Math.min(1, 0.82 * flicker).toFixed(3)})`;
         g.fillRect(cabX + 1.8, cabY - 3.4, 1.8, 2.0);
       }
     }
+
+    // Barely visible distant alpine hikers climbing a background peak to plant a tiny fluttering flag
+    const samplePeakRidge = (pk, side, u) => {
+      const clamped = Math.max(0, Math.min(1, u));
+      const pts = side < 0
+        ? [
+            { x: pk.cx - pk.span * 0.58, y: baseY },
+            { x: pk.cx - pk.span * 0.33, y: baseY - pk.h * 0.42 },
+            { x: pk.cx - pk.span * 0.21, y: baseY - pk.h * 0.61 },
+            { x: pk.cx - pk.span * 0.08, y: baseY - pk.h * 0.87 },
+            { x: pk.cx, y: baseY - pk.h }
+          ]
+        : [
+            { x: pk.cx + pk.span * 0.54, y: baseY },
+            { x: pk.cx + pk.span * 0.37, y: baseY - pk.h * 0.31 },
+            { x: pk.cx + pk.span * 0.24, y: baseY - pk.h * 0.49 },
+            { x: pk.cx + pk.span * 0.11, y: baseY - pk.h * 0.77 },
+            { x: pk.cx, y: baseY - pk.h }
+          ];
+      const segF = clamped * (pts.length - 1);
+      const idx = Math.min(pts.length - 2, Math.floor(segF));
+      const frac = segF - idx;
+      return {
+        x: pts[idx].x + (pts[idx + 1].x - pts[idx].x) * frac,
+        y: pts[idx].y + (pts[idx + 1].y - pts[idx].y) * frac
+      };
+    };
+
+    if (!mountainHikers && simTime >= nextHikersAt) {
+      const climberPeaks = [0, 3, 1];
+      const pickIdx = climberPeaks[Math.floor(Math.random() * climberPeaks.length)];
+      mountainHikers = {
+        peakIdx: pickIdx,
+        side: pickIdx === 3 ? -1 : (Math.random() < 0.5 ? -1 : 1),
+        state: "climbing", // climbing | planting | celebrating | descending
+        u: 0.24,
+        timer: 0,
+        stride: Math.random() * Math.PI * 2
+      };
+    }
+
+    if (mountainHikers && peaks[mountainHikers.peakIdx]) {
+      const hk = mountainHikers;
+      const pk = peaks[hk.peakIdx];
+      hk.stride += dt * (hk.state === "climbing" ? 5.2 : hk.state === "descending" ? 6.0 : 2.2);
+
+      if (hk.state === "climbing") {
+        hk.u += dt * 0.036;
+        if (hk.u >= 0.992) {
+          hk.u = 0.992;
+          hk.state = "planting";
+          hk.timer = 0;
+          summitFlag = {
+            peakIdx: hk.peakIdx,
+            side: hk.side,
+            raised: 0,
+            life: 36,
+            maxLife: 36
+          };
+        }
+      } else if (hk.state === "planting") {
+        hk.timer += dt;
+        if (summitFlag && summitFlag.peakIdx === hk.peakIdx) {
+          summitFlag.raised = Math.min(1, hk.timer / 1.5);
+        }
+        if (hk.timer >= 2.2) {
+          hk.state = "celebrating";
+          hk.timer = 0;
+        }
+      } else if (hk.state === "celebrating") {
+        hk.timer += dt;
+        if (hk.timer >= 2.8) {
+          hk.state = "descending";
+          hk.timer = 0;
+        }
+      } else if (hk.state === "descending") {
+        hk.u -= dt * 0.044;
+        if (hk.u <= 0.22) {
+          mountainHikers = null;
+          nextHikersAt = simTime + 24 + Math.random() * 20;
+        }
+      }
+
+      if (mountainHikers) {
+        // Draw tiny 2-person alpine rope team (lead hiker + trailing partner)
+        const offsets = [0, -0.055];
+        for (let h = 0; h < offsets.length; h++) {
+          const hu = Math.max(0.18, Math.min(0.995, hk.u + offsets[h]));
+          const pt = samplePeakRidge(pk, hk.side, hu);
+          const fadeEdge = Math.min(1, Math.max(0, (hu - 0.2) / 0.14));
+          const alpha = 0.56 * pk.alpha * fadeEdge;
+          if (alpha <= 0.03) continue;
+
+          const bob = (hk.state === "climbing" || hk.state === "descending")
+            ? Math.abs(Math.sin(hk.stride + h * 1.9)) * 0.75
+            : (hk.state === "celebrating" ? Math.abs(Math.sin(hk.timer * 5 + h)) * 0.85 : 0);
+          const hx = pt.x;
+          const hy = pt.y - bob;
+          const facing = hk.state === "descending" ? hk.side : -hk.side;
+
+          // Subtle climber silhouette (body + tiny pack + head)
+          g.fillStyle = `rgba(15, 23, 42, ${alpha.toFixed(3)})`;
+          g.fillRect(hx - 0.9, hy - 3.6, 1.8, 3.0);
+          g.fillRect(hx - facing * 1.15 - 0.45, hy - 3.3, 1.0, 1.8);
+          g.beginPath();
+          g.arc(hx, hy - 4.4, 0.95, 0, Math.PI * 2);
+          g.fill();
+
+          // Miniature legs / trekking pole / raised celebrating arm
+          g.strokeStyle = `rgba(22, 34, 56, ${(alpha * 0.92).toFixed(3)})`;
+          g.lineWidth = 0.65;
+          const legSwing = (hk.state === "climbing" || hk.state === "descending")
+            ? Math.sin(hk.stride + h * 1.9) * 0.9
+            : 0;
+          g.beginPath();
+          g.moveTo(hx - 0.3, hy - 0.9);
+          g.lineTo(hx - 0.5 - legSwing, hy + 0.3);
+          g.moveTo(hx + 0.3, hy - 0.9);
+          g.lineTo(hx + 0.5 + legSwing, hy + 0.3);
+          if (hk.state === "celebrating") {
+            g.moveTo(hx, hy - 3.1);
+            g.lineTo(hx + facing * 1.4, hy - 5.1);
+          } else {
+            g.moveTo(hx + facing * 0.7, hy - 2.6);
+            g.lineTo(hx + facing * 1.7, hy + 0.2);
+          }
+          g.stroke();
+
+          // Barely-there warm headlamp glint so sharp eyes can spot the climbers on the distant ridge
+          const lampPulse = 0.55 + 0.35 * Math.sin(simTime * 3.2 + h * 2.1);
+          g.fillStyle = `rgba(254, 240, 138, ${(alpha * 0.72 * lampPulse).toFixed(3)})`;
+          g.beginPath();
+          g.arc(hx + facing * 0.75, hy - 4.45, 0.62, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    }
+
+    // Draw tiny planted summit flag fluttering in the winter breeze
+    if (summitFlag && peaks[summitFlag.peakIdx]) {
+      const pk = peaks[summitFlag.peakIdx];
+      if (!mountainHikers || mountainHikers.state === "descending" || mountainHikers.peakIdx !== summitFlag.peakIdx) {
+        summitFlag.life -= dt;
+      }
+      if (summitFlag.life <= 0) {
+        summitFlag = null;
+      } else {
+        const fx = pk.cx + 1.2;
+        const fy = baseY - pk.h + 0.5;
+        const fade = Math.min(1, summitFlag.life / 4.5);
+        const poleH = 7.8 * Math.max(0.15, summitFlag.raised);
+        const flagAlpha = 0.72 * pk.alpha * fade;
+
+        g.strokeStyle = `rgba(226, 238, 252, ${(flagAlpha * 0.88).toFixed(3)})`;
+        g.lineWidth = 0.85;
+        g.beginPath();
+        g.moveTo(fx, fy);
+        g.lineTo(fx, fy - poleH);
+        g.stroke();
+
+        if (summitFlag.raised > 0.45) {
+          const flutter = Math.sin(simTime * 9.5) * 0.9;
+          const windDir = windX >= -0.05 ? 1 : -1;
+          const tipX = fx + windDir * (5.2 + Math.abs(windX) * 1.6);
+          const topY = fy - poleH;
+          g.fillStyle = `rgba(244, 63, 94, ${(flagAlpha * 0.95).toFixed(3)})`;
+          g.beginPath();
+          g.moveTo(fx, topY);
+          g.quadraticCurveTo(fx + windDir * 2.7, topY + 0.6 + flutter * 0.5, tipX, topY + 1.45 + flutter);
+          g.lineTo(fx, topY + 3.1);
+          g.closePath();
+          g.fill();
+        }
+      }
+    }
+
     g.restore();
   }
 
@@ -1366,14 +1646,57 @@
       ctx.restore();
     }
 
-    // Detached falling icicles shatter cleanly upon reaching the snowbank (never pass into toolbar)
+    // Periodic stray high roof icicle dropping straight toward the standing snowman!
+    if (
+      barLedge &&
+      snowman &&
+      snowman.state === "standing" &&
+      snowman.hatState === "on" &&
+      simTime >= nextSnowmanIcicleAt &&
+      fallingIcicles.length < 36
+    ) {
+      nextSnowmanIcicleAt = simTime + 32 + Math.random() * 22;
+      fallingIcicles.push({
+        x: snowman.x - windX * 14,
+        y: -18,
+        vx: 0,
+        vy: 60 + Math.random() * 25,
+        len: 15 + Math.random() * 6,
+        baseW: 3.1 + Math.random() * 0.8,
+        rot: (Math.random() - 0.5) * 0.14,
+        vrot: (Math.random() - 0.5) * 0.55,
+        aimAtSnowman: true
+      });
+    }
+
+    // Detached falling icicles shatter cleanly upon hitting the snowman's head or reaching the snowbank
     for (let i = fallingIcicles.length - 1; i >= 0; i--) {
       const f = fallingIcicles[i];
       f.vy += 560 * dt;
-      f.vx += windX * 24 * dt;
-      f.x += f.vx * dt;
+      if (f.aimAtSnowman && snowman && snowman.state === "standing") {
+        f.x += (snowman.x - f.x) * Math.min(1, dt * 3.4);
+      } else {
+        f.vx += windX * 24 * dt;
+        f.x += f.vx * dt;
+      }
       f.y += f.vy * dt;
       f.rot += f.vrot * dt;
+
+      // Check direct hit on standing snowman's head/hat!
+      if (snowman && snowman.state === "standing" && barLedge) {
+        const smGroundY = getSnowYAt(barLedge, snowman.x);
+        const smHeadY = smGroundY - 35;
+        if (Math.abs(f.x - snowman.x) < 16 && f.y + f.len * 0.7 >= smHeadY - 8 && f.y <= smHeadY + 12) {
+          if (snowman.hatState === "on") {
+            bonkSnowmanWithIcicle(barLedge, f.x);
+          } else {
+            spawnIceShatter(f.x, smHeadY - 4, 6);
+            snowman.wobbleVel += (f.x < snowman.x ? 1 : -1) * 2.2;
+          }
+          fallingIcicles.splice(i, 1);
+          continue;
+        }
+      }
 
       let impactY = groundStopY;
       if (barLedge && f.x >= barLedge.left && f.x <= barLedge.right) {
@@ -1425,11 +1748,77 @@
     }
   }
 
+  function setBrandJamming(on) {
+    const next = !!on;
+    if (next === brandJammingActive) return;
+    brandJammingActive = next;
+    const brandBtn = document.getElementById("btn-brand-home");
+    if (brandBtn) brandBtn.classList.toggle("owl-jamming", next);
+    const launcherTitle = document.querySelector(".launcher-title");
+    if (launcherTitle) launcherTitle.classList.toggle("owl-jamming", next);
+  }
+
+  function spawnOwlMusicNote(x, y) {
+    if (musicNotes.length >= 22) return;
+    const glyphs = ["♪", "♫", "♩", "♬"];
+    const colors = [
+      [186, 230, 253],
+      [125, 211, 252],
+      [224, 242, 254],
+      [253, 224, 71]
+    ];
+    const col = colors[Math.floor(Math.random() * colors.length)];
+    musicNotes.push({
+      glyph: glyphs[Math.floor(Math.random() * glyphs.length)],
+      x: x + (Math.random() - 0.5) * 18,
+      y: y - 14 - Math.random() * 6,
+      vx: (Math.random() - 0.5) * 16 + windX * 12,
+      vy: -20 - Math.random() * 14,
+      size: 11 + Math.random() * 5,
+      phase: Math.random() * Math.PI * 2,
+      life: 1.7 + Math.random() * 0.9,
+      maxLife: 2.6,
+      color: col
+    });
+  }
+
+  function updateAndDrawMusicNotes(dt) {
+    if (!musicNotes.length) return;
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    for (let i = musicNotes.length - 1; i >= 0; i--) {
+      const n = musicNotes[i];
+      n.life -= dt;
+      if (n.life <= 0) {
+        musicNotes.splice(i, 1);
+        continue;
+      }
+      const age = 1 - n.life / n.maxLife;
+      n.x += (n.vx + Math.sin(simTime * 5.2 + n.phase) * 14) * dt;
+      n.y += n.vy * dt;
+      n.vy *= Math.pow(0.985, dt * 60);
+      const alpha = Math.sin(Math.min(1, age) * Math.PI) * 0.92;
+      const rot = Math.sin(simTime * 4.5 + n.phase) * 0.24;
+
+      ctx.save();
+      ctx.translate(n.x, n.y);
+      ctx.rotate(rot);
+      ctx.font = `700 ${n.size.toFixed(1)}px system-ui, -apple-system, sans-serif`;
+      ctx.shadowColor = `rgba(${n.color[0]}, ${n.color[1]}, ${n.color[2]}, ${(alpha * 0.78).toFixed(3)})`;
+      ctx.shadowBlur = 9;
+      ctx.fillStyle = `rgba(${n.color[0]}, ${n.color[1]}, ${n.color[2]}, ${alpha.toFixed(3)})`;
+      ctx.fillText(n.glyph, 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   function pickOwlPerch(barLedge) {
     if (!owlPerches.length) return null;
-    // First visit always greets the user on the FREQ logo in the top-left!
+    // First visit always greets the user on the FREQ logo in the top-left (or launcher title)!
     if (owlVisitCount === 0) {
-      const brand = owlPerches.find((p) => p.key === "brand");
+      const brand = owlPerches.find((p) => p.key === "brand" || p.key === "launcher-brand");
       if (brand) return brand;
     }
     const candidates = owlPerches.filter((p) => p.key !== lastOwlPerchKey);
@@ -1484,31 +1873,67 @@
 
     if (!owl) {
       if (simTime >= nextOwlAt) {
-        // Very rare wholesome Owl & Bunny Hangout check (~14% chance when bunny is strolling safely on the snowbank)
+        // Forced Owl & Bunny distant-cabin visit triggered by clicking the glowing alpine cabin!
+        let forcedCabinTrigger = false;
+        if (forceOwlBunnyCabinVisit && barLedge && cabinHitRect) {
+          if (!bunny) {
+            // Gently place the bunny onto the snowbank so the owl can swoop right in for pickup
+            bunny = {
+              x: barLedge.left + Math.min(240, barLedge.width * 0.28),
+              dir: 1,
+              state: "hop",
+              hopPhase: 0,
+              pauseTimer: 0,
+              wiggleTime: 0,
+              hopsUntilPause: 3,
+              interactedSnowman: false,
+              actionT: 0,
+              actionDur: 0.8,
+              startX: 0,
+              targetX: 0,
+              arcH: 48,
+              jumpY: 0,
+              rot: 0,
+              knockedTriggered: false
+            };
+          }
+          if (bunny.state === "hop" || bunny.state === "pause") {
+            forcedCabinTrigger = true;
+            forceOwlBunnyCabinVisit = false;
+          }
+        }
+
+        // Very rare organic wholesome Owl & Bunny Hangout check (~14% chance when bunny is strolling safely)
         const canHangout =
-          owlVisitCount >= 1 &&
-          simTime >= owlHangoutCooldown &&
-          barLedge &&
-          bunny &&
-          (bunny.state === "hop" || bunny.state === "pause") &&
-          bunny.x > barLedge.left + 90 &&
-          bunny.x < barLedge.right - 90 &&
-          (!snowman || Math.abs(bunny.x - snowman.x) > 70) &&
-          Math.random() < 0.14;
+          forcedCabinTrigger ||
+          (owlVisitCount >= 1 &&
+            simTime >= owlHangoutCooldown &&
+            barLedge &&
+            bunny &&
+            (bunny.state === "hop" || bunny.state === "pause") &&
+            bunny.x > barLedge.left + 90 &&
+            bunny.x < barLedge.right - 90 &&
+            (!snowman || Math.abs(bunny.x - snowman.x) > 70) &&
+            Math.random() < 0.14);
 
         if (canHangout) {
-          const hangoutPerch = pickHangoutPerch();
-          if (hangoutPerch) {
+          const hangoutPerch = forcedCabinTrigger ? null : pickHangoutPerch();
+          if (forcedCabinTrigger || hangoutPerch) {
             owlVisitCount += 1;
-            owlHangoutCooldown = simTime + 95 + Math.random() * 45;
+            owlHangoutCooldown = simTime + (forcedCabinTrigger ? 35 : 95 + Math.random() * 45);
             const bGroundY = getSnowYAt(barLedge, bunny.x);
             const enterFromRight = bunny.x < vw * 0.55;
             const startX = enterFromRight ? vw + 44 : -44;
             const startY = Math.max(36, Math.min(vh * 0.28, bGroundY - 210));
             owl = {
-              state: "pickup_approach", // pickup_approach | carry_to_perch | hangout | carry_return | depart
+              state: "pickup_approach", // pickup_approach | carry_to_cabin | cabin_visit | carry_from_cabin | carry_to_perch | hangout | carry_return | depart
               perch: hangoutPerch,
+              visitCabin: forcedCabinTrigger,
+              isFreqHangout: !forcedCabinTrigger && hangoutPerch?.key === "brand",
               carryingBunny: false,
+              inBackground: false,
+              depthScale: 1,
+              depthAlpha: 1,
               x: startX,
               y: startY,
               startX,
@@ -1517,11 +1942,11 @@
               ctrlY: Math.max(60, bGroundY - 125),
               returnX: pickSafeSnowReturnX(barLedge),
               t: 0,
-              dur: 2.15,
+              dur: 2.0,
               dir: enterFromRight ? -1 : 1,
               wingPhase: 0,
               perchTimer: 0,
-              perchDur: 6.8 + Math.random() * 2.6,
+              perchDur: forcedCabinTrigger ? 5.2 : 6.8 + Math.random() * 2.6,
               blinkTimer: 1.4,
               blinking: 0,
               headTilt: 0,
@@ -1541,10 +1966,15 @@
         const enterFromRight = target.x < vw * 0.58 ? true : Math.random() < 0.35;
         const startX = enterFromRight ? vw + 44 : -44;
         const startY = Math.max(24, Math.min(vh * 0.32, target.y - 30 + (Math.random() - 0.5) * 65));
+        const isBrandPerch = target.key === "brand" || target.key === "launcher-brand";
         owl = {
           state: "approach", // approach | perched | depart
           perch: target,
+          visitCabin: false,
           carryingBunny: false,
+          inBackground: false,
+          depthScale: 1,
+          depthAlpha: 1,
           x: startX,
           y: startY,
           startX,
@@ -1556,7 +1986,7 @@
           dir: enterFromRight ? -1 : 1,
           wingPhase: 0,
           perchTimer: 0,
-          perchDur: 6.5 + Math.random() * 3.8,
+          perchDur: isBrandPerch ? 20.0 : 6.5 + Math.random() * 3.8,
           blinkTimer: 1.4 + Math.random() * 2.0,
           blinking: 0,
           headTilt: 0,
@@ -1565,12 +1995,16 @@
           exitRight: target.x < vw * 0.55
         };
       }
+      setBrandJamming(false);
       return;
     }
 
     let wingLift = 0;
     let bodyLean = 0;
     let isFlying = true;
+    owl.inBackground = false;
+    owl.depthScale = 1;
+    owl.depthAlpha = 1;
 
     const liveTarget = resolveOwlPerchCoords(owl.perch, barLedge);
 
@@ -1609,15 +2043,166 @@
           spawnOwlSnowCloud(targetX, targetY + 14, 0, barLedge, 1.05);
           bunny.state = "carried";
           owl.carryingBunny = true;
-          owl.state = "carry_to_perch";
           owl.t = 0;
-          owl.dur = 2.55;
           owl.startX = owl.x;
           owl.startY = owl.y;
-          const dest = liveTarget || { x: vw * 0.5, y: 58 };
-          owl.ctrlX = (owl.startX + dest.x) * 0.5;
-          owl.ctrlY = Math.max(32, Math.min(owl.startY, dest.y) - 65);
+
+          if (owl.visitCabin && cabinHitRect) {
+            owl.state = "carry_to_cabin";
+            owl.dur = 3.2;
+            const cx = cabinHitRect.cx;
+            const cy = cabinHitRect.cy;
+            owl.ctrlX = (owl.startX + cx) * 0.5;
+            owl.ctrlY = Math.max(48, Math.min(owl.startY, cy) - 115);
+          } else {
+            owl.state = "carry_to_perch";
+            owl.dur = 2.55;
+            const dest = liveTarget || { x: vw * 0.5, y: 58 };
+            owl.ctrlX = (owl.startX + dest.x) * 0.5;
+            owl.ctrlY = Math.max(32, Math.min(owl.startY, dest.y) - 65);
+          }
         }
+      }
+    } else if (owl.state === "carry_to_cabin") {
+      if (!cabinHitRect || !bunny) {
+        owl.state = "carry_return";
+        owl.t = 0;
+        owl.dur = 2.2;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.ctrlX = (owl.x + (owl.returnX || vw * 0.35)) * 0.5;
+        owl.ctrlY = Math.max(40, owl.y - 45);
+      } else {
+        const cx = cabinHitRect.cx;
+        const cy = cabinHitRect.cy;
+        owl.t += dt / owl.dur;
+        const u = Math.min(1, owl.t);
+        const e = u * u * (3 - 2 * u);
+        const inv = 1 - e;
+        const prevX = owl.x;
+        owl.x = inv * inv * owl.startX + 2 * inv * e * owl.ctrlX + e * e * cx;
+        owl.y = inv * inv * owl.startY + 2 * inv * e * owl.ctrlY + e * e * cy;
+        owl.dir = owl.x < prevX ? -1 : 1;
+
+        // Smooth perspective shrink as owl & bunny fly deep into the alpine mountain background!
+        owl.depthScale = 1 - Math.pow(e, 0.85) * 0.84; // 1.0 -> 0.16
+        owl.inBackground = u >= 0.36;
+        owl.depthAlpha = u > 0.88 ? Math.max(0, 1 - (u - 0.88) / 0.12) : 1;
+
+        owl.wingPhase += dt * (12.5 + u * 3);
+        wingLift = Math.sin(owl.wingPhase) * 14;
+        bodyLean = 0.14;
+
+        bunny.x = owl.x;
+        bunny.y = owl.y + (18 + Math.sin(owl.wingPhase) * 1.4) * owl.depthScale;
+        bunny.dir = owl.dir;
+
+        if (u >= 1) {
+          owl.state = "cabin_visit";
+          owl.perchTimer = 0;
+          owl.inBackground = true;
+          owl.depthScale = 0.16;
+          owl.depthAlpha = 0;
+          bunny.state = "in_cabin";
+          // Warm cozy arrival puff out of the cabin smokestack!
+          for (let i = 0; i < 4; i++) {
+            if (chimneySmoke.length < 34) {
+              chimneySmoke.push({
+                x: cx + 3.2 + (Math.random() - 0.5) * 2,
+                y: cy - 6.8 - i * 1.2,
+                vx: windX * 9 + (Math.random() - 0.5) * 6,
+                vy: -12 - Math.random() * 5,
+                r: 2.1 + Math.random() * 1.1,
+                grow: 3.9 + Math.random() * 1.8,
+                life: 2.4 + Math.random() * 1.2,
+                maxLife: 3.6
+              });
+            }
+          }
+        }
+      }
+    } else if (owl.state === "cabin_visit") {
+      // Owl & Bunny are warming up inside the distant glowing mountain cabin!
+      isFlying = false;
+      owl.inBackground = true;
+      owl.depthAlpha = 0;
+      owl.perchTimer += dt;
+      if (owl.perchTimer >= owl.perchDur) {
+        const cx = cabinHitRect ? cabinHitRect.cx : vw * 0.62;
+        const cy = cabinHitRect ? cabinHitRect.cy : vh * 0.65;
+        owl.state = "carry_from_cabin";
+        owl.t = 0;
+        owl.dur = 3.1;
+        owl.x = cx;
+        owl.y = cy;
+        owl.startX = cx;
+        owl.startY = cy;
+        owl.returnX = pickSafeSnowReturnX(barLedge);
+        const retY = barLedge ? getSnowYAt(barLedge, owl.returnX) - 16 : vh - 80;
+        owl.ctrlX = (cx + owl.returnX) * 0.5;
+        owl.ctrlY = Math.max(46, Math.min(cy, retY) - 110);
+        owl.carryingBunny = !!bunny;
+        if (bunny) {
+          bunny.state = "carried";
+          bunny.x = cx;
+          bunny.y = cy;
+        }
+      }
+      return;
+    } else if (owl.state === "carry_from_cabin") {
+      const targetX = owl.returnX || vw * 0.35;
+      const targetY = barLedge ? getSnowYAt(barLedge, targetX) - 16 : vh - 80;
+      owl.t += dt / owl.dur;
+      const u = Math.min(1, owl.t);
+      const e = u * u * (3 - 2 * u);
+      const inv = 1 - e;
+      const prevX = owl.x;
+      owl.x = inv * inv * owl.startX + 2 * inv * e * owl.ctrlX + e * e * targetX;
+      owl.y = inv * inv * owl.startY + 2 * inv * e * owl.ctrlY + e * e * targetY;
+      owl.dir = owl.x < prevX ? -1 : 1;
+
+      // Smooth perspective growth emerging from the alpine cabin back into the foreground!
+      owl.depthScale = 0.16 + Math.pow(e, 1.15) * 0.84; // 0.16 -> 1.0
+      owl.inBackground = u < 0.56;
+      owl.depthAlpha = u < 0.12 ? u / 0.12 : 1;
+
+      owl.wingPhase += dt * (u > 0.8 ? 16 : 12.5);
+      wingLift = Math.sin(owl.wingPhase) * 13.5;
+      bodyLean = 0.17;
+
+      if (bunny && owl.carryingBunny) {
+        bunny.x = owl.x;
+        bunny.y = owl.y + (18 + Math.sin(owl.wingPhase) * 1.2) * owl.depthScale;
+        bunny.dir = owl.dir;
+      }
+
+      if (u >= 1) {
+        spawnOwlSnowCloud(targetX, targetY + 14, 0, barLedge, 1.15);
+        if (bunny) {
+          bunny.x = targetX;
+          bunny.y = undefined;
+          bunny.state = "cabin_greet";
+          bunny.hangoutJumpT = 0;
+          bunny.hangoutJumpDur = 0.54;
+          bunny.hangoutTurnLanded = false;
+          bunny.greetTimer = 2.0;
+          bunny.blinkTimer = 0.9;
+          bunny.blinking = 0;
+          bunny.interactedSnowman = false;
+        }
+        owl.carryingBunny = false;
+        owl.inBackground = false;
+        owl.depthScale = 1;
+        owl.depthAlpha = 1;
+        owl.state = "depart";
+        owl.t = 0;
+        owl.dur = 2.6;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.exitRight = owl.x < vw * 0.55;
+        owl.ctrlX = owl.exitRight ? Math.min(vw - 60, owl.x + vw * 0.36) : Math.max(60, owl.x - vw * 0.36);
+        owl.ctrlY = Math.max(24, owl.y - 110);
+        owl.dir = owl.exitRight ? 1 : -1;
       }
     } else if (owl.state === "carry_to_perch") {
       const dest = liveTarget;
@@ -1654,7 +2239,7 @@
           owl.x = dest.x;
           owl.y = dest.y;
           owl.perchTimer = 0;
-          const bunnySide = dest.x > vw * 0.62 ? -22 : 22;
+          const bunnySide = owl.isFreqHangout ? 22 : (dest.x > vw * 0.62 ? -22 : 22);
           owl.bunnyOffsetX = bunnySide;
           owl.dir = bunnySide > 0 ? 1 : -1;
           bunny.state = "hangout";
@@ -1662,6 +2247,11 @@
           bunny.y = dest.y + 1;
           bunny.dir = bunnySide > 0 ? -1 : 1;
           bunny.wiggleTime = 0;
+          bunny.hangoutJumpT = 0;
+          bunny.hangoutJumpDur = 0.56;
+          bunny.hangoutTurnLanded = false;
+          bunny.blinkTimer = 1.6 + Math.random() * 1.8;
+          bunny.blinking = 0;
           spawnOwlSnowCloud(dest.x + bunnySide * 0.4, dest.y + 1, 0, null, 1.15);
         }
       }
@@ -1685,6 +2275,13 @@
       }
       if (owl.blinking > 0) owl.blinking = Math.max(0, owl.blinking - dt);
 
+      const isJammingBrand = !!(owl.perch && (owl.perch.key === "brand" || owl.perch.key === "launcher-brand"));
+      setBrandJamming(isJammingBrand);
+      if (isJammingBrand && simTime >= nextMusicNoteAt) {
+        nextMusicNoteAt = simTime + 0.48 + Math.random() * 0.34;
+        spawnOwlMusicNote(owl.x, owl.y);
+      }
+
       owl.headTimer -= dt;
       if (owl.headTimer <= 0) {
         // Look fondly over toward the bunny sitting beside it
@@ -1695,6 +2292,7 @@
       owl.headTilt += (owl.headTarget - owl.headTilt) * Math.min(1, dt * 5.5);
 
       if (owl.perchTimer >= owl.perchDur) {
+        setBrandJamming(false);
         spawnOwlSnowCloud(owl.x + (owl.bunnyOffsetX || 22) * 0.4, owl.y + 1, -owl.dir, null, 1.1);
         if (bunny) bunny.state = "carried";
         owl.carryingBunny = !!bunny;
@@ -1709,6 +2307,7 @@
         owl.ctrlY = Math.max(36, Math.min(owl.startY, retY) - 48);
       }
     } else if (owl.state === "carry_return") {
+      setBrandJamming(false);
       const targetX = owl.returnX || vw * 0.35;
       const targetY = barLedge ? getSnowYAt(barLedge, targetX) - 16 : vh - 80;
       owl.t += dt / owl.dur;
@@ -1802,14 +2401,25 @@
       }
       if (owl.blinking > 0) owl.blinking = Math.max(0, owl.blinking - dt);
 
-      owl.headTimer -= dt;
-      if (owl.headTimer <= 0) {
-        owl.headTarget = (Math.random() - 0.5) * 0.34;
-        owl.headTimer = 1.3 + Math.random() * 1.8;
+      const isJammingBrand = !!(owl.perch && (owl.perch.key === "brand" || owl.perch.key === "launcher-brand"));
+      setBrandJamming(isJammingBrand);
+      if (isJammingBrand) {
+        owl.headTilt = Math.sin(simTime * 6.8 * 0.5) * 0.24;
+        if (simTime >= nextMusicNoteAt) {
+          nextMusicNoteAt = simTime + 0.44 + Math.random() * 0.34;
+          spawnOwlMusicNote(owl.x, owl.y);
+        }
+      } else {
+        owl.headTimer -= dt;
+        if (owl.headTimer <= 0) {
+          owl.headTarget = (Math.random() - 0.5) * 0.34;
+          owl.headTimer = 1.3 + Math.random() * 1.8;
+        }
+        owl.headTilt += (owl.headTarget - owl.headTilt) * Math.min(1, dt * 5.5);
       }
-      owl.headTilt += (owl.headTarget - owl.headTilt) * Math.min(1, dt * 5.5);
 
       if (owl.perchTimer >= owl.perchDur) {
+        setBrandJamming(false);
         owl.state = "depart";
         owl.t = 0;
         owl.dur = 2.8;
@@ -1823,6 +2433,7 @@
         spawnOwlSnowCloud(owl.x, owl.y + 1, -owl.dir, owl.perch?.onSnow ? barLedge : null, 1.05);
       }
     } else if (owl.state === "depart") {
+      setBrandJamming(false);
       owl.t += dt / owl.dur;
       const u = Math.min(1, owl.t);
       const e = u * u * (3 - 2 * u);
@@ -1844,193 +2455,250 @@
       }
     }
 
-    ctx.save();
-    ctx.translate(owl.x, owl.y);
+    const useBg = !!owl.inBackground && !!bgCtx;
+    const g = useBg ? bgCtx : ctx;
+    const dScale = typeof owl.depthScale === "number" ? owl.depthScale : 1;
+    const dAlpha = typeof owl.depthAlpha === "number" ? owl.depthAlpha : 1;
+    if (dAlpha <= 0.01) return;
+
+    // When carrying the bunny in the distant background layer, render the scaled dangling bunny right behind the owl's talons!
+    if (owl.carryingBunny && bunny && (useBg || dScale < 0.99)) {
+      g.save();
+      g.globalAlpha = dAlpha;
+      g.translate(bunny.x, bunny.y);
+      g.scale(dScale, dScale);
+      const earWiggle = Math.sin(simTime * 10) * 0.24;
+      const swayRot = Math.sin(simTime * 7.5) * 0.1;
+      drawBunnySprite(
+        0,
+        0,
+        bunny.dir,
+        {
+          jumpOffset: 6,
+          bodyRot: swayRot,
+          dizzyStars: false,
+          earWiggle,
+          hopPhase: 0.5,
+          showShadow: false
+        },
+        g
+      );
+      g.restore();
+    }
+
+    g.save();
+    g.globalAlpha = dAlpha;
+    g.translate(owl.x, owl.y);
+    if (dScale !== 1) g.scale(dScale, dScale);
 
     if (isFlying) {
-      ctx.scale(owl.dir, 1);
-      ctx.rotate(bodyLean * 0.45);
+      g.scale(owl.dir, 1);
+      g.rotate(bodyLean * 0.45);
 
       // Far wing behind body
-      ctx.fillStyle = "#dce8f8";
-      ctx.beginPath();
-      ctx.moveTo(-2, -10);
-      ctx.quadraticCurveTo(-13, -15 - wingLift * 0.85, -24, -10 - wingLift * 0.95);
-      ctx.quadraticCurveTo(-12, -5 - wingLift * 0.35, -3, -6);
-      ctx.closePath();
-      ctx.fill();
+      g.fillStyle = "#dce8f8";
+      g.beginPath();
+      g.moveTo(-2, -10);
+      g.quadraticCurveTo(-13, -15 - wingLift * 0.85, -24, -10 - wingLift * 0.95);
+      g.quadraticCurveTo(-12, -5 - wingLift * 0.35, -3, -6);
+      g.closePath();
+      g.fill();
 
       // Tail feathers
-      ctx.fillStyle = "#e2edf9";
-      ctx.beginPath();
-      ctx.moveTo(-6, -6);
-      ctx.lineTo(-15, -3);
-      ctx.lineTo(-13, -8.5);
-      ctx.closePath();
-      ctx.fill();
+      g.fillStyle = "#e2edf9";
+      g.beginPath();
+      g.moveTo(-6, -6);
+      g.lineTo(-15, -3);
+      g.lineTo(-13, -8.5);
+      g.closePath();
+      g.fill();
 
       // Plump snowy body
-      ctx.fillStyle = "#f7fbff";
-      ctx.beginPath();
-      ctx.ellipse(0, -8.5, 9.5, 5.8, -0.1, 0, Math.PI * 2);
-      ctx.fill();
+      g.fillStyle = "#f7fbff";
+      g.beginPath();
+      g.ellipse(0, -8.5, 9.5, 5.8, -0.1, 0, Math.PI * 2);
+      g.fill();
 
-      ctx.fillStyle = "rgba(100, 122, 152, 0.38)";
-      ctx.fillRect(-4, -10, 2.2, 1.1);
-      ctx.fillRect(-1, -8, 2.4, 1.1);
+      g.fillStyle = "rgba(100, 122, 152, 0.38)";
+      g.fillRect(-4, -10, 2.2, 1.1);
+      g.fillRect(-1, -8, 2.4, 1.1);
 
       // Round head
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(7.8, -11.4, 4.9, 0, Math.PI * 2);
-      ctx.fill();
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      g.arc(7.8, -11.4, 4.9, 0, Math.PI * 2);
+      g.fill();
 
       // Golden owl eye & dark beak
-      ctx.fillStyle = "#f59e0b";
-      ctx.beginPath();
-      ctx.arc(9.4, -12.0, 1.45, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#111827";
-      ctx.beginPath();
-      ctx.arc(9.6, -12.0, 0.75, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(12.2, -11.3);
-      ctx.lineTo(14.5, -10.5);
-      ctx.lineTo(12.1, -9.8);
-      ctx.closePath();
-      ctx.fill();
+      g.fillStyle = "#f59e0b";
+      g.beginPath();
+      g.arc(9.4, -12.0, 1.45, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#111827";
+      g.beginPath();
+      g.arc(9.6, -12.0, 0.75, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.moveTo(12.2, -11.3);
+      g.lineTo(14.5, -10.5);
+      g.lineTo(12.1, -9.8);
+      g.closePath();
+      g.fill();
 
       // Near outstretched snowy wing with delicate barred tips
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.moveTo(1, -10);
-      ctx.quadraticCurveTo(-8, -19 - wingLift, -22, -13 - wingLift * 1.15);
-      ctx.quadraticCurveTo(-11, -6 - wingLift * 0.35, 3, -6.5);
-      ctx.closePath();
-      ctx.fill();
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      g.moveTo(1, -10);
+      g.quadraticCurveTo(-8, -19 - wingLift, -22, -13 - wingLift * 1.15);
+      g.quadraticCurveTo(-11, -6 - wingLift * 0.35, 3, -6.5);
+      g.closePath();
+      g.fill();
 
-      ctx.strokeStyle = "rgba(114, 138, 170, 0.42)";
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.moveTo(-10, -13 - wingLift * 0.65);
-      ctx.lineTo(-14, -12 - wingLift * 0.78);
-      ctx.moveTo(-14, -11.5 - wingLift * 0.75);
-      ctx.lineTo(-18, -10.5 - wingLift * 0.92);
-      ctx.stroke();
+      g.strokeStyle = "rgba(114, 138, 170, 0.42)";
+      g.lineWidth = 0.9;
+      g.beginPath();
+      g.moveTo(-10, -13 - wingLift * 0.65);
+      g.lineTo(-14, -12 - wingLift * 0.78);
+      g.moveTo(-14, -11.5 - wingLift * 0.75);
+      g.lineTo(-18, -10.5 - wingLift * 0.92);
+      g.stroke();
 
       // Tucked talons
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(1, -3);
-      ctx.lineTo(2.5, 0);
-      ctx.moveTo(4, -3);
-      ctx.lineTo(5.2, 0);
-      ctx.stroke();
+      g.strokeStyle = "#cbd5e1";
+      g.lineWidth = 1.2;
+      g.beginPath();
+      g.moveTo(1, -3);
+      g.lineTo(2.5, 0);
+      g.moveTo(4, -3);
+      g.lineTo(5.2, 0);
+      g.stroke();
     } else {
-      const breathe = Math.sin(simTime * 2.4) * 0.4;
+      const isJammingBrand =
+        (owl.state === "perched" || owl.state === "hangout") &&
+        !!(owl.perch && (owl.perch.key === "brand" || owl.perch.key === "launcher-brand"));
+      const jamBeat = simTime * 6.8;
+      const jamBob = isJammingBrand ? Math.abs(Math.sin(jamBeat)) * 2.1 : 0;
+      const jamSway = isJammingBrand ? Math.sin(jamBeat * 0.5) * 0.08 : 0;
+      const breathe = isJammingBrand ? jamBob * 0.55 : Math.sin(simTime * 2.4) * 0.4;
 
-      ctx.fillStyle = "rgba(15, 23, 42, 0.32)";
-      ctx.beginPath();
-      ctx.ellipse(0, 0.5, 6.8, 1.8, 0, 0, Math.PI * 2);
-      ctx.fill();
+      // Soft pulsing luminous aura behind the owl while jamming on the FREQ logo
+      if (isJammingBrand) {
+        const pulse = 0.5 + 0.5 * Math.sin(jamBeat);
+        const auraR = 20 + pulse * 7;
+        const aura = g.createRadialGradient(0, -10, 2, 0, -10, auraR);
+        aura.addColorStop(0, `rgba(125, 211, 252, ${(0.24 + pulse * 0.16).toFixed(3)})`);
+        aura.addColorStop(0.6, `rgba(56, 189, 248, ${(0.10 + pulse * 0.08).toFixed(3)})`);
+        aura.addColorStop(1, "rgba(56, 189, 248, 0)");
+        g.fillStyle = aura;
+        g.beginPath();
+        g.arc(0, -10, auraR, 0, Math.PI * 2);
+        g.fill();
+      }
 
-      ctx.strokeStyle = "#cbd5e1";
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.moveTo(-2.6, -1.5);
-      ctx.lineTo(-3.2, 0.6);
-      ctx.moveTo(2.6, -1.5);
-      ctx.lineTo(3.2, 0.6);
-      ctx.stroke();
+      g.fillStyle = "rgba(15, 23, 42, 0.32)";
+      g.beginPath();
+      g.ellipse(0, 0.5, 6.8, 1.8, 0, 0, Math.PI * 2);
+      g.fill();
 
-      ctx.fillStyle = "#dce8f8";
-      ctx.beginPath();
-      ctx.moveTo(-3.5, -3);
-      ctx.lineTo(-7.5, 2.2);
-      ctx.lineTo(-2.5, 1.4);
-      ctx.closePath();
-      ctx.fill();
+      g.strokeStyle = "#cbd5e1";
+      g.lineWidth = 1.3;
+      g.beginPath();
+      g.moveTo(-2.6, -1.5);
+      g.lineTo(-3.2, 0.6);
+      g.moveTo(2.6, -1.5);
+      g.lineTo(3.2, 0.6);
+      g.stroke();
 
-      const bodyGrad = ctx.createRadialGradient(-1.5, -10, 1, 0, -8, 10);
+      g.save();
+      g.rotate(jamSway);
+
+      g.fillStyle = "#dce8f8";
+      g.beginPath();
+      g.moveTo(-3.5, -3);
+      g.lineTo(-7.5, 2.2);
+      g.lineTo(-2.5, 1.4);
+      g.closePath();
+      g.fill();
+
+      const bodyGrad = g.createRadialGradient(-1.5, -10, 1, 0, -8, 10);
       bodyGrad.addColorStop(0, "#ffffff");
       bodyGrad.addColorStop(0.8, "#edf4fc");
       bodyGrad.addColorStop(1, "#cadbf0");
-      ctx.fillStyle = bodyGrad;
-      ctx.beginPath();
-      ctx.ellipse(0, -8.2 + breathe * 0.4, 6.8, 8.2, 0, 0, Math.PI * 2);
-      ctx.fill();
+      g.fillStyle = bodyGrad;
+      g.beginPath();
+      g.ellipse(0, -8.2 + breathe * 0.4, 6.8, 8.2, 0, 0, Math.PI * 2);
+      g.fill();
 
-      ctx.strokeStyle = "rgba(118, 142, 174, 0.38)";
-      ctx.lineWidth = 0.9;
-      ctx.beginPath();
-      ctx.arc(-2.5, -7.8, 5.2, Math.PI * 0.65, Math.PI * 1.45);
-      ctx.arc(2.5, -7.8, 5.2, -Math.PI * 0.45, Math.PI * 0.35);
-      ctx.stroke();
+      g.strokeStyle = "rgba(118, 142, 174, 0.38)";
+      g.lineWidth = 0.9;
+      g.beginPath();
+      g.arc(-2.5, -7.8 - (isJammingBrand ? jamBob * 0.45 : 0), 5.2, Math.PI * 0.65, Math.PI * 1.45);
+      g.arc(2.5, -7.8 - (isJammingBrand ? jamBob * 0.45 : 0), 5.2, -Math.PI * 0.45, Math.PI * 0.35);
+      g.stroke();
 
-      ctx.fillStyle = "rgba(100, 122, 152, 0.4)";
-      ctx.fillRect(-4.2, -9.5, 1.8, 1);
-      ctx.fillRect(2.4, -9.2, 1.8, 1);
-      ctx.fillRect(-3.6, -6.4, 1.9, 1);
-      ctx.fillRect(1.8, -6.2, 1.9, 1);
+      g.fillStyle = "rgba(100, 122, 152, 0.4)";
+      g.fillRect(-4.2, -9.5, 1.8, 1);
+      g.fillRect(2.4, -9.2, 1.8, 1);
+      g.fillRect(-3.6, -6.4, 1.9, 1);
+      g.fillRect(1.8, -6.2, 1.9, 1);
 
-      ctx.save();
-      ctx.translate(0, -15.6 + breathe);
-      ctx.rotate(owl.headTilt);
+      g.save();
+      g.translate(0, -15.6 + breathe + (isJammingBrand ? jamBob * 0.65 : 0));
+      g.rotate(owl.headTilt);
 
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(0, 0, 5.4, 0, Math.PI * 2);
-      ctx.fill();
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      g.arc(0, 0, 5.4, 0, Math.PI * 2);
+      g.fill();
 
-      ctx.fillStyle = "rgba(226, 238, 252, 0.45)";
-      ctx.beginPath();
-      ctx.ellipse(0, 0.4, 4.3, 3.2, 0, 0, Math.PI * 2);
-      ctx.fill();
+      g.fillStyle = "rgba(226, 238, 252, 0.45)";
+      g.beginPath();
+      g.ellipse(0, 0.4, 4.3, 3.2, 0, 0, Math.PI * 2);
+      g.fill();
 
       if (owl.blinking > 0) {
-        ctx.strokeStyle = "#334155";
-        ctx.lineWidth = 1.05;
-        ctx.beginPath();
-        ctx.moveTo(-3.2, -0.2);
-        ctx.lineTo(-1.0, -0.2);
-        ctx.moveTo(1.0, -0.2);
-        ctx.lineTo(3.2, -0.2);
-        ctx.stroke();
+        g.strokeStyle = "#334155";
+        g.lineWidth = 1.05;
+        g.beginPath();
+        g.moveTo(-3.2, -0.2);
+        g.lineTo(-1.0, -0.2);
+        g.moveTo(1.0, -0.2);
+        g.lineTo(3.2, -0.2);
+        g.stroke();
       } else {
-        ctx.fillStyle = "#f59e0b";
-        ctx.beginPath();
-        ctx.arc(-2.1, -0.3, 1.5, 0, Math.PI * 2);
-        ctx.arc(2.1, -0.3, 1.5, 0, Math.PI * 2);
-        ctx.fill();
+        g.fillStyle = "#f59e0b";
+        g.beginPath();
+        g.arc(-2.1, -0.3, 1.5, 0, Math.PI * 2);
+        g.arc(2.1, -0.3, 1.5, 0, Math.PI * 2);
+        g.fill();
 
-        ctx.fillStyle = "#0f172a";
-        ctx.beginPath();
-        ctx.arc(-2.1, -0.3, 0.78, 0, Math.PI * 2);
-        ctx.arc(2.1, -0.3, 0.78, 0, Math.PI * 2);
-        ctx.fill();
+        g.fillStyle = "#0f172a";
+        g.beginPath();
+        g.arc(-2.1, -0.3, 0.78, 0, Math.PI * 2);
+        g.arc(2.1, -0.3, 0.78, 0, Math.PI * 2);
+        g.fill();
 
-        ctx.fillStyle = "#ffffff";
-        ctx.beginPath();
-        ctx.arc(-2.45, -0.65, 0.35, 0, Math.PI * 2);
-        ctx.arc(1.75, -0.65, 0.35, 0, Math.PI * 2);
-        ctx.fill();
+        g.fillStyle = "#ffffff";
+        g.beginPath();
+        g.arc(-2.45, -0.65, 0.35, 0, Math.PI * 2);
+        g.arc(1.75, -0.65, 0.35, 0, Math.PI * 2);
+        g.fill();
       }
 
-      ctx.fillStyle = "#1e293b";
-      ctx.beginPath();
-      ctx.moveTo(0, 0.4);
-      ctx.lineTo(-1.1, 1.7);
-      ctx.lineTo(0, 2.5);
-      ctx.lineTo(1.1, 1.7);
-      ctx.closePath();
-      ctx.fill();
+      g.fillStyle = "#1e293b";
+      g.beginPath();
+      g.moveTo(0, 0.4);
+      g.lineTo(-1.1, 1.7);
+      g.lineTo(0, 2.5);
+      g.lineTo(1.1, 1.7);
+      g.closePath();
+      g.fill();
 
-      ctx.restore();
+      g.restore();
+      g.restore();
     }
 
-    ctx.restore();
+    g.restore();
 
     // Subtle warm friendship sparkle floating between the Owl and Bunny during their rare hangout!
     if (owl.state === "hangout" && bunny) {
@@ -2077,19 +2745,52 @@
         wobbleVel: 0,
         rebuildProgress: 1,
         rebuildTimer: 0,
-        baseSlump: 0
+        baseSlump: 0,
+        hatState: "on", // on | bonked_look_up | pickup_hat
+        hatTimer: 0,
+        hatPickupDur: 2.2,
+        fallenHat: null
       };
     } else if (snowman.state === "standing" || snowman.state === "rebuilding") {
       snowman.x += (anchorX - snowman.x) * 0.15;
     }
   }
 
+  function bonkSnowmanWithIcicle(barLedge, icicleX) {
+    if (!snowman || snowman.state !== "standing" || snowman.hatState !== "on" || !barLedge) return;
+    const groundY = getSnowYAt(barLedge, snowman.x);
+    const side = icicleX <= snowman.x ? 1 : -1;
+    spawnIceShatter(snowman.x, groundY - 39, 8);
+    spawnPowderPuff(snowman.x, groundY - 37, side, 6, 0.85);
+    snowman.wobbleVel += side * 4.2;
+    snowman.hatState = "bonked_look_up";
+    snowman.hatTimer = 2.8;
+    snowman.fallenHat = {
+      x: snowman.x,
+      y: groundY - 40,
+      vx: side * (25 + Math.random() * 8),
+      vy: -102 - Math.random() * 18,
+      rot: -0.07,
+      vrot: side * 5.0,
+      bounces: 0,
+      landed: false,
+      side,
+      restX: snowman.x + side * 23,
+      restY: groundY - 3
+    };
+    nextSnowmanIcicleAt = simTime + 32 + Math.random() * 22;
+  }
+
   function knockOverSnowman(barLedge, pushDir) {
     if (!snowman || snowman.state !== "standing") return;
     const groundY = getSnowYAt(barLedge, snowman.x);
+    const hadHatOn = snowman.hatState === "on";
     snowman.state = "knocked";
     snowman.rebuildTimer = 7.5 + Math.random() * 3.5;
     snowman.baseSlump = 1;
+    snowman.hatState = "on";
+    snowman.hatTimer = 0;
+    snowman.fallenHat = null;
 
     spawnPowderPuff(snowman.x, groundY - 14, pushDir, 14, 1.45);
     spawnPowderPuff(snowman.x, groundY - 24, -pushDir, 6, 1.0);
@@ -2118,18 +2819,20 @@
       life: 9.0
     });
 
-    rollingBalls.push({
-      kind: "hat",
-      x: snowman.x + pushDir * 2,
-      y: groundY - 39,
-      r: 6.0,
-      vx: pushDir * (58 + Math.random() * 36),
-      vy: -150 - Math.random() * 30,
-      rot: 0,
-      vrot: pushDir * 8.5,
-      bounces: 0,
-      life: 4.5
-    });
+    if (hadHatOn) {
+      rollingBalls.push({
+        kind: "hat",
+        x: snowman.x + pushDir * 2,
+        y: groundY - 39,
+        r: 6.0,
+        vx: pushDir * (58 + Math.random() * 36),
+        vy: -150 - Math.random() * 30,
+        rot: 0,
+        vrot: pushDir * 8.5,
+        bounces: 0,
+        life: 4.5
+      });
+    }
   }
 
   function updateAndDrawSnowman(dt, barLedge) {
@@ -2251,13 +2954,106 @@
       snowman.wobble += snowman.wobbleVel * dt;
     }
 
+    // Update fallen top hat physics & snowman's startled look-up -> hat-pickup gag!
+    let pickupLean = 0;
+    let pickupProgress = 0;
+    let hatWorldDraw = null;
+
+    if (snowman.state === "standing" && snowman.hatState !== "on" && snowman.fallenHat) {
+      const fh = snowman.fallenHat;
+      if (!fh.landed) {
+        fh.vy += 420 * dt;
+        fh.x += fh.vx * dt;
+        // Keep the popped hat neatly within arm's reach beside the snowman
+        const minX = snowman.x - 26;
+        const maxX = snowman.x + 26;
+        if (fh.x < minX) {
+          fh.x = minX;
+          fh.vx *= -0.25;
+        } else if (fh.x > maxX) {
+          fh.x = maxX;
+          fh.vx *= -0.25;
+        }
+        fh.y += fh.vy * dt;
+        fh.rot += fh.vrot * dt;
+
+        const hatGroundY = getSnowYAt(barLedge, Math.min(barLedge.right, Math.max(barLedge.left, fh.x)));
+        if (fh.y >= hatGroundY - 2) {
+          fh.y = hatGroundY - 2;
+          if (Math.abs(fh.vy) > 45 && fh.bounces < 1) {
+            fh.vy = -fh.vy * 0.34;
+            fh.vx *= 0.45;
+            fh.bounces += 1;
+            spawnPowderPuff(fh.x, hatGroundY, fh.side, 4, 0.55);
+          } else {
+            fh.vy = 0;
+            fh.vx = 0;
+            fh.landed = true;
+            fh.rot = fh.side * 0.36;
+            fh.restX = fh.x;
+            fh.restY = fh.y;
+          }
+        }
+      }
+
+      if (snowman.hatState === "bonked_look_up") {
+        snowman.hatTimer -= dt;
+        hatWorldDraw = { x: fh.x, y: fh.y, rot: fh.rot };
+        if (snowman.hatTimer <= 0 && fh.landed) {
+          snowman.hatState = "pickup_hat";
+          snowman.hatTimer = 0;
+        }
+      } else if (snowman.hatState === "pickup_hat") {
+        snowman.hatTimer += dt;
+        pickupProgress = Math.min(1, snowman.hatTimer / snowman.hatPickupDur);
+
+        if (pickupProgress < 0.42) {
+          const t = pickupProgress / 0.42;
+          const e = t * t * (3 - 2 * t);
+          pickupLean = fh.side * 0.24 * e;
+          hatWorldDraw = { x: fh.restX, y: fh.restY, rot: fh.rot };
+        } else if (pickupProgress < 0.86) {
+          const t = (pickupProgress - 0.42) / 0.44;
+          const e = t * t * (3 - 2 * t);
+          pickupLean = fh.side * 0.24 * (1 - e);
+          const ctrlX = snowman.x + fh.side * 22;
+          const ctrlY = groundY - 46;
+          const endX = snowman.x;
+          const endY = groundY - 42;
+          const inv = 1 - e;
+          hatWorldDraw = {
+            x: inv * inv * fh.restX + 2 * inv * e * ctrlX + e * e * endX,
+            y: inv * inv * fh.restY + 2 * inv * e * ctrlY + e * e * endY,
+            rot: fh.rot * (1 - e) + -0.07 * e
+          };
+        } else {
+          const t = (pickupProgress - 0.86) / 0.14;
+          const e = t * t * (3 - 2 * t);
+          pickupLean = 0;
+          hatWorldDraw = {
+            x: snowman.x,
+            y: groundY - 42 + 4 * e,
+            rot: -0.07
+          };
+        }
+
+        if (pickupProgress >= 1) {
+          snowman.hatState = "on";
+          snowman.fallenHat = null;
+          snowman.wobbleVel += -fh.side * 1.45;
+          spawnPowderPuff(snowman.x, groundY - 38, 0, 4, 0.55);
+          hatWorldDraw = null;
+        }
+      }
+    }
+
     const scale = snowman.state === "rebuilding"
       ? 0.25 + 0.75 * (1 - Math.pow(1 - snowman.rebuildProgress, 3))
       : 1;
 
     ctx.save();
     ctx.translate(snowman.x, groundY);
-    ctx.rotate(snowman.wobble);
+    ctx.rotate(snowman.wobble + pickupLean);
     ctx.scale(scale, scale);
 
     ctx.fillStyle = "rgba(86, 114, 152, 0.3)";
@@ -2278,18 +3074,51 @@
 
     drawBall(-8.5, 11.2);
 
+    // Twig arms react expressively: startled raise when looking up, or reaching to pick up the dropped hat!
+    const isLookingUp = snowman.hatState === "bonked_look_up";
+    const isPickingHat = snowman.hatState === "pickup_hat" && snowman.fallenHat;
+    const hatSide = snowman.fallenHat ? snowman.fallenHat.side : 1;
+
     ctx.strokeStyle = "#6b4730";
     ctx.lineWidth = 1.65;
     ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(-7.5, -20);
-    ctx.lineTo(-17, -26);
-    ctx.moveTo(-13.5, -24);
-    ctx.lineTo(-16.5, -29);
-    ctx.moveTo(7.5, -20);
-    ctx.lineTo(17, -25.5);
-    ctx.moveTo(13.5, -23.5);
-    ctx.lineTo(16.8, -28.5);
+
+    // Left arm
+    if (isPickingHat && hatSide < 0 && hatWorldDraw) {
+      const localX = hatWorldDraw.x - snowman.x;
+      const localY = hatWorldDraw.y - groundY;
+      ctx.moveTo(-7.5, -20);
+      ctx.lineTo(Math.max(-23, Math.min(-8, localX + 3)), Math.min(-3, Math.max(-40, localY - 2)));
+    } else if (isLookingUp) {
+      ctx.moveTo(-7.5, -20);
+      ctx.lineTo(-16.2, -31.5);
+      ctx.moveTo(-13.5, -28);
+      ctx.lineTo(-17.8, -33.8);
+    } else {
+      ctx.moveTo(-7.5, -20);
+      ctx.lineTo(-17, -26);
+      ctx.moveTo(-13.5, -24);
+      ctx.lineTo(-16.5, -29);
+    }
+
+    // Right arm
+    if (isPickingHat && hatSide > 0 && hatWorldDraw) {
+      const localX = hatWorldDraw.x - snowman.x;
+      const localY = hatWorldDraw.y - groundY;
+      ctx.moveTo(7.5, -20);
+      ctx.lineTo(Math.min(23, Math.max(8, localX - 3)), Math.min(-3, Math.max(-40, localY - 2)));
+    } else if (isLookingUp) {
+      ctx.moveTo(7.5, -20);
+      ctx.lineTo(16.2, -31.0);
+      ctx.moveTo(13.5, -27.5);
+      ctx.lineTo(17.8, -33.2);
+    } else {
+      ctx.moveTo(7.5, -20);
+      ctx.lineTo(17, -25.5);
+      ctx.moveTo(13.5, -23.5);
+      ctx.lineTo(16.8, -28.5);
+    }
     ctx.stroke();
 
     drawBall(-21, 8.6);
@@ -2314,35 +3143,72 @@
     ctx.arc(0, -16.6, 1.3, 0, Math.PI * 2);
     ctx.fill();
 
+    // Eyes & expression shift upward when bonked by an icicle, or glance toward his hat while picking it up
+    const eyeShiftY = isLookingUp ? -2.2 : (isPickingHat && pickupProgress < 0.55 ? 0.9 : 0);
+    const eyeShiftX = isPickingHat && pickupProgress < 0.55 ? hatSide * 1.1 : 0;
+
     ctx.beginPath();
-    ctx.arc(-2.3, -33.5, 1.05, 0, Math.PI * 2);
-    ctx.arc(2.3, -33.5, 1.05, 0, Math.PI * 2);
+    ctx.arc(-2.3 + eyeShiftX, -33.5 + eyeShiftY, 1.05, 0, Math.PI * 2);
+    ctx.arc(2.3 + eyeShiftX, -33.5 + eyeShiftY, 1.05, 0, Math.PI * 2);
     ctx.fill();
-    for (let m = -2; m <= 2; m++) {
+
+    if (isLookingUp) {
+      // Surprised tiny "o" mouth while staring straight up at the sky
+      ctx.strokeStyle = "#1a202e";
+      ctx.lineWidth = 1.05;
       ctx.beginPath();
-      ctx.arc(m * 1.45, -29.5 - (m * m) * 0.12, 0.58, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(0, -29.8, 1.3, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      for (let m = -2; m <= 2; m++) {
+        ctx.beginPath();
+        ctx.arc(m * 1.45, -29.5 - (m * m) * 0.12, 0.58, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
+    // Carrot nose tilts upward when looking at the sky
     ctx.fillStyle = "#f97316";
     ctx.beginPath();
-    ctx.moveTo(0, -32.2);
-    ctx.lineTo(6.6, -31.0);
-    ctx.lineTo(0, -30.2);
+    if (isLookingUp) {
+      ctx.moveTo(0, -33.4);
+      ctx.lineTo(5.6, -35.8);
+      ctx.lineTo(0, -31.6);
+    } else {
+      ctx.moveTo(0, -32.2);
+      ctx.lineTo(6.6, -31.0);
+      ctx.lineTo(0, -30.2);
+    }
     ctx.closePath();
     ctx.fill();
 
-    ctx.save();
-    ctx.translate(0, -38);
-    ctx.rotate(-0.07);
-    ctx.fillStyle = "#181e2c";
-    ctx.fillRect(-8, -1, 16, 2.3);
-    ctx.fillRect(-5.2, -9.2, 10.4, 8.6);
-    ctx.fillStyle = "#e11d48";
-    ctx.fillRect(-5.2, -3.1, 10.4, 2.1);
-    ctx.restore();
+    // Draw top hat on head only when hatState === "on"
+    if (snowman.hatState === "on") {
+      ctx.save();
+      ctx.translate(0, -38);
+      ctx.rotate(-0.07);
+      ctx.fillStyle = "#181e2c";
+      ctx.fillRect(-8, -1, 16, 2.3);
+      ctx.fillRect(-5.2, -9.2, 10.4, 8.6);
+      ctx.fillStyle = "#e11d48";
+      ctx.fillRect(-5.2, -3.1, 10.4, 2.1);
+      ctx.restore();
+    }
 
     ctx.restore();
+
+    // Render the dropped / being-picked-up top hat in world space
+    if (hatWorldDraw) {
+      ctx.save();
+      ctx.translate(hatWorldDraw.x, hatWorldDraw.y);
+      ctx.rotate(hatWorldDraw.rot);
+      ctx.fillStyle = "#181e2c";
+      ctx.fillRect(-8, -1, 16, 2.3);
+      ctx.fillRect(-5.2, -9.2, 10.4, 8.6);
+      ctx.fillStyle = "#e11d48";
+      ctx.fillRect(-5.2, -3.1, 10.4, 2.1);
+      ctx.restore();
+    }
   }
 
   function pickBunnyOutcome() {
@@ -2428,21 +3294,90 @@
       }
     }
 
-    if (bunny.state === "carried" || bunny.state === "hangout") {
-      // Positioned & coordinated by the Snowy Owl during the rare hangout sequence!
+    if (bunny.state === "in_cabin") {
+      // Warming up cozily inside the distant alpine cabin with the snowy owl!
+      return;
+    }
+
+    if (bunny.state === "carried" || bunny.state === "hangout" || bunny.state === "cabin_greet") {
+      // Positioned & coordinated by the Snowy Owl during the hangout / cabin visit sequence!
       const bx = bunny.x;
-      const by = typeof bunny.y === "number" ? bunny.y : getSnowYAt(barLedge, bx);
+      const baseY = typeof bunny.y === "number" ? bunny.y : getSnowYAt(barLedge, bx);
       const isCarried = bunny.state === "carried";
-      const earWiggle = Math.sin(simTime * (isCarried ? 10 : 8)) * 0.24;
-      const swayRot = isCarried ? Math.sin(simTime * 7.5) * 0.1 : 0;
-      drawBunnySprite(bx, by, bunny.dir, {
-        jumpOffset: isCarried ? 6 : 0,
-        bodyRot: swayRot,
-        dizzyStars: false,
-        earWiggle,
-        hopPhase: isCarried ? 0.5 : 0,
-        showShadow: !isCarried
-      });
+
+      if (isCarried) {
+        // When the owl is carrying the bunny at depth (or behind UI), updateAndDrawSnowOwl renders it scaled on the matching layer!
+        if (owl && (owl.inBackground || (typeof owl.depthScale === "number" && owl.depthScale < 0.99))) {
+          return;
+        }
+        const earWiggle = Math.sin(simTime * 10) * 0.24;
+        const swayRot = Math.sin(simTime * 7.5) * 0.1;
+        drawBunnySprite(bx, baseY, bunny.dir, {
+          jumpOffset: 6,
+          bodyRot: swayRot,
+          dizzyStars: false,
+          earWiggle,
+          hopPhase: 0.5,
+          showShadow: false
+        });
+        return;
+      }
+
+      // Celebratory jump-turn on landing so the bunny hops and turns to face the screen!
+      const jumpDur = bunny.hangoutJumpDur || 0.56;
+      bunny.hangoutJumpT = Math.min(1, (bunny.hangoutJumpT || 0) + dt / jumpDur);
+      const p = bunny.hangoutJumpT;
+      const jumpArc = p < 1 ? Math.sin(p * Math.PI) * 14 : 0;
+
+      if (p >= 1 && !bunny.hangoutTurnLanded) {
+        bunny.hangoutTurnLanded = true;
+        spawnPowderPuff(bx, baseY, 0, 5, 0.75);
+      }
+
+      if (bunny.state === "cabin_greet") {
+        bunny.greetTimer = (bunny.greetTimer ?? 1.8) - dt;
+        if (bunny.greetTimer <= 0) {
+          bunny.state = "hop";
+          bunny.hopPhase = 0;
+          return;
+        }
+      }
+
+      // Cute occasional blink while facing the viewer
+      bunny.blinkTimer = (bunny.blinkTimer ?? 1.8) - dt;
+      if (bunny.blinkTimer <= 0) {
+        bunny.blinking = 0.14;
+        bunny.blinkTimer = 2.0 + Math.random() * 2.4;
+      }
+      if (bunny.blinking > 0) bunny.blinking = Math.max(0, bunny.blinking - dt);
+
+      const earWiggle = Math.sin(simTime * 5.2) * 0.14;
+      if (p < 0.46) {
+        // First half of jump: narrow sideways profile as the bunny pivots toward the viewer
+        const turnScale = Math.max(0.18, 1 - (p / 0.46) * 0.85);
+        ctx.save();
+        ctx.translate(bx, baseY - jumpArc);
+        ctx.scale(turnScale, 1 + Math.sin(p * Math.PI) * 0.08);
+        drawBunnySprite(0, 0, bunny.dir, {
+          jumpOffset: jumpArc,
+          bodyRot: -0.08 * bunny.dir,
+          dizzyStars: false,
+          earWiggle,
+          hopPhase: p,
+          showShadow: false
+        });
+        ctx.restore();
+      } else {
+        // Second half of jump & settled hangout: adorable front-facing bunny looking right at the user!
+        const openScale = p < 1 ? Math.min(1, 0.22 + ((p - 0.46) / 0.54) * 0.78) : 1;
+        drawFrontFacingBunny(bx, baseY - jumpArc, {
+          jumpOffset: jumpArc,
+          scaleX: openScale,
+          earWiggle,
+          blinking: bunny.blinking > 0,
+          showShadow: true
+        });
+      }
       return;
     }
 
@@ -2572,172 +3507,323 @@
     });
   }
 
-  function drawBunnySprite(bx, by, dir, opts) {
+  function drawBunnySprite(bx, by, dir, opts, g = ctx) {
     const { jumpOffset, bodyRot, dizzyStars, earWiggle, hopPhase, showShadow } = opts;
-    ctx.save();
-    ctx.translate(bx, by);
+    g.save();
+    g.translate(bx, by);
 
     // Shadow on snow/perch surface
     if (showShadow) {
-      ctx.fillStyle = "rgba(96, 126, 168, 0.28)";
-      ctx.beginPath();
-      ctx.ellipse(0, jumpOffset + 1, Math.max(3.5, 8.5 - jumpOffset * 0.12), 2.2, 0, 0, Math.PI * 2);
-      ctx.fill();
+      g.fillStyle = "rgba(96, 126, 168, 0.28)";
+      g.beginPath();
+      g.ellipse(0, jumpOffset + 1, Math.max(3.5, 8.5 - jumpOffset * 0.12), 2.2, 0, 0, Math.PI * 2);
+      g.fill();
     }
 
-    ctx.scale(dir, 1);
+    g.scale(dir, 1);
     if (bodyRot) {
-      ctx.translate(0, -7);
-      ctx.rotate(bodyRot);
-      ctx.translate(0, 7);
+      g.translate(0, -7);
+      g.rotate(bodyRot);
+      g.translate(0, 7);
     }
 
     // Fluffy tail
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(-8.5, -5.5, 3.2, 0, Math.PI * 2);
-    ctx.fill();
+    g.fillStyle = "#ffffff";
+    g.beginPath();
+    g.arc(-8.5, -5.5, 3.2, 0, Math.PI * 2);
+    g.fill();
 
     // Body
-    ctx.fillStyle = "#f4f8ff";
-    ctx.beginPath();
-    ctx.ellipse(-1, -6.5, 8.2, 5.8, jumpOffset > 2 ? -0.18 : 0, 0, Math.PI * 2);
-    ctx.fill();
+    g.fillStyle = "#f4f8ff";
+    g.beginPath();
+    g.ellipse(-1, -6.5, 8.2, 5.8, jumpOffset > 2 ? -0.18 : 0, 0, Math.PI * 2);
+    g.fill();
 
     // Paws
-    ctx.fillStyle = "#e6eef9";
-    ctx.beginPath();
-    ctx.ellipse(-4.5, -1.6, 3.2, 1.8, 0, 0, Math.PI * 2);
-    ctx.ellipse(4.8, -1.8, 2.4, 1.6, 0, 0, Math.PI * 2);
-    ctx.fill();
+    g.fillStyle = "#e6eef9";
+    g.beginPath();
+    g.ellipse(-4.5, -1.6, 3.2, 1.8, 0, 0, Math.PI * 2);
+    g.ellipse(4.8, -1.8, 2.4, 1.6, 0, 0, Math.PI * 2);
+    g.fill();
 
     // Cozy matching crimson scarf around the bunny's neck with fluttering trailing tails!
     const scarfFlutter = Math.sin(simTime * 7.5 + hopPhase * 5) * 1.9 + (jumpOffset > 2 ? 1.8 : 0);
-    ctx.strokeStyle = "#f43f5e";
-    ctx.lineWidth = 2.2;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(2.4, -8.5);
-    ctx.quadraticCurveTo(-4.2, -9.8 - scarfFlutter * 0.4, -10.5, -11.2 - scarfFlutter);
-    ctx.stroke();
-    ctx.strokeStyle = "#be123c";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(2.0, -8.0);
-    ctx.quadraticCurveTo(-3.5, -7.8 - scarfFlutter * 0.25, -8.6, -8.2 - scarfFlutter * 0.65);
-    ctx.stroke();
+    g.strokeStyle = "#f43f5e";
+    g.lineWidth = 2.2;
+    g.lineCap = "round";
+    g.beginPath();
+    g.moveTo(2.4, -8.5);
+    g.quadraticCurveTo(-4.2, -9.8 - scarfFlutter * 0.4, -10.5, -11.2 - scarfFlutter);
+    g.stroke();
+    g.strokeStyle = "#be123c";
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.moveTo(2.0, -8.0);
+    g.quadraticCurveTo(-3.5, -7.8 - scarfFlutter * 0.25, -8.6, -8.2 - scarfFlutter * 0.65);
+    g.stroke();
 
     // Head
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(6.2, -11.2, 4.9, 0, Math.PI * 2);
-    ctx.fill();
+    g.fillStyle = "#ffffff";
+    g.beginPath();
+    g.arc(6.2, -11.2, 4.9, 0, Math.PI * 2);
+    g.fill();
 
     // Scarf neck wrap (sits snugly at base of bunny's head/neck)
-    ctx.fillStyle = "#e11d48";
-    ctx.beginPath();
-    ctx.ellipse(3.6, -8.4, 4.4, 1.75, -0.32, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#fda4af";
-    ctx.fillRect(2.1, -9.2, 1.2, 2.0);
-    ctx.fillRect(4.5, -8.4, 1.2, 1.8);
+    g.fillStyle = "#e11d48";
+    g.beginPath();
+    g.ellipse(3.6, -8.4, 4.4, 1.75, -0.32, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#fda4af";
+    g.fillRect(2.1, -9.2, 1.2, 2.0);
+    g.fillRect(4.5, -8.4, 1.2, 1.8);
 
     // Back ear (pokes up through the knit winter hat!)
-    ctx.save();
-    ctx.translate(3.8, -15.2);
-    ctx.rotate(-0.22 + earWiggle * 0.7);
-    ctx.fillStyle = "#e5eefb";
-    ctx.beginPath();
-    ctx.ellipse(0, -4.6, 1.8, 5.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    g.save();
+    g.translate(3.8, -15.2);
+    g.rotate(-0.22 + earWiggle * 0.7);
+    g.fillStyle = "#e5eefb";
+    g.beginPath();
+    g.ellipse(0, -4.6, 1.8, 5.2, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
 
     // Cozy knit winter beanie hat sitting atop the bunny's head (with ear holes!)
-    ctx.save();
-    ctx.translate(5.7, -14.2);
-    ctx.rotate(-0.16);
-    // Knit dome
-    ctx.fillStyle = "#e11d48";
-    ctx.beginPath();
-    ctx.arc(0, 0.3, 4.7, Math.PI, 0, false);
-    ctx.closePath();
-    ctx.fill();
-    // Subtle lighter winter stripe across beanie
-    ctx.strokeStyle = "#fda4af";
-    ctx.lineWidth = 1.05;
-    ctx.beginPath();
-    ctx.arc(0, 0.3, 3.3, Math.PI * 1.15, Math.PI * 1.85, false);
-    ctx.stroke();
-    // Fluffy white ribbed cuff brim
-    ctx.fillStyle = "#f8fafc";
-    ctx.beginPath();
-    ctx.roundRect(-5.0, -0.6, 10.0, 2.1, 1.0);
-    ctx.fill();
-    // Cute pom-pom tucked behind the ears on the crown
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(-3.9, -3.5, 1.9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    g.save();
+    g.translate(5.7, -14.2);
+    g.rotate(-0.16);
+    g.fillStyle = "#e11d48";
+    g.beginPath();
+    g.arc(0, 0.3, 4.7, Math.PI, 0, false);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = "#fda4af";
+    g.lineWidth = 1.05;
+    g.beginPath();
+    g.arc(0, 0.3, 3.3, Math.PI * 1.15, Math.PI * 1.85, false);
+    g.stroke();
+    g.fillStyle = "#f8fafc";
+    g.beginPath();
+    g.roundRect(-5.0, -0.6, 10.0, 2.1, 1.0);
+    g.fill();
+    g.fillStyle = "#ffffff";
+    g.beginPath();
+    g.arc(-3.9, -3.5, 1.9, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
 
     // Front ear (emerges cleanly through the hat with a tiny knit rim at its base!)
-    ctx.save();
-    ctx.translate(5.5, -15.5);
-    ctx.rotate(-0.08 + earWiggle);
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.ellipse(0, -4.8, 1.9, 5.4, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#f9b4c4";
-    ctx.beginPath();
-    ctx.ellipse(0, -4.5, 0.9, 3.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Tiny crimson knit cuff right where the ear pokes through the hat
-    ctx.fillStyle = "#be123c";
-    ctx.beginPath();
-    ctx.ellipse(0, -0.3, 2.1, 0.85, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    g.save();
+    g.translate(5.5, -15.5);
+    g.rotate(-0.08 + earWiggle);
+    g.fillStyle = "#ffffff";
+    g.beginPath();
+    g.ellipse(0, -4.8, 1.9, 5.4, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#f9b4c4";
+    g.beginPath();
+    g.ellipse(0, -4.5, 0.9, 3.3, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "#be123c";
+    g.beginPath();
+    g.ellipse(0, -0.3, 2.1, 0.85, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
 
     // Eye (X when dizzy)
-    ctx.fillStyle = "#141a26";
+    g.fillStyle = "#141a26";
     if (dizzyStars) {
-      ctx.strokeStyle = "#141a26";
-      ctx.lineWidth = 1.1;
-      ctx.beginPath();
-      ctx.moveTo(7.1, -12.7);
-      ctx.lineTo(9.1, -10.8);
-      ctx.moveTo(9.1, -12.7);
-      ctx.lineTo(7.1, -10.8);
-      ctx.stroke();
+      g.strokeStyle = "#141a26";
+      g.lineWidth = 1.1;
+      g.beginPath();
+      g.moveTo(7.1, -12.7);
+      g.lineTo(9.1, -10.8);
+      g.moveTo(9.1, -12.7);
+      g.lineTo(7.1, -10.8);
+      g.stroke();
     } else {
-      ctx.beginPath();
-      ctx.arc(8.1, -11.8, 1.15, 0, Math.PI * 2);
-      ctx.fill();
+      g.beginPath();
+      g.arc(8.1, -11.8, 1.15, 0, Math.PI * 2);
+      g.fill();
     }
 
     // Pink nose
-    ctx.fillStyle = "#f48aa4";
-    ctx.beginPath();
-    ctx.arc(10.8, -10.6, 1.0, 0, Math.PI * 2);
-    ctx.fill();
+    g.fillStyle = "#f48aa4";
+    g.beginPath();
+    g.arc(10.8, -10.6, 1.0, 0, Math.PI * 2);
+    g.fill();
 
-    ctx.restore();
+    g.restore();
 
     if (dizzyStars) {
-      ctx.save();
-      ctx.translate(bx, by - 24);
+      g.save();
+      g.translate(bx, by - 24);
       for (let k = 0; k < 3; k++) {
         const ang = simTime * 6.5 + (k * Math.PI * 2) / 3;
         const sx = Math.cos(ang) * 10;
         const sy = Math.sin(ang) * 3.5;
-        ctx.fillStyle = "rgba(253, 224, 71, 0.92)";
-        ctx.beginPath();
-        ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
-        ctx.fill();
+        g.fillStyle = "rgba(253, 224, 71, 0.92)";
+        g.beginPath();
+        g.arc(sx, sy, 1.8, 0, Math.PI * 2);
+        g.fill();
       }
+      g.restore();
+    }
+  }
+
+  function drawFrontFacingBunny(bx, by, opts) {
+    const { jumpOffset = 0, scaleX = 1, earWiggle = 0, blinking = false, showShadow = true } = opts;
+    const breathe = Math.sin(simTime * 2.8) * 0.35;
+
+    ctx.save();
+    ctx.translate(bx, by);
+
+    if (showShadow) {
+      ctx.fillStyle = "rgba(15, 23, 42, 0.3)";
+      ctx.beginPath();
+      ctx.ellipse(0, jumpOffset + 0.8, Math.max(3.6, 7.6 - jumpOffset * 0.16), 2.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.scale(scaleX, 1);
+
+    // Cozy sitting plump snowy-white body
+    const bodyGrad = ctx.createRadialGradient(-1.2, -7.5, 1, 0, -6.2, 8.5);
+    bodyGrad.addColorStop(0, "#ffffff");
+    bodyGrad.addColorStop(0.8, "#f1f6fd");
+    bodyGrad.addColorStop(1, "#d8e5f5");
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -6.0 + breathe * 0.3, 6.8, 6.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cute tucked front paws resting forward on the FREQ logo / perch
+    ctx.fillStyle = "#e6eef9";
+    ctx.beginPath();
+    ctx.ellipse(-3.6, -1.2, 2.3, 1.5, 0.15, 0, Math.PI * 2);
+    ctx.ellipse(3.6, -1.2, 2.3, 1.5, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft belly highlight
+    ctx.fillStyle = "rgba(255, 255, 255, 0.65)";
+    ctx.beginPath();
+    ctx.ellipse(0, -5.2, 3.6, 3.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Matching crimson knit scarf wrapped across chest with two front tails
+    const tailSway = Math.sin(simTime * 4.2) * 0.7;
+    ctx.fillStyle = "#be123c";
+    ctx.beginPath();
+    ctx.roundRect(1.1 + tailSway * 0.35, -9.2, 2.1, 4.9, 1.0);
+    ctx.fill();
+    ctx.fillStyle = "#f43f5e";
+    ctx.beginPath();
+    ctx.roundRect(-2.6 + tailSway * 0.25, -9.0, 2.0, 4.2, 1.0);
+    ctx.fill();
+    ctx.fillStyle = "#e11d48";
+    ctx.beginPath();
+    ctx.ellipse(0, -9.6 + breathe * 0.4, 5.2, 1.85, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fda4af";
+    ctx.fillRect(-2.4, -10.5 + breathe * 0.4, 1.1, 1.8);
+    ctx.fillRect(1.3, -10.5 + breathe * 0.4, 1.1, 1.8);
+
+    // Round front-facing bunny head
+    ctx.save();
+    ctx.translate(0, -13.6 + breathe);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 5.4, 4.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cozy crimson winter beanie sitting squarely atop the bunny's head
+    ctx.fillStyle = "#e11d48";
+    ctx.beginPath();
+    ctx.arc(0, -1.8, 5.1, Math.PI, 0, false);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#fda4af";
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.arc(0, -1.8, 3.6, Math.PI * 1.12, Math.PI * 1.88, false);
+    ctx.stroke();
+    // Pom-pom centered behind the ears on the crown
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(0, -6.9, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    // Fluffy white ribbed cuff brim
+    ctx.fillStyle = "#f8fafc";
+    ctx.beginPath();
+    ctx.roundRect(-5.4, -2.7, 10.8, 2.0, 1.0);
+    ctx.fill();
+
+    // Left & right ears poking straight up through the beanie ear holes!
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(side * 2.5, -4.6);
+      ctx.rotate(side * 0.16 + earWiggle * side * 0.65);
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.ellipse(0, -4.6, 1.85, 5.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f9b4c4";
+      ctx.beginPath();
+      ctx.ellipse(0, -4.4, 0.88, 3.1, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Tiny knit grommet rim where each ear pokes through the beanie
+      ctx.fillStyle = "#be123c";
+      ctx.beginPath();
+      ctx.ellipse(0, -0.2, 2.0, 0.78, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.restore();
     }
+
+    // Rosy winter cheeks
+    ctx.fillStyle = "rgba(244, 114, 182, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(-3.1, 1.4, 1.25, 0.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(3.1, 1.4, 1.25, 0.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expressive front-facing eyes (blink occasionally!)
+    if (blinking) {
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(-2.9, 0.2);
+      ctx.lineTo(-1.2, 0.2);
+      ctx.moveTo(1.2, 0.2);
+      ctx.lineTo(2.9, 0.2);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.arc(-2.05, 0.1, 1.15, 0, Math.PI * 2);
+      ctx.arc(2.05, 0.1, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(-2.38, -0.25, 0.4, 0, Math.PI * 2);
+      ctx.arc(1.72, -0.25, 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tiny pink nose & happy little :3 bunny mouth
+    ctx.fillStyle = "#f472b6";
+    ctx.beginPath();
+    ctx.ellipse(0, 1.35, 0.95, 0.68, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#64748b";
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.arc(-0.75, 2.05, 0.78, 0, Math.PI * 0.85);
+    ctx.moveTo(0, 2.05);
+    ctx.arc(0.75, 2.05, 0.78, Math.PI * 0.15, Math.PI);
+    ctx.stroke();
+
+    ctx.restore();
+    ctx.restore();
   }
 
   function drawFlake(f, renderX) {
@@ -2805,9 +3891,8 @@
       lastScanTs = ts;
     }
 
-    const ambientDrift = Math.sin(simTime * 0.22) * 0.22;
-    const goalP = mouseX > -9000 ? targetParallaxX : ambientDrift;
-    parallaxX += (goalP - parallaxX) * Math.min(1, dt * 3.2);
+    // Keep clouds, mountains, and snowfall calm and natural (never shifted by mouse movement)
+    parallaxX = 0;
 
     const windScale = weather ? Math.min(1.5, Math.max(0.85, weather.wind_mph / 9.0)) : 1.05;
     windX =
@@ -2885,8 +3970,9 @@
     updateAndDrawSnowman(dt, barLedge);
     updateAndDrawBunny(dt, barLedge);
 
-    // 5. Snowy Owl + rare Owl & Bunny Hangout + billowing snow-cloud poofs
+    // 5. Snowy Owl + 20s FREQ Jamming Music Notes + rare Owl & Bunny Hangout + billowing snow-cloud poofs
     updateAndDrawSnowOwl(dt, barLedge);
+    updateAndDrawMusicNotes(dt);
     updateAndDrawSnowClouds(dt, groundClipY);
 
     // 8. Midground & Foreground bokeh snow — ALL stop and pile up on the ground snowbank above the toolbar
@@ -3021,6 +4107,15 @@
     snowClouds = [];
     chimneySmoke = [];
     shootingStar = null;
+    cabinHitRect = null;
+    cabinBeaconTimer = 0;
+    cabinHovered = false;
+    forceOwlBunnyCabinVisit = false;
+    musicNotes = [];
+    mountainHikers = null;
+    summitFlag = null;
+    setBrandJamming(false);
+    document.body.style.cursor = "";
     syncTopBarReadout(false);
     if (canvas && ctx) {
       ctx.clearRect(0, 0, vw, vh);
@@ -3041,6 +4136,25 @@
     if (active) lastScanTs = 0;
   }
 
+  function isPointInCabin(x, y, target) {
+    if (!cabinHitRect) return false;
+    if (
+      target &&
+      typeof target.closest === "function" &&
+      target.closest(
+        "button, a, input, select, textarea, .media-card, .qp-row, .explore-spot-card, .track-row, .nav-item, .playlist-item, .mood-chip, .search-pill, .transport-bar, .launcher-inner, .platform-card, .launcher-import-step"
+      )
+    ) {
+      return false;
+    }
+    return (
+      x >= cabinHitRect.x &&
+      x <= cabinHitRect.x + cabinHitRect.w &&
+      y >= cabinHitRect.y &&
+      y <= cabinHitRect.y + cabinHitRect.h
+    );
+  }
+
   window.addEventListener("resize", () => {
     if (active) {
       ensureCanvas();
@@ -3055,12 +4169,47 @@
       if (mouseX > -9000) mouseVx = e.clientX - mouseX;
       mouseX = e.clientX;
       mouseY = e.clientY;
-      if (vw > 0) {
-        targetParallaxX = (e.clientX / vw - 0.5) * 2;
+      const hit = isPointInCabin(e.clientX, e.clientY, e.target);
+      if (hit !== cabinHovered) {
+        cabinHovered = hit;
+        document.body.style.cursor = hit ? "pointer" : "";
       }
     },
     { passive: true }
   );
+
+  window.addEventListener("click", (e) => {
+    if (!active || !cabinHitRect) return;
+    if (!isPointInCabin(e.clientX, e.clientY, e.target)) return;
+
+    // Secret cozy cabin signal: next owl scoops up the bunny and flies deep into the background to visit the glowing alpine cabin!
+    forceOwlBunnyCabinVisit = true;
+    cabinBeaconTimer = 2.0;
+    window.dispatchEvent(new CustomEvent("freq-cabin-clicked"));
+
+    // Celebratory puff of extra chimney smoke so the user gets immediate visual feedback
+    for (let i = 0; i < 5; i++) {
+      if (chimneySmoke.length < 34) {
+        chimneySmoke.push({
+          x: cabinHitRect.cx + 3.2 + (Math.random() - 0.5) * 2,
+          y: cabinHitRect.cy - 6.8 - i * 1.4,
+          vx: windX * 10 + (Math.random() - 0.5) * 8,
+          vy: -13 - Math.random() * 6,
+          r: 2.2 + Math.random() * 1.2,
+          grow: 4.2 + Math.random() * 2.0,
+          life: 2.4 + Math.random() * 1.2,
+          maxLife: 3.6
+        });
+      }
+    }
+
+    if (!owl) {
+      nextOwlAt = Math.min(nextOwlAt, simTime + 1.2);
+    }
+    if (!bunny) {
+      nextBunnyAt = Math.min(nextBunnyAt, simTime + 0.25);
+    }
+  });
 
   window.addEventListener(
     "scroll",

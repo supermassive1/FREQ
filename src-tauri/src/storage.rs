@@ -219,6 +219,8 @@ pub struct FreqProfileStore {
     #[serde(default)]
     pub lyric_font: LyricFont,
     #[serde(default)]
+    pub ui_font: String,
+    #[serde(default)]
     pub fps_cap: FpsCap,
     #[serde(default = "default_true")]
     pub word_highlight: bool,
@@ -254,13 +256,21 @@ pub struct FreqProfileStore {
     pub pending_import_batches: Vec<PendingPlaylistBatch>,
     #[serde(default)]
     pub artist_graphs: HashMap<String, CachedArtistGraph>,
+    #[serde(default)]
+    pub unlocked_achievements: HashMap<String, u64>,
+    #[serde(default)]
+    pub playlists_created_count: u32,
+    #[serde(default)]
+    pub lyrics_stage_opens: u32,
+    #[serde(default)]
+    pub cabin_visits_triggered: u32,
 }
 
 impl Default for FreqProfileStore {
     fn default() -> Self {
         Self {
             default_platform: Some(Platform::YouTubeMusic),
-            theme_mode: ThemeMode::Ambient,
+            theme_mode: ThemeMode::WinterSnow,
             stage_effect: StageEffect::Blur,
             lyric_glow: true,
             lyric_font_size: 26.0,
@@ -270,6 +280,7 @@ impl Default for FreqProfileStore {
             show_stage_player: false,
             ui_skin: UiSkin::Glass,
             lyric_font: LyricFont::Sans,
+            ui_font: String::new(),
             fps_cap: FpsCap::Fps60,
             word_highlight: true,
             show_stage_playback_bar: true,
@@ -290,6 +301,10 @@ impl Default for FreqProfileStore {
             playlist_import_onboarding_done: false,
             pending_import_batches: Vec::new(),
             artist_graphs: HashMap::new(),
+            unlocked_achievements: HashMap::new(),
+            playlists_created_count: 0,
+            lyrics_stage_opens: 0,
+            cabin_visits_triggered: 0,
         }
     }
 }
