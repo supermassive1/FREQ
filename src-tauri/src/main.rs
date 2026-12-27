@@ -265,6 +265,7 @@ pub struct AppSnapshot {
     pub update_error: String,
     pub release_notes: ReleaseNotesPayload,
     pub scrobbles: Vec<ScrobbleEntry>,
+    pub total_scrobbles_count: usize,
     pub unlocked_achievements: HashMap<String, u64>,
     pub playlists_created_count: u32,
     pub lyrics_stage_opens: u32,
@@ -1496,7 +1497,17 @@ impl BackendState {
                 }
             }
         }
-        let mut top_genres: Vec<String> = genre_counts.into_keys().collect();
+        let mut ranked_genre_counts: Vec<(String, usize)> = genre_counts.into_iter().collect();
+        ranked_genre_counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut top_genres: Vec<String> = ranked_genre_counts.into_iter().map(|(g, _)| g).collect();
+        for seed_g in &self.store.taste_seeds {
+            let clean_seed = seed_g.trim();
+            if !clean_seed.is_empty()
+                && !top_genres.iter().any(|x| x.eq_ignore_ascii_case(clean_seed))
+            {
+                top_genres.push(clean_seed.to_string());
+            }
+        }
         for fallback_g in ["Metalcore", "Synthwave", "Hip-Hop", "Electronic", "Indie Rock", "Alternative"] {
             if !top_genres.iter().any(|x| x.eq_ignore_ascii_case(fallback_g)) {
                 top_genres.push(fallback_g.to_string());
@@ -1804,7 +1815,7 @@ impl BackendState {
         let _ = &similar_to_shelves;
 
         // Hydrate artist-seeded Daily/Curated cards with their own artist/genre pool first
-        for (idx, seed_name) in [(1usize, seed_d), (2usize, seed_c)] {
+        for (idx, seed_name) in [(0usize, seed_b), (1usize, seed_d), (2usize, seed_c)] {
             if let Some(card) = daily_and_essentials.get_mut(idx) {
                 let seed_pool = self.collect_artist_artwork_pool(seed_name);
                 if !seed_pool.is_empty() {
@@ -2109,7 +2120,13 @@ impl BackendState {
                 &self.store.last_seen_version,
                 env!("CARGO_PKG_VERSION"),
             ),
-            scrobbles: self.store.scrobbles.clone(),
+            scrobbles: {
+                const MAX_IPC_SCROBBLES: usize = 600;
+                let total = self.store.scrobbles.len();
+                let start = total.saturating_sub(MAX_IPC_SCROBBLES);
+                self.store.scrobbles[start..].to_vec()
+            },
+            total_scrobbles_count: self.store.scrobbles.len(),
             unlocked_achievements: self.store.unlocked_achievements.clone(),
             playlists_created_count: self.store.playlists_created_count,
             lyrics_stage_opens: self.store.lyrics_stage_opens,
@@ -2175,6 +2192,9 @@ fn trigger_lyrics_fetch(app: AppHandle, state: SharedState, force: bool) {
         if let Ok(mut guard) = state.lock() {
             match res {
                 Ok((is_synced, lines)) => {
+                    if guard.lyrics_cache.len() >= 60 {
+                        guard.lyrics_cache.clear();
+                    }
                     guard.lyrics_cache.insert(key.clone(), (is_synced, lines.clone()));
                     if guard.current_lyrics_key() == key && !guard.tracks.is_empty() {
                         let idx = guard.current_idx % guard.tracks.len();
@@ -5276,6 +5296,13 @@ fn main() {
         return;
     }
 
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--disable-extensions --disable-sync --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings --disable-client-side-phishing-detection --renderer-process-limit=2",
+        );
+    }
+
     #[cfg(target_os = "windows")]
     let _single_instance_guard = match single_instance::try_acquire() {
         Some(g) => g,
@@ -5773,12 +5800,22 @@ async fn browse_playlist_tracks(
     if pid.is_empty() {
         return Err("Missing playlist ID.".to_string());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let token = ensure_valid_access_token(&mut auth)?;
-        fetch_playlist_tracks(&token, &pid)
+    let prev_tok = auth.access_token.clone();
+    let prev_exp = auth.expires_at;
+    let (tracks_res, updated_auth) = tauri::async_runtime::spawn_blocking(move || {
+        let res = ensure_valid_access_token(&mut auth)
+            .and_then(|token| fetch_playlist_tracks(&token, &pid));
+        (res, auth)
     })
     .await
-    .map_err(|e| format!("Could not load playlist: {e}"))?
+    .map_err(|e| format!("Could not load playlist: {e}"))?;
+    if updated_auth.access_token != prev_tok || updated_auth.expires_at != prev_exp {
+        if let Ok(mut guard) = state.lock() {
+            guard.store.yt_auth = updated_auth;
+            let _ = guard.store.save();
+        }
+    }
+    tracks_res
 }
 
 #[tauri::command]
@@ -5796,12 +5833,22 @@ async fn browse_channel_tracks(
     if cid.is_empty() {
         return Err("Missing YouTube channel ID.".to_string());
     }
-    tauri::async_runtime::spawn_blocking(move || {
-        let token = ensure_valid_access_token(&mut auth)?;
-        fetch_channel_tracks(&token, &cid, &cname)
+    let prev_tok = auth.access_token.clone();
+    let prev_exp = auth.expires_at;
+    let (tracks_res, updated_auth) = tauri::async_runtime::spawn_blocking(move || {
+        let res = ensure_valid_access_token(&mut auth)
+            .and_then(|token| fetch_channel_tracks(&token, &cid, &cname));
+        (res, auth)
     })
     .await
-    .map_err(|e| format!("Could not load channel: {e}"))?
+    .map_err(|e| format!("Could not load channel: {e}"))?;
+    if updated_auth.access_token != prev_tok || updated_auth.expires_at != prev_exp {
+        if let Ok(mut guard) = state.lock() {
+            guard.store.yt_auth = updated_auth;
+            let _ = guard.store.save();
+        }
+    }
+    tracks_res
 }
 
 #[tauri::command]

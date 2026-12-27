@@ -632,6 +632,26 @@ impl FreqProfileStore {
             duration_sec: safe_duration,
         });
 
+        const MAX_STORED_SCROBBLES: usize = 2500;
+        if self.scrobbles.len() > MAX_STORED_SCROBBLES {
+            let excess = self.scrobbles.len() - MAX_STORED_SCROBBLES;
+            self.scrobbles.drain(0..excess);
+        }
+
+        const MAX_ARTIST_GRAPHS: usize = 120;
+        if self.artist_graphs.len() > MAX_ARTIST_GRAPHS {
+            let mut by_age: Vec<(String, u64)> = self
+                .artist_graphs
+                .iter()
+                .map(|(k, g)| (k.clone(), g.updated_at))
+                .collect();
+            by_age.sort_by_key(|(_, ts)| *ts);
+            let remove_n = self.artist_graphs.len().saturating_sub(MAX_ARTIST_GRAPHS);
+            for (old_key, _) in by_age.into_iter().take(remove_n) {
+                self.artist_graphs.remove(&old_key);
+            }
+        }
+
         self.save()
     }
 

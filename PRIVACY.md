@@ -27,7 +27,7 @@ FREQ only communicates with external services required for user-initiated music 
 | **YouTube Music / Google OAuth** | Music playback, library access, and playlist sync | Only when using YouTube Music or signing in with explicit user consent |
 | **Spotify Web API / OAuth** | Library sync and playback control | Only when you explicitly choose to connect a Spotify account |
 | **GitHub Releases API** (`api.github.com`) | Checking for new FREQ releases and verifying `SHA256SUMS.txt` | On startup check or when clicking **Check for Updates** |
-| **MusicBrainz & LRCLIB** | Public artist metadata, related-artist graphs, and synced lyrics | During music discovery and lyric display (no personal account data sent) |
+| **MusicBrainz, ListenBrainz, Cover Art Archive, Deezer, iTunes, Wikipedia & LRCLIB** | Public read-only artist metadata, Fresh Releases, related-artist graphs, biographies, cover art, and synced lyrics | During music discovery, Artist Info, and lyric display (no personal account data sent) |
 | **Open-Meteo Weather API** | Optional weather atmosphere for Live Themes | **Strictly opt-in.** Only contacted if you manually choose a region in Settings. FREQ never requests GPS location or performs IP-based geolocation. |
 
 ## Security & Questions

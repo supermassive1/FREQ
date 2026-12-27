@@ -4171,6 +4171,10 @@ body[data-theme="IslandLife"] .np-chip-btn {
 }
 
 /* Living Beachfront Lyrics Stage — Pure Open Beach with ONLY Album Artwork & Lower-Fading Lyrics */
+body[data-theme="IslandLife"].stage-open .app-shell > :not(.transport-bar) {
+  visibility: hidden;
+  pointer-events: none;
+}
 body[data-theme="IslandLife"] .lyrics-stage {
   background: transparent;
   color: #f8fcff;
@@ -5167,6 +5171,9 @@ body[data-theme="AppleMusic"] .ach-status-tag {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.collection-cover.is-circle {
+  border-radius: 50%;
 }
 .collection-cover img {
   width: 100%;

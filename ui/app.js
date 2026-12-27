@@ -754,7 +754,7 @@
     const createdCount = Number(state?.playlists_created_count) || 0;
     const ytPlaylists = (state?.playlists || []).length;
     return {
-      totalPlays: scrobbles.length,
+      totalPlays: Math.max(scrobbles.length, Number(state?.total_scrobbles_count) || 0),
       uniqueArtists: artistSet.size,
       uniqueGenres: genreSet.size,
       likedCount: (state?.liked_tracks || []).length,
@@ -1310,6 +1310,15 @@
     `;
   }
 
+  const activeCarouselObservers = [];
+  function cleanupCarouselObservers() {
+    while (activeCarouselObservers.length) {
+      try {
+        activeCarouselObservers.pop().disconnect();
+      } catch {}
+    }
+  }
+
   function bindCarousels(root) {
     if (!root) return;
     root.querySelectorAll(".shelf-carousel").forEach((wrap) => {
@@ -1351,6 +1360,7 @@
       if (typeof ResizeObserver !== "undefined") {
         const ro = new ResizeObserver(updateBtns);
         ro.observe(row);
+        activeCarouselObservers.push(ro);
       }
       requestAnimationFrame(updateBtns);
     });
@@ -1399,7 +1409,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.60";
+    const curVer = state.version || "0.4.61";
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -2334,7 +2344,7 @@
     if (!items || !items.length) return "";
     const cardsHtml = items.map((c) => renderCard(
       { thumb: c.thumb_url, collage: c.collage_urls, mixTag: c.mix_tag, title: c.title, sub: c.subtitle },
-      { circular, attrs: `data-q="${esc(c.query)}" data-label="${esc(c.label)}"` }
+      { circular, attrs: `data-q="${esc(c.query)}" data-label="${esc(c.label)}" data-kind="${esc(c.kind || "")}"` }
     )).join("");
     return `
       <section class="shelf">
@@ -2407,8 +2417,11 @@
       }
     }
 
-    if (!genre && Array.isArray(state.taste_seeds) && state.taste_seeds.length) {
-      genre = String(state.taste_seeds[0] || "").trim();
+    if (!genre) {
+      const recursiveGenres = resolveArtistGenresRecursive(rawArtist, 2);
+      if (recursiveGenres.length) {
+        genre = recursiveGenres[0];
+      }
     }
 
     return { genre, context };
@@ -3473,10 +3486,11 @@
           ? "Back to Library"
           : "Back";
 
-    // Build cover mosaic (up to 4 unique artworks) or clean single cover
+    // Build cover mosaic (up to 4 unique artworks) or clean single cover (circular for Channels)
+    const isChannelCover = cv.kind === "channel";
     const uniqueThumbs = [...new Set([cv.cover_url, ...tracks.map((t) => t.thumbnail_url)].filter(Boolean))].slice(0, 4);
-    let coverHtml = artHtml(uniqueThumbs[0] || "", cv.title, false);
-    if (!cv.cover_url && uniqueThumbs.length >= 4) {
+    let coverHtml = artHtml(uniqueThumbs[0] || "", cv.title, isChannelCover);
+    if (!cv.cover_url && !isChannelCover && uniqueThumbs.length >= 4) {
       coverHtml = `<div class="collection-cover-mosaic">${uniqueThumbs.map((u) => {
         const cropCls = isYouTubeLetterboxThumb(u) ? ` class="yt-letterbox-crop"` : "";
         return `<img src="${esc(u)}"${cropCls} alt="" loading="lazy" />`;
@@ -3501,7 +3515,7 @@
         </div>
 
         <div class="panel-box collection-hero">
-          <div class="collection-cover">${coverHtml}</div>
+          <div class="collection-cover ${isChannelCover ? "is-circle" : ""}">${coverHtml}</div>
           <div class="collection-hero-meta">
             <div class="shelf-kicker">${esc(cv.kicker)}</div>
             <h1 class="collection-hero-title">${esc(cv.title)}</h1>
@@ -3901,7 +3915,7 @@
                     discTracks.map((t, i) => {
                       const { artist: displayArtist } = resolveTrackArtist(t.artist, t.title);
                       return renderCard(
-                        { thumb: t.thumbnail_url, title: t.title, sub: `${esc(exploreGenreFilter)} • ${displayArtist}` },
+                        { thumb: t.thumbnail_url, title: t.title, sub: `${exploreGenreFilter} • ${displayArtist}` },
                         { active: curVid && t.video_id === curVid, attrs: `data-play-disc="${i}"` }
                       );
                     }).join(""),
@@ -4103,6 +4117,12 @@
       el.addEventListener("click", () => {
         let q = el.dataset.q || "";
         let lbl = el.dataset.label || q;
+        const kind = el.dataset.kind || "";
+        if (kind === "genre_mix") {
+          const cleanGenre = lbl.replace(/\s+(genre\s+mix|mix)$/i, "").trim() || lbl;
+          openGenreView(cleanGenre, q, "explore", "GENRE MIX", "genre");
+          return;
+        }
         if (isFiltered && !q.toLowerCase().includes(genreKey)) {
           q = `${q} ${exploreGenreFilter}`.trim();
         }
@@ -5634,11 +5654,13 @@
   function openLyricsStage() {
     if (!currentTrack()) return;
     stageOpen = true;
+    document.body.classList.add("stage-open");
     $("lyrics-stage").classList.remove("hidden");
     renderLyricsStage();
     renderTransport();
     window.FreqWinterSnow?.rescan?.();
     window.FreqIslandLife?.rescan?.();
+    requestAnimationFrame(() => window.FreqIslandLife?.rescan?.());
     if (invoke) {
       invoke("record_ui_milestone", { kind: "lyrics_stage" }).catch(() => {});
     }
@@ -5647,10 +5669,12 @@
   function closeLyricsStage() {
     stageOpen = false;
     stageDrawer = null;
+    document.body.classList.remove("stage-open");
     $("lyrics-stage").classList.add("hidden");
     renderTransport();
     window.FreqWinterSnow?.rescan?.();
     window.FreqIslandLife?.rescan?.();
+    requestAnimationFrame(() => window.FreqIslandLife?.rescan?.());
   }
 
   function renderLyricsStage() {
@@ -7102,7 +7126,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.60")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.61")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -7254,7 +7278,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.60",
+            version: state.version || "0.4.61",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -7287,7 +7311,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.60"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.61"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -7342,6 +7366,7 @@
 
   function renderMain() {
     if (!state) return;
+    cleanupCarouselObservers();
     if (activeTab === "home") renderHome();
     else if (activeTab === "library") renderLibrary();
     else if (activeTab === "collection") renderCollectionView();

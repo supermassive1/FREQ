@@ -1007,10 +1007,10 @@
     const targetWildlifeAlpha = isNightRest ? 0 : 1;
     wildlifeAlpha += (targetWildlifeAlpha - wildlifeAlpha) * Math.min(1, dt * 1.4);
 
-    // Periodically refresh top bar solar phase & opted-in local weather
+    // Periodically refresh top bar solar phase & opted-in regional weather
     if (Math.floor(simTime) !== Math.floor(simTime - dt)) {
       syncTopBarReadout(true);
-      if (hasWeatherConsent()) refreshWeather();
+      if (weatherRegion) refreshWeather();
     }
 
     // Distant horizon gulls (only active during daylight)
@@ -3034,10 +3034,14 @@
 
   function renderFrame(ts) {
     if (!active) return;
-    if (!ensureCanvas()) {
-      rafId = requestAnimationFrame(renderFrame);
+    rafId = requestAnimationFrame(renderFrame);
+
+    if (document.hidden) {
+      lastFrameTs = ts;
       return;
     }
+
+    if (!ensureCanvas()) return;
 
     const dt = lastFrameTs ? Math.min(0.05, (ts - lastFrameTs) / 1000) : 0.016;
     lastFrameTs = ts;
@@ -3077,8 +3081,6 @@
     }
 
     drawSunlitMotes(bgCtx);
-
-    rafId = requestAnimationFrame(renderFrame);
   }
 
   function attachObserver() {

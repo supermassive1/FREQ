@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
 use tao::dpi::{LogicalPosition, LogicalSize};
@@ -869,12 +869,11 @@ fn emit_event_stdout(ev: &PlayerEvent) {
 }
 
 pub fn run_engine_process() {
-    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
-        std::env::set_var(
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--autoplay-policy=no-user-gesture-required --disable-extensions --disable-sync --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings --disable-client-side-phishing-detection --renderer-process-limit=1",
-        );
-    }
+    // Always enforce slim + autoplay flags on the dedicated audio engine WebView2 child process
+    std::env::set_var(
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        "--autoplay-policy=no-user-gesture-required --disable-extensions --disable-sync --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings --disable-client-side-phishing-detection --renderer-process-limit=1",
+    );
 
     let player_url = match spawn_local_player_server() {
         Ok(url) => url,
@@ -1239,28 +1238,39 @@ pub fn run_engine_process() {
 pub struct YouTubePlayerBridge {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
+    event_tx: Sender<PlayerEvent>,
     pub login_window_open: bool,
     pub spotify_login_window_open: bool,
 }
 
 impl YouTubePlayerBridge {
     pub fn spawn() -> (Self, Receiver<PlayerEvent>) {
-        logger::log_step("Starting headless YouTubePlayerBridge (--engine child process)...");
+        // Lazy-spawn: defer starting the secondary --engine WebView2 process until playback or
+        // session login is actually requested so Launcher Hub & idle startup stay lightweight.
         let (event_tx, event_rx) = mpsc::channel::<PlayerEvent>();
+        logger::log_step("YouTubePlayerBridge initialized (lazy --engine spawn enabled).");
+        (
+            Self {
+                child: None,
+                stdin: None,
+                event_tx,
+                login_window_open: false,
+                spotify_login_window_open: false,
+            },
+            event_rx,
+        )
+    }
 
+    fn ensure_spawned(&mut self) {
+        if self.child.is_some() && self.stdin.is_some() {
+            return;
+        }
+        logger::log_step("Lazy-starting headless YouTubePlayerBridge (--engine child process)...");
         let exe = match std::env::current_exe() {
             Ok(p) => p,
             Err(e) => {
                 logger::log_error_always(&format!("Could not resolve current_exe: {e}"));
-                return (
-                    Self {
-                        child: None,
-                        stdin: None,
-                        login_window_open: false,
-                        spotify_login_window_open: false,
-                    },
-                    event_rx,
-                );
+                return;
             }
         };
 
@@ -1280,40 +1290,26 @@ impl YouTubePlayerBridge {
             Ok(c) => c,
             Err(e) => {
                 logger::log_error_always(&format!("Failed to spawn headless audio engine: {e}"));
-                return (
-                    Self {
-                        child: None,
-                        stdin: None,
-                        login_window_open: false,
-                        spotify_login_window_open: false,
-                    },
-                    event_rx,
-                );
+                return;
             }
         };
 
         let stdin = child.stdin.take();
         if let Some(stdout) = child.stdout.take() {
+            let tx = self.event_tx.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stdout);
                 for line in reader.lines().flatten() {
                     if let Ok(ev) = serde_json::from_str::<PlayerEvent>(line.trim()) {
-                        let _ = event_tx.send(ev);
+                        let _ = tx.send(ev);
                     }
                 }
             });
         }
 
-        logger::log_step("Headless audio engine spawned cleanly.");
-        (
-            Self {
-                child: Some(child),
-                stdin,
-                login_window_open: false,
-                spotify_login_window_open: false,
-            },
-            event_rx,
-        )
+        self.child = Some(child);
+        self.stdin = stdin;
+        logger::log_step("Headless audio engine spawned cleanly on demand.");
     }
 
     fn send_cmd(&mut self, cmd: PlayerCmd) {
@@ -1326,6 +1322,7 @@ impl YouTubePlayerBridge {
     }
 
     pub fn load_video(&mut self, video_id: &str, volume: f32) {
+        self.ensure_spawned();
         logger::log_event("PLAYER", &format!("LoadVideo video_id={video_id} vol={:.0}%", volume * 100.0));
         self.send_cmd(PlayerCmd::LoadVideo {
             video_id: video_id.to_string(),
@@ -1334,6 +1331,7 @@ impl YouTubePlayerBridge {
     }
 
     pub fn load_fallback(&mut self, video_id: &str, volume: f32) {
+        self.ensure_spawned();
         logger::log_event("FALLBACK", &format!("LoadFallback video_id={video_id} vol={:.0}%", volume * 100.0));
         self.send_cmd(PlayerCmd::LoadFallback {
             video_id: video_id.to_string(),
@@ -1342,27 +1340,38 @@ impl YouTubePlayerBridge {
     }
 
     pub fn play(&mut self) {
+        self.ensure_spawned();
         logger::log_event("PLAYER", "Play");
         self.send_cmd(PlayerCmd::Play);
     }
 
     pub fn pause(&mut self) {
+        if self.child.is_none() {
+            return;
+        }
         logger::log_event("PLAYER", "Pause");
         self.send_cmd(PlayerCmd::Pause);
     }
 
     pub fn seek_to(&mut self, sec: f32) {
+        if self.child.is_none() {
+            return;
+        }
         logger::log_event("PLAYER", &format!("SeekTo {sec:.1}s"));
         self.send_cmd(PlayerCmd::SeekTo { sec });
     }
 
     pub fn set_volume(&mut self, volume: f32) {
+        if self.child.is_none() {
+            return;
+        }
         self.send_cmd(PlayerCmd::SetVolume {
             volume_pct: volume.clamp(0.0, 1.0) * 100.0,
         });
     }
 
     pub fn open_session_login(&mut self, volume: f32) {
+        self.ensure_spawned();
         self.login_window_open = true;
         logger::log_event("AUTH", "Opening YouTube Music Audio Session login window");
         self.send_cmd(PlayerCmd::OpenSessionLogin {
@@ -1375,10 +1384,13 @@ impl YouTubePlayerBridge {
             self.login_window_open = false;
             logger::log_event("AUTH", "Closing Audio Session login window -> returning to headless mode");
         }
-        self.send_cmd(PlayerCmd::CloseSessionLogin);
+        if self.child.is_some() {
+            self.send_cmd(PlayerCmd::CloseSessionLogin);
+        }
     }
 
     pub fn open_spotify_login(&mut self) {
+        self.ensure_spawned();
         self.spotify_login_window_open = true;
         logger::log_event("AUTH", "Opening standard Spotify email + 2FA login window");
         self.send_cmd(PlayerCmd::OpenSpotifyLogin);
@@ -1389,11 +1401,16 @@ impl YouTubePlayerBridge {
             self.spotify_login_window_open = false;
             logger::log_event("AUTH", "Closing Spotify login window");
         }
-        self.send_cmd(PlayerCmd::CloseSpotifyLogin);
+        if self.child.is_some() {
+            self.send_cmd(PlayerCmd::CloseSpotifyLogin);
+        }
     }
 
     pub fn sign_out_spotify_session(&mut self) {
         self.spotify_login_window_open = false;
+        if self.child.is_none() {
+            return;
+        }
         logger::log_event("AUTH", "Signing out local Spotify WebView2 session");
         self.send_cmd(PlayerCmd::SignOutSpotifySession);
     }
@@ -1401,7 +1418,9 @@ impl YouTubePlayerBridge {
 
 impl Drop for YouTubePlayerBridge {
     fn drop(&mut self) {
-        self.send_cmd(PlayerCmd::Shutdown);
+        if self.child.is_some() {
+            self.send_cmd(PlayerCmd::Shutdown);
+        }
         self.stdin = None;
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();

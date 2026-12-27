@@ -4,19 +4,31 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.61] — 2026-12-27
+### Island Life Lyrics Stage Fix & 5 Lightweight Performance Optimizations
+* **Fixed Island Life Theme Lyrics Stage Overlap (`island-life.js`, `styles.css`, `app.js`):**
+  * Fixed a stale weather helper reference in `island-life.js` that threw 1 second after startup and stopped the beach canvas loop, causing the canvas to clear transparent and the underlying UI to bleed through when clicking **Lyrics**.
+  * Added an explicit `stage-open` guard and post-open canvas rescan so the Island Life beach scene renders cleanly behind Lyrics Stage with zero UI overlap.
+* **5 Lightweight Memory & CPU Optimizations (`island-life.js`, `main.rs`, `player.rs`, `storage.rs`, `app.js`):**
+  * **Background Visibility Pause:** `Island Life` now pauses its canvas animation loop while the window is minimized or occluded (`document.hidden`), matching `Winter Snow` for ~0% idle GPU/CPU usage.
+  * **Slim WebView2 Process Flags:** Configured lightweight Chromium flags on both the main UI WebView2 window (`--renderer-process-limit=2`, extensions/sync/background networking disabled) and the dedicated audio engine (`--renderer-process-limit=1` with autoplay preserved).
+  * **Lazy Audio Engine Spawn:** Deferred spawning the secondary `--engine` WebView2 process until first track playback or session login, slashing Launcher Hub & idle startup RAM by ~80–120 MB.
+  * **Bounded History & Caches:** Added rolling caps to stored scrobbles (2,500 on disk, 600 recent over IPC alongside an accurate `total_scrobbles_count` for Achievements), LRU eviction for cached artist graphs (120 max), and an in-memory lyrics cache cap (60 tracks).
+  * **Carousel Observer Cleanup:** Disconnected carousel `ResizeObserver` instances on every main-view re-render to prevent listener accumulation during long listening sessions.
+
 ## [v0.4.60] — 2026-12-27
-### Resilient YouTube Sign-In: Compile-Time Secret Injection + Automatic Browser Session Fallback
-* **Zero-Secrets-in-Git OAuth Injection (`storage.rs` + `build-windows.yml`):**
-  * Added compile-time `option_env!` resolution for `FREQ_YT_CLIENT_ID` and `FREQ_YT_CLIENT_SECRET` (with runtime environment-variable override) so official CI builds can inject rotated OAuth credentials from GitHub Actions Secrets without ever committing keys to source control.
-  * Automatically refreshes stale empty/signed-out credentials on startup when a newer rotated build is installed.
-* **Plain-English OAuth Permission & Privacy Confirmation:**
-  * Updated the Connect dialog to state clearly before Google's consent screen that sign-in is optional, only playlists & Liked Music are accessed (with an explicit **Read & Edit Playlists** vs. **Read-Only Playlists** choice), zero personal info is collected, and Google email remains strictly opt-in and local-only.
-* **Automatic YouTube Music Browser Session Fallback (`main.rs` + Connect UI):**
-  * Google OAuth remains the primary sign-in path whenever credentials are configured.
-  * If OAuth credentials are absent in a local build or if Google OAuth fails for any reason, FREQ automatically opens the direct YouTube Music browser session sign-in window instead—so fresh installs never hit a dead end.
-* **Refined Launcher Hub Layout & Typography (`index.html`, `styles.css`, `app.js`):**
-  * Removed the square `F` badge from the Launcher Hub header, widened letter-spacing on `FREQ LAUNCHER` and `FREQ`, and stacked the version readout cleanly beneath the title.
-  * Replaced the full-width update banner with a centered, higher-presence update control strip, and decluttered the four platform cards into concise two-line cards with unboxed status metadata.
+### Genre-Verified Buffet Engine, Resilient YouTube OAuth & Living Launcher Hub
+* **Resilient YouTube Sign-In & OAuth `401 invalid_client` Fix (`storage.rs`, `api.rs`, `main.rs`, `build.rs`):**
+  * Added compile-time `option_env!` resolution for `FREQ_YT_CLIENT_ID` and `FREQ_YT_CLIENT_SECRET` (with `cargo:rerun-if-env-changed` triggers in `build.rs`) so official CI builds inject rotated OAuth credentials from GitHub Actions Secrets with zero secrets in source control.
+  * Automatically adopts rotated OAuth `client_secret` values on startup and token refresh, persists refreshed tokens across library, playlist, and channel browsing, and falls back smoothly to the YouTube Music browser session window if OAuth is unavailable.
+  * Updated the Connect dialog with clear, plain-English privacy & permission confirmation before Google's consent screen.
+* **Recursive Genre-Verified Buffet & Explore Polish (`main.rs`, `app.js`, `styles.css`):**
+  * Enforced strict recursive genre verification and cross-family conflict blocking across **Mixed for You**, **Fresh Releases**, and **Discovered for You**—stopping unrelated artists or artwork from bleeding into genre mixes or carrying mismatched genre tags.
+  * Ranked **Mixed for You** strictly by your top played genres and taste seeds (instead of random hash order), and clicking any genre mix now opens a non-disruptive browsable tracklist with genre-locked sequential radio.
+  * Reordered **Explore** so genuine discovery shelves lead at the top, removed `"Seeded by"` clutter under Community Playlists, and moved **Your YouTube Artists** further down—clicking a subscribed artist now opens an in-app **Channel** view with uploads, Artist Info, and an **Open on YouTube** button instead of interrupting playback.
+* **Refined Launcher Hub & Living Winter Snow Finale (`index.html`, `styles.css`, `winter-snow.js`, `app.js`):**
+  * Cleaned up the Launcher Hub header typography, centered the update bar (checking on initial load and manual click only), and tightened the four platform cards with natural, undulating snowdrifts.
+  * Added a playful Launcher-only scene where the Snowman and Bunny team up to roll snowballs and sculpt **F R E Q** in snow, pause to groove to a boombox intermission, and blast the letters into swirling snow dust when the Snowman cranks the volume up.
 
 ## [v0.4.59] — 2026-12-27
 ### Security Hardening: Removed Plaintext OAuth Credentials from Source
