@@ -946,13 +946,14 @@ pub fn fetch_playlist_tracks(token: &str, playlist_id: &str) -> Result<Vec<Track
                 .map(|t| t.best_url())
                 .unwrap_or_default();
             let thumbnail_url = upgrade_artwork_url(&raw_thumb, &video_id);
+            let inferred_genre = infer_genres_from_metadata(&artist, &title, "").into_iter().next().unwrap_or_default();
             Some(TrackItem {
                 id: it.id,
                 video_id,
                 title,
                 artist,
                 album: "YouTube Music Playlist".to_string(),
-                genre: "YouTube Music".to_string(),
+                genre: inferred_genre,
                 thumbnail_url,
                 duration_sec: 210,
                 lyrics: Vec::new(),
@@ -1098,13 +1099,14 @@ pub fn fetch_liked_music(token: &str) -> Result<Vec<TrackItem>, String> {
                 .map(|t| t.best_url())
                 .unwrap_or_default();
             let thumbnail_url = upgrade_artwork_url(&raw_thumb, &it.id);
+            let inferred_genre = infer_genres_from_metadata(&artist, &title, "").into_iter().next().unwrap_or_default();
             TrackItem {
                 id: it.id.clone(),
                 video_id: it.id,
                 title,
                 artist,
                 album: "Liked Music".to_string(),
-                genre: "YouTube Music".to_string(),
+                genre: inferred_genre,
                 thumbnail_url,
                 duration_sec: 210,
                 lyrics: Vec::new(),
@@ -1300,6 +1302,7 @@ fn collect_yt_search_renderers(
                                 track: TrackItem {
                                     id: vid.to_string(),
                                     video_id: vid.to_string(),
+                                    genre: infer_genres_from_metadata(&artist, &title, "").into_iter().next().unwrap_or_default(),
                                     title,
                                     artist: if artist.is_empty() {
                                         "YouTube Music".to_string()
@@ -1307,7 +1310,6 @@ fn collect_yt_search_renderers(
                                         artist
                                     },
                                     album: "YouTube Music".to_string(),
-                                    genre: "YouTube Music".to_string(),
                                     thumbnail_url: thumb,
                                     duration_sec,
                                     lyrics: Vec::new(),
@@ -1704,13 +1706,14 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
                 .map(|t| t.best_url())
                 .unwrap_or_default();
             let thumbnail_url = upgrade_artwork_url(&raw_thumb, &vid);
+            let inferred_genre = infer_genres_from_metadata(&artist, &title, effective_seed).into_iter().next().unwrap_or_default();
             Some(TrackItem {
                 id: vid.clone(),
                 video_id: vid,
                 title,
                 artist,
                 album: format!("Suggested • {}", effective_seed.trim()),
-                genre: "YouTube Music".to_string(),
+                genre: inferred_genre,
                 thumbnail_url,
                 duration_sec: 210,
                 lyrics: Vec::new(),
@@ -2008,6 +2011,7 @@ pub fn search_music_ranked(token: &str, query: &str) -> Result<SearchDropdownRes
                         track: TrackItem {
                             id: vid.to_string(),
                             video_id: vid.to_string(),
+                            genre: infer_genres_from_metadata(&artist, &title, "").into_iter().next().unwrap_or_default(),
                             title,
                             artist: if artist.is_empty() {
                                 "YouTube Music".to_string()
@@ -2015,7 +2019,6 @@ pub fn search_music_ranked(token: &str, query: &str) -> Result<SearchDropdownRes
                                 artist
                             },
                             album: "YouTube Music".to_string(),
-                            genre: "YouTube Music".to_string(),
                             thumbnail_url: upgrade_artwork_url(&thumb, vid),
                             duration_sec: 210,
                             lyrics: Vec::new(),
@@ -2354,11 +2357,59 @@ pub fn fetch_video_comments_with_fallback(
     }
 }
 
-fn title_case_genre(raw: &str) -> String {
+pub fn normalize_genre_label(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
     }
+    let low = trimmed.to_lowercase();
+    match low.as_str() {
+        "dnb" | "d&b" | "drum and bass" | "drum & bass" | "drum 'n' bass" | "drum n bass"
+        | "liquid dnb" | "liquid funk" | "neurofunk" | "jump up" | "jump-up" | "jungle" => {
+            return "Drum & Bass".to_string();
+        }
+        "hardstyle" | "rawstyle" | "euphoric hardstyle" | "hard dance" | "uptempo hardcore"
+        | "uptempo" | "frenchcore" | "gabber" => {
+            return "Hardstyle".to_string();
+        }
+        "metalcore" | "melodic metalcore" | "progressive metalcore" | "electronicore" => {
+            return "Metalcore".to_string();
+        }
+        "deathcore" | "symphonic deathcore" | "blackened deathcore" => {
+            return "Deathcore".to_string();
+        }
+        "death metal" | "brutal death metal" | "technical death metal" | "slam death metal"
+        | "old school death metal" => {
+            return "Death Metal".to_string();
+        }
+        "melodic death metal" | "melodeath" => return "Melodic Death Metal".to_string(),
+        "black metal" | "atmospheric black metal" => return "Black Metal".to_string(),
+        "thrash metal" | "groove metal" => return "Thrash Metal".to_string(),
+        "nu metal" | "nu-metal" | "rap metal" => return "Nu Metal".to_string(),
+        "progressive metal" | "djent" => return "Progressive Metal".to_string(),
+        "post-hardcore" | "post hardcore" => return "Post-Hardcore".to_string(),
+        "hip hop" | "hip-hop" | "hip-hop/rap" | "hip hop/rap" | "rap" | "gangsta rap"
+        | "conscious hip hop" | "east coast hip hop" | "west coast hip hop" | "boom bap"
+        | "southern hip hop" | "cloud rap" | "emo rap" => {
+            return "Hip-Hop / Rap".to_string();
+        }
+        "trap" | "trap metal" | "drill" | "uk drill" => return "Trap / Rap".to_string(),
+        "phonk" | "drift phonk" => return "Phonk".to_string(),
+        "dubstep" | "riddim" | "brostep" | "melodic dubstep" => return "Dubstep".to_string(),
+        "r&b" | "rnb" | "r&b/soul" | "contemporary r&b" => return "R&B".to_string(),
+        "lo-fi" | "lofi" | "lo-fi hip hop" | "chillhop" => return "Lo-Fi".to_string(),
+        "edm" | "electro house" | "big room" | "future bass" => return "EDM".to_string(),
+        "synthwave" | "retrowave" | "darksynth" | "outrun" => return "Synthwave".to_string(),
+        "house" | "deep house" | "tech house" | "progressive house" | "bass house" => {
+            return "House".to_string();
+        }
+        "techno" | "hard techno" | "melodic techno" | "industrial techno" => {
+            return "Techno".to_string();
+        }
+        "trance" | "psytrance" | "uplifting trance" => return "Trance".to_string(),
+        _ => {}
+    }
+
     trimmed
         .split_whitespace()
         .map(|word| {
@@ -2377,10 +2428,14 @@ fn title_case_genre(raw: &str) -> String {
         .join(" ")
 }
 
-fn is_valid_genre_tag(tag: &str) -> bool {
+fn title_case_genre(raw: &str) -> String {
+    normalize_genre_label(raw)
+}
+
+pub fn is_valid_genre_tag(tag: &str) -> bool {
     let low = tag.trim().to_lowercase();
-    if low.len() < 3 || low.len() > 28 {
-        return false;
+    if low.len() < 3 || low.len() > 32 {
+        return matches!(low.as_str(), "dnb" | "d&b" | "r&b" | "edm" | "rap" | "pop" | "emo" | "ska" | "dub");
     }
     let blocked = [
         "seen live",
@@ -2394,15 +2449,189 @@ fn is_valid_genre_tag(tag: &str) -> bool {
         "swedish",
         "australian",
         "japanese",
+        "dutch",
+        "french",
+        "russian",
+        "polish",
+        "norwegian",
+        "finnish",
+        "italian",
+        "spanish",
+        "brazilian",
+        "belgian",
         "male vocalists",
         "female vocalists",
         "band",
         "music",
+        "youtube",
         "youtube music",
+        "yt music",
+        "spotify",
+        "apple music",
+        "liked music",
+        "official audio",
         "unknown",
+        "general",
+        "other",
         "all",
+        "singer",
+        "songwriter",
+        "producer",
+        "dj",
+        "rapper",
+        "vocalist",
+        "2000s",
+        "2010s",
+        "2020s",
+        "90s",
+        "80s",
+        "70s",
+        "under 2000 listeners",
     ];
     !blocked.iter().any(|b| low == *b)
+}
+
+pub fn infer_genres_from_metadata(artist: &str, title: &str, album: &str) -> Vec<String> {
+    let hay = format!(" {} {} {} ", artist.to_lowercase(), title.to_lowercase(), album.to_lowercase());
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |label: &str| {
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(label)) {
+            out.push(label.to_string());
+        }
+    };
+
+    // High-signal subgenre & scene label patterns
+    let rules: &[(&[&str], &str)] = &[
+        (&["hardstyle", "rawstyle", "euphoric hardstyle", "uptempo", "frenchcore", "q-dance", "dirty workz", "scantraxx", "defqon", "headhunterz", "sub zero project", "brennan heart", "wildstylez", "da tweekaz", "angerfist", "radical redemption", "warface", "d-block", "s-te-fan", "rebelion", "rooler", "sickmode"], "Hardstyle"),
+        (&["drum & bass", "drum and bass", "drum n bass", " dnb ", "(dnb", "[dnb", " d&b ", "(d&b", "[d&b", "liquid dnb", "neurofunk", "jump up", "liquicity", "hospital records", "ukf drum", "sub focus", "dimension", "wilkinson", "pendulum", "chase & status", "netsky", "noisia", "hybrid minds", "camo & krooked", "andy c", "hedex", "bou ", "kanine", "friction"], "Drum & Bass"),
+        (&["deathcore", "lorna shore", "whitechapel", "thy art is murder", "slaughter to prevail", "chelsea grin", "fit for an autopsy", "suicide silence", "shadow of intent", "brand of sacrifice", "carnifex", "spite ", "signs of the swarm", "infant annihilator", "emmure"], "Deathcore"),
+        (&["death metal", "melodeath", "unique leader", "cannibal corpse", "death ", "morbid angel", "behemoth", "amon amarth", "in flames", "children of bodom", "arch enemy", "at the gates", "bolt thrower", "dying fetus", "nile ", "cattle decapitation", "blood incantation", "gojira", "opeth", "black dahlia murder"], "Death Metal"),
+        (&["metalcore", "sumerian", "sharptone", "rise records", "arising empire", "dreambound", "unfd", "architects", "spiritbox", "bring me the horizon", "knocked loose", "currents", "polaris", "erra", "invent animate", "northlane", "veil of maya", "periphery", "august burns red", "killswitch engage", "parkway drive", "as i lay dying", "trivium", "wage war", "alpha wolf", "bad omens", "sleep token", "make them suffer", "ice nine kills", "counterparts", "structures", "after the burial", "born of osiris", "volumes", "monuments", "loathe"], "Metalcore"),
+        (&["black metal", "mayhem", "burzum", "darkthrone", "emperor", "dimmu borgir", "immortal", "mgla", "deafheaven"], "Black Metal"),
+        (&["thrash metal", "metallica", "megadeth", "slayer", "anthrax", "testament", "exodus", "kreator", "sepultura", "pantera"], "Thrash Metal"),
+        (&["nu metal", "nu-metal", "slipknot", "korn", "deftones", "system of a down", "linkin park", "limp bizkit", "disturbed", "mudvayne", "static-x"], "Nu Metal"),
+        (&["djent", "prog metal", "progressive metal", "meshuggah", "animals as leaders", "tesseract", "tool ", "dream theater", "between the buried"], "Progressive Metal"),
+        (&["post-hardcore", "post hardcore", "dance gavin dance", "pierce the veil", "silverstein", "underøath", "underoath", "alexisonfire", "thrice", "saosin", "circasurvive"], "Post-Hardcore"),
+        (&["phonk", "drift phonk", "kordhell", "ghostface playa", "dxrk"], "Phonk"),
+        (&["hip-hop", "hip hop", " rap ", "(rap", "[rap", "freestyle", "cypher", "worldstar", "lyrical lemonade", "kendrick lamar", "j. cole", "eminem", "drake", "travis scott", "kanye west", "metro boomin", "21 savage", "future ", "playboi carti", "lil uzi", "denzel curry", "jid", "mf doom", "nas ", "tupac", "2pac", "notorious b.i.g", "wu-tang", "a$ap rocky", "tyler, the creator", "suicideboys", "$uicideboy$", "bones ", "freddie gibbs", "pusha t", "baby keem", "yeat", "ken carson", "don toliver", "lil wayne", "snoop dogg", "ice cube", "outkast", "mac miller", "nf ", "logic ", "joyner lucas"], "Hip-Hop / Rap"),
+        (&["dubstep", "riddim", "excision", "subtronics", "skrillex", "svdden death", "wooli", "illenium", "seven lions", "zeds dead", "virtual riot", "marauda"], "Dubstep"),
+        (&["techno", "charlotte de witte", "amelie lens", "i hate models", "nico moreno", "sara landry", "anyma"], "Techno"),
+        (&["trance", "psytrance", "armin van buuren", "tiesto", "above & beyond", "infected mushroom", "vini vici"], "Trance"),
+        (&["house", "tech house", "deep house", "fred again", "dom dolla", "john summit", "fisher ", "disclosure", "kaytranada", "deadmau5"], "House"),
+        (&["synthwave", "retrowave", "darksynth", "the midnight", "fm-84", "timecop1983", "kavinsky", "carpenter brut", "perturbator", "gunship"], "Synthwave"),
+        (&["lo-fi", "lofi", "chillhop", "study beats"], "Lo-Fi"),
+        (&["indie rock", "indie pop", "shoegaze", "dream pop", "beach house", "tame impala", "arctic monkeys", "the strokes", "mac demarco", "radiohead", "bon iver"], "Indie Rock"),
+        (&["punk", "pop punk", "blink-182", "green day", "sum 41", "the story so far", "turnstile", "rise against"], "Punk"),
+        (&["r&b", "rnb", "frank ocean", "the weeknd", "sza", "brent faiyaz", "daniel caesar"], "R&B"),
+        (&["ambient", "neoclassical", "tycho", "olafur arnalds", "nils frahm", "aphex twin", "boards of canada"], "Ambient"),
+    ];
+
+    for (keywords, genre_label) in rules {
+        if keywords.iter().any(|kw| hay.contains(kw)) {
+            push(genre_label);
+            if out.len() >= 3 {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn fetch_itunes_track_genres(agent: &ureq::Agent, artist: &str, title: &str) -> Vec<String> {
+    let clean_title = title
+        .split('(').next().unwrap_or(title)
+        .split('[').next().unwrap_or(title)
+        .trim();
+    let term = if !artist.is_empty() && !clean_title.is_empty() {
+        format!("{artist} {clean_title}")
+    } else if !artist.is_empty() {
+        artist.to_string()
+    } else {
+        clean_title.to_string()
+    };
+    if term.trim().len() < 2 {
+        return Vec::new();
+    }
+    let url = format!(
+        "https://itunes.apple.com/search?term={}&entity=song&limit=3",
+        urlencoding::encode(term.trim())
+    );
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    if let Ok(resp) = agent.get(&url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(results) = val.get("results").and_then(|v| v.as_array()) {
+                for item in results {
+                    if let Some(g) = item.get("primaryGenreName").and_then(|v| v.as_str()) {
+                        let norm = normalize_genre_label(g);
+                        if is_valid_genre_tag(&norm) {
+                            let key = norm.to_lowercase();
+                            if seen.insert(key) {
+                                out.push(norm);
+                                if out.len() >= 2 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn resolve_track_genres(artist: &str, title: &str, album: &str) -> Vec<String> {
+    let mut performing_artist = clean_artist_name(artist);
+    if is_record_label_channel(&performing_artist) {
+        if let Some(extracted) = extract_artist_from_title(title) {
+            if !is_record_label_channel(&extracted) {
+                performing_artist = extracted;
+            }
+        }
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut push_clean = |g: String| {
+        let norm = normalize_genre_label(&g);
+        if norm.is_empty() || !is_valid_genre_tag(&norm) {
+            return;
+        }
+        let key = norm.to_lowercase();
+        if seen.insert(key) && out.len() < 3 {
+            out.push(norm);
+        }
+    };
+
+    // 1. High-precision subgenre inference from metadata / labels (instant & great for Hardstyle/DnB/Metalcore/Deathcore/Rap)
+    for g in infer_genres_from_metadata(&performing_artist, title, album) {
+        push_clean(g);
+    }
+    if performing_artist != artist {
+        for g in infer_genres_from_metadata(artist, title, album) {
+            push_clean(g);
+        }
+    }
+
+    let agent = metadata_agent();
+
+    // 2. MusicBrainz artist genres & community tags (best subgenre taxonomy on the web)
+    if !performing_artist.is_empty() && !performing_artist.eq_ignore_ascii_case("YouTube Music") {
+        let (_mbid, mb_genres, _aff) = fetch_musicbrainz_artist_meta(agent, &performing_artist);
+        for g in mb_genres {
+            push_clean(g);
+        }
+    }
+
+    // 3. Fast zero-key iTunes Search API fallback if still fewer than 2 genres
+    if out.len() < 2 {
+        for g in fetch_itunes_track_genres(agent, &performing_artist, title) {
+            push_clean(g);
+        }
+    }
+
+    out
 }
 
 fn fetch_musicbrainz_artist_meta(

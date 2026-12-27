@@ -322,8 +322,10 @@ while (`$runStatus -ne "completed") {
         Write-Host ("Event: {0} | Commit: {1} | Polled: {2}" -f `$data.event, `$shortSha, `$pollTime) -ForegroundColor Gray
         Write-Host ("URL: {0}" -f `$runUrl) -ForegroundColor DarkGray
         Write-Host ("-" * 96) -ForegroundColor DarkGray
-        Write-Host ("Runner requested : {0}" -f (if (`$jobLabels) { `$jobLabels } else { "windows-latest" })) -ForegroundColor Gray
-        Write-Host ("Runner assigned  : {0}" -f (if (`$runnerName) { `$runnerName } else { "(none yet - waiting for GitHub Actions runner allocation)" })) -ForegroundColor Yellow
+        `$runnerReqDisplay  = if (`$jobLabels)  { `$jobLabels }  else { "windows-latest" }
+        `$runnerAsgnDisplay = if (`$runnerName) { `$runnerName } else { "(none yet - waiting for GitHub Actions runner allocation)" }
+        Write-Host ("Runner requested : {0}" -f `$runnerReqDisplay) -ForegroundColor Gray
+        Write-Host ("Runner assigned  : {0}" -f `$runnerAsgnDisplay) -ForegroundColor Yellow
         Write-Host ("Job createdAt    : {0}" -f `$data.createdAt) -ForegroundColor Gray
         Write-Host ("Job updatedAt    : {0}" -f `$data.updatedAt) -ForegroundColor Gray
 

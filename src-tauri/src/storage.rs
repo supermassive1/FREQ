@@ -241,6 +241,8 @@ pub struct FreqProfileStore {
     #[serde(default)]
     pub ui_font: String,
     #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
     pub fps_cap: FpsCap,
     #[serde(default = "default_true")]
     pub word_highlight: bool,
@@ -303,6 +305,7 @@ impl Default for FreqProfileStore {
             ui_skin: UiSkin::Glass,
             lyric_font: LyricFont::Sans,
             ui_font: String::new(),
+            display_name: String::new(),
             fps_cap: FpsCap::Fps60,
             word_highlight: true,
             show_stage_playback_bar: true,
@@ -341,6 +344,67 @@ impl FreqProfileStore {
         Ok(dir.join("freq-profile.json"))
     }
 
+    pub fn is_garbage_genre(raw: &str) -> bool {
+        let low = raw.trim().to_lowercase();
+        if low.len() < 2 {
+            return true;
+        }
+        matches!(
+            low.as_str(),
+            "youtube music"
+                | "youtube"
+                | "yt music"
+                | "ytm"
+                | "spotify"
+                | "apple music"
+                | "music"
+                | "general"
+                | "unknown"
+                | "all"
+                | "other"
+                | "misc"
+                | "liked music"
+                | "queue"
+                | "official audio"
+                | "official video"
+                | "audio"
+                | "video"
+                | "single"
+                | "album"
+                | "song"
+                | "songs"
+                | "track"
+        )
+    }
+
+    pub fn sanitize_genres(genres: Vec<String>) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for g in genres {
+            let trimmed = g.trim();
+            if Self::is_garbage_genre(trimmed) {
+                continue;
+            }
+            let key = trimmed.to_lowercase();
+            if seen.insert(key) {
+                out.push(trimmed.to_string());
+            }
+        }
+        out
+    }
+
+    pub fn rebuild_genre_counts(&mut self) {
+        self.genre_counts.clear();
+        for sc in &self.scrobbles {
+            for g in &sc.genres {
+                let trimmed = g.trim();
+                if !Self::is_garbage_genre(trimmed) {
+                    *self.genre_counts.entry(trimmed.to_string()).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+
     pub fn load() -> Self {
         let mut store = Self::store_path()
             .ok()
@@ -354,6 +418,26 @@ impl FreqProfileStore {
         if store.yt_auth.client_secret.trim().is_empty() {
             store.yt_auth.client_secret = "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".to_string();
         }
+
+        // Clean any legacy "YouTube Music" / placeholder genres from saved scrobbles & taste seeds
+        let mut cleaned_any = false;
+        for sc in &mut store.scrobbles {
+            let cleaned = Self::sanitize_genres(sc.genres.clone());
+            if cleaned != sc.genres {
+                sc.genres = cleaned;
+                cleaned_any = true;
+            }
+        }
+        let cleaned_seeds = Self::sanitize_genres(store.taste_seeds.clone());
+        if cleaned_seeds != store.taste_seeds {
+            store.taste_seeds = cleaned_seeds;
+            cleaned_any = true;
+        }
+        store.rebuild_genre_counts();
+        if cleaned_any {
+            let _ = store.save();
+        }
+
         store
     }
 
@@ -385,14 +469,13 @@ impl FreqProfileStore {
             .map(|d| d.as_secs())
             .unwrap_or(0);
 
+        let clean_genres = Self::sanitize_genres(genres);
+
         if !artist.trim().is_empty() {
             *self.artist_counts.entry(artist.trim().to_string()).or_insert(0) += 1;
         }
-        for genre in &genres {
-            let trimmed = genre.trim();
-            if !trimmed.is_empty() {
-                *self.genre_counts.entry(trimmed.to_string()).or_insert(0) += 1;
-            }
+        for genre in &clean_genres {
+            *self.genre_counts.entry(genre.clone()).or_insert(0) += 1;
         }
 
         self.scrobbles.push(ScrobbleEntry {
@@ -400,7 +483,7 @@ impl FreqProfileStore {
             title,
             artist,
             album,
-            genres,
+            genres: clean_genres,
             timestamp,
             video_id,
             thumbnail_url,

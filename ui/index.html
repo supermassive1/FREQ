@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FREQ v0.4.41</title>
+  <title>FREQ v0.4.42</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='13' fill='%23000000' stroke='%23282828' stroke-width='2'/%3E%3Cpath d='M21 14H45V20.5H29V29.5H42.5V36H29V50H21Z' fill='%23ffffff'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -92,7 +92,7 @@
         <div class="brand" id="btn-brand-home" role="button" tabindex="0" aria-label="Go to Home">
           <span class="brand-f-badge" aria-hidden="true">F</span>
           <span class="brand-name">FREQ</span>
-          <span class="brand-ver" id="app-version">v0.4.41</span>
+          <span class="brand-ver" id="app-version">v0.4.42</span>
         </div>
       </div>
 
@@ -179,8 +179,8 @@
     </div>
 
     <!-- BOTTOM TRANSPORT BAR -->
-    <footer class="transport-bar" role="contentinfo">
-      <div class="scrub-wrap" id="scrub-bar" role="slider" aria-label="Seek track position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+    <footer id="transport-bar" class="transport-bar is-empty" role="contentinfo">
+      <div class="scrub-wrap" id="scrub-bar" role="slider" aria-label="Seek track position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="-1">
         <div class="scrub-track">
           <div class="scrub-fill" id="scrub-fill"></div>
         </div>
@@ -188,31 +188,31 @@
 
       <div class="transport-inner">
         <div class="transport-left">
-          <button id="btn-prev" class="ctl-btn" aria-label="Previous track" title="Previous">
+          <button id="btn-prev" class="ctl-btn" aria-label="Previous track" title="Previous" disabled>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
           </button>
-          <button id="btn-play" class="play-btn" aria-label="Play or pause" title="Play / Pause">
+          <button id="btn-play" class="play-btn" aria-label="Play or pause" title="Play / Pause" disabled>
             <svg id="play-icon" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><polygon points="7,5 19,12 7,19"/></svg>
           </button>
-          <button id="btn-next" class="ctl-btn" aria-label="Next track" title="Next">
+          <button id="btn-next" class="ctl-btn" aria-label="Next track" title="Next" disabled>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg>
           </button>
 
-          <button id="btn-dislike" class="ctl-btn thumb-btn" aria-label="Dislike and skip" title="Dislike &amp; skip">
+          <button id="btn-dislike" class="ctl-btn thumb-btn" aria-label="Dislike and skip" title="Dislike &amp; skip" disabled>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zM17 2h2.67A2.31 2.31 0 0 1 22 4v7a2.31 2.31 0 0 1-2.33 2H17"/></svg>
           </button>
-          <button id="btn-like" class="ctl-btn thumb-btn" aria-label="Like and add to playlist" title="Like &amp; add to playlist">
+          <button id="btn-like" class="ctl-btn thumb-btn" aria-label="Like and add to playlist" title="Like &amp; add to playlist" disabled>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/></svg>
           </button>
 
           <span id="time-display" class="time-display">0:00 / 0:00</span>
         </div>
 
-        <div class="transport-center" id="mini-now-playing" role="button" tabindex="0" title="Open Lyrics">
+        <div class="transport-center" id="mini-now-playing" role="button" tabindex="-1" title="Select a song to start listening">
           <div id="mini-art" class="mini-art"></div>
           <div class="mini-meta">
-            <div id="mini-title" class="mini-title">Not Playing</div>
-            <div id="mini-sub" class="mini-sub">Select a track to begin</div>
+            <div id="mini-title" class="mini-title"></div>
+            <div id="mini-sub" class="mini-sub">Search or pick a song to start listening</div>
           </div>
         </div>
 
@@ -295,9 +295,9 @@
         <div class="launcher-brand">
           <span class="brand-f-badge lg" aria-hidden="true">F</span>
           <span class="launcher-title">FREQ</span>
-          <span class="launcher-ver" id="launcher-version">v0.4.41</span>
+          <span class="launcher-ver" id="launcher-version">v0.4.42</span>
         </div>
-        <p class="launcher-sub">Select your streaming platform to begin listening</p>
+        <p class="launcher-sub" id="launcher-sub">Select your streaming platform to begin listening</p>
       </div>
 
       <div id="launcher-grid" class="launcher-grid">
@@ -319,19 +319,26 @@
     <div id="modal-card" class="modal-card" role="dialog" aria-modal="true"></div>
   </div>
 
-  <div id="modal-taste" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tune Your Buffet">
-    <div class="modal-card" style="max-width:560px">
+  <div id="modal-taste" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Personalize FREQ">
+    <div class="modal-card" style="max-width:580px">
       <div class="modal-header">
-        <h2>Tune Your Music Buffet</h2>
-        <button class="icon-btn" data-close-modal="modal-taste">✕</button>
+        <h2>Welcome to FREQ</h2>
+        <button class="icon-btn" data-close-modal="modal-taste" aria-label="Close">✕</button>
       </div>
       <div class="modal-body">
-        <p class="modal-note">Pick a few genres or type favorite bands so FREQ can pull YouTube community playlists and similar artists right away.</p>
+        <div class="onboard-name-block">
+          <label class="field-label" for="taste-display-name">What should we call you? <span class="field-optional">(optional)</span></label>
+          <input id="taste-display-name" class="text-input" maxlength="40" placeholder="Enter your name or nickname..." autocomplete="off" />
+          <p class="field-hint">Used to greet you inside FREQ. Stored only on your device and never shared.</p>
+        </div>
+
+        <label class="field-label" style="margin-top:16px">Pick genres you enjoy</label>
+        <p class="modal-note" style="margin-bottom:10px">Select any styles or add favorite artists so FREQ can shape your Home genres and discovery shelves right away.</p>
         <div id="taste-genre-chips" class="chip-row" style="margin-bottom:14px"></div>
         <label class="field-label" for="taste-custom-input">Favorite Bands / Artists (comma-separated)</label>
-        <input id="taste-custom-input" class="text-input" placeholder="e.g. Structures, Emmure, The Midnight, Deftones..." />
-        <div class="modal-actions" style="margin-top:16px">
-          <button id="btn-save-taste" class="btn-primary">Build My Buffet</button>
+        <input id="taste-custom-input" class="text-input" placeholder="e.g. Sub Zero Project, Pendulum, Knocked Loose, Lorna Shore, Kendrick Lamar..." />
+        <div class="modal-actions" style="margin-top:18px">
+          <button id="btn-save-taste" class="btn-primary">Save &amp; Personalize</button>
           <button class="btn-secondary" data-close-modal="modal-taste">Skip for Now</button>
         </div>
       </div>

@@ -29,7 +29,11 @@
   let commentsCache = {};
   let searchTimer = null;
   let lastSearchResult = null;
-  const STARTER_GENRES = ["Metalcore", "Hip-Hop", "Synthwave", "Indie Rock", "Electronic", "Lo-Fi", "Hard Rock", "Pop", "Jazz", "R&B", "Classic Rock", "Ambient"];
+  const STARTER_GENRES = [
+    "Hardstyle", "Drum & Bass", "Metalcore", "Death Metal", "Deathcore",
+    "Hip-Hop / Rap", "Synthwave", "Electronic", "Indie Rock", "Lo-Fi",
+    "Techno", "Dubstep", "Pop", "R&B", "Rock", "Ambient"
+  ];
   let lastActiveLyricIdx = -1;
   let toastTimer = null;
   let lastStageFrameMs = 0; // Hard 60 FPS cap (>= 16.6ms)
@@ -259,7 +263,7 @@
     for (const s of scrobbles) {
       if (s?.artist) artistSet.add(cleanArtist(s.artist).toLowerCase());
       for (const g of (s?.genres || [])) {
-        if (g && g.trim()) genreSet.add(g.trim().toLowerCase());
+        if (g && g.trim() && !isGarbageGenre(g)) genreSet.add(g.trim().toLowerCase());
       }
       if (s?.timestamp) {
         const hr = new Date(s.timestamp * 1000).getHours();
@@ -468,6 +472,80 @@
       .trim();
   }
 
+  function isGarbageGenre(raw) {
+    const low = String(raw || "").trim().toLowerCase();
+    if (!low || low.length < 2) return true;
+    if (low.includes("youtube") || low.includes("spotify") || low.includes("apple music") || low.includes("amazon music")) return true;
+    const blocked = new Set([
+      "music", "all", "unknown", "unknown genre", "other", "general",
+      "various", "various artists", "yt music", "liked music", "liked songs",
+      "topic", "auto-generated", "audio", "official audio", "official video",
+      "video", "song", "songs", "track", "tracks", "playlist", "mix"
+    ]);
+    return blocked.has(low);
+  }
+
+  function getPreferredUserName() {
+    const custom = String(state?.display_name || "").trim();
+    if (custom) return custom;
+    const acct = String(state?.connected_account || "").trim();
+    if (acct && !/^connected$/i.test(acct)) return acct;
+    return "";
+  }
+
+  function getTimeOfDayGreeting() {
+    const hr = new Date().getHours();
+    if (hr >= 5 && hr < 12) return "Good morning";
+    if (hr >= 12 && hr < 17) return "Good afternoon";
+    if (hr >= 17 && hr < 22) return "Good evening";
+    return "Good evening";
+  }
+
+  function openDisplayNameModal() {
+    const current = String(state?.display_name || "").trim();
+    const card = $("modal-card");
+    if (!card) return;
+    card.innerHTML = `
+      <div class="modal-header">
+        <h2>What should FREQ call you?</h2>
+        <button class="icon-btn" id="btn-close-name-modal" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-note">Choose a name or nickname you'd like FREQ to use when greeting you. Leave it blank to keep greetings generic.</p>
+        <label class="field-label" for="input-display-name-modal">Display Name <span class="field-optional">(optional)</span></label>
+        <input id="input-display-name-modal" class="text-input" maxlength="40" placeholder="Enter your name or nickname..." value="${esc(current)}" autocomplete="off" />
+        <p class="field-hint">Stored locally on your device only — never uploaded or shared.</p>
+        <div class="modal-actions" style="margin-top:16px">
+          <button id="btn-save-display-name-modal" class="btn-primary">Save Name</button>
+          ${current ? `<button id="btn-clear-display-name-modal" class="btn-secondary">Clear Name</button>` : ""}
+          <button id="btn-cancel-display-name-modal" class="btn-secondary">Cancel</button>
+        </div>
+      </div>
+    `;
+    $("modal-backdrop").classList.remove("hidden");
+    const inp = $("input-display-name-modal");
+    setTimeout(() => { inp?.focus(); inp?.select(); }, 30);
+
+    const close = () => $("modal-backdrop").classList.add("hidden");
+    const save = (val) => {
+      const clean = String(val || "").trim().slice(0, 40);
+      close();
+      invoke?.("update_settings", { patch: { display_name: clean } });
+      showToast(clean ? `FREQ will call you ${clean}.` : "Display name cleared.", false);
+    };
+
+    $("btn-close-name-modal")?.addEventListener("click", close);
+    $("btn-cancel-display-name-modal")?.addEventListener("click", close);
+    $("btn-save-display-name-modal")?.addEventListener("click", () => save(inp?.value || ""));
+    $("btn-clear-display-name-modal")?.addEventListener("click", () => save(""));
+    inp?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        save(inp.value);
+      }
+    });
+  }
+
   function isRecordLabelChannel(raw) {
     const low = cleanArtist(raw).toLowerCase();
     if (!low || low === "youtube music" || low === "various artists") return true;
@@ -660,6 +738,14 @@
 
   function openTasteModal() {
     const selected = new Set((state?.taste_seeds || []).map((s) => s.toLowerCase()));
+    const starterSet = new Set(STARTER_GENRES.map((g) => g.toLowerCase()));
+    const nameInput = $("taste-display-name");
+    if (nameInput) nameInput.value = (state?.display_name || "").trim();
+    const customInput = $("taste-custom-input");
+    if (customInput) {
+      const customSeeds = (state?.taste_seeds || []).filter((s) => !starterSet.has(String(s).toLowerCase()));
+      customInput.value = customSeeds.join(", ");
+    }
     const chipsEl = $("taste-genre-chips");
     chipsEl.innerHTML = STARTER_GENRES.map((g) => `
       <button type="button" class="mood-chip ${selected.has(g.toLowerCase()) ? "active" : ""}" data-taste-chip="${esc(g)}">${esc(g)}</button>
@@ -700,6 +786,13 @@
   function renderLauncher() {
     if (!state) return;
     $("launcher-version").textContent = `v${state.version}`;
+    const launcherSub = $("launcher-sub");
+    if (launcherSub) {
+      const prefName = getPreferredUserName();
+      launcherSub.textContent = prefName
+        ? `Welcome back, ${prefName} — select your streaming platform to begin listening`
+        : "Select your streaming platform to begin listening";
+    }
     const chk = $("chk-remember-platform");
     if (chk) chk.checked = !!state.remember_platform;
     if (launcherStep === "import") {
@@ -714,7 +807,7 @@
         id: "YouTubeMusic",
         name: "YouTube Music",
         desc: state.signed_in
-          ? `Signed in as ${state.connected_account || "YouTube Account"} — Click to launch`
+          ? `Signed in as ${getPreferredUserName() || "YouTube Account"} — Click to launch`
           : "Sign in with Google OAuth & YouTube Premium audio session",
         accent: "#ff0033",
         active: true,
@@ -858,7 +951,7 @@
     dot.className = "status-dot " + (fullyConnected ? "connected" : state.signed_in ? "partial" : "");
     accBtn.className = "account-pill" + (state.signed_in ? "" : " disconnected");
     $("account-label").textContent = fullyConnected
-      ? (state.connected_account || "Connected")
+      ? (getPreferredUserName() || "Connected")
       : state.signed_in
         ? "Finish Setup"
         : "Connect Account";
@@ -987,18 +1080,42 @@
   function renderTransport() {
     if (!state) return;
     const t = currentTrack();
-    const dur = Math.max(1, t?.duration_sec || 1);
-    const pct = Math.min(100, Math.max(0, (state.position_sec / dur) * 100));
-    $("scrub-fill").style.width = `${pct}%`;
-    $("time-display").textContent = `${fmtTime(state.position_sec)} / ${fmtTime(dur)}`;
-    $("play-icon").innerHTML = state.is_playing
-      ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
-      : `<polygon points="7,5 19,12 7,19"/>`;
+    const hasTrack = Boolean(t && (t.video_id || t.title));
+    const bar = $("transport-bar");
+    if (bar) bar.classList.toggle("is-empty", !hasTrack);
 
-    if (t) {
+    const disableIfEmpty = ["btn-prev", "btn-play", "btn-next", "btn-dislike", "btn-like"];
+    for (const id of disableIfEmpty) {
+      const el = $(id);
+      if (el) el.disabled = !hasTrack;
+    }
+    const scrubEl = $("scrub-bar");
+    if (scrubEl) scrubEl.setAttribute("tabindex", hasTrack ? "0" : "-1");
+    const miniNp = $("mini-now-playing");
+    if (miniNp) {
+      miniNp.setAttribute("tabindex", hasTrack ? "0" : "-1");
+      miniNp.title = hasTrack ? "Open Lyrics" : "Search or pick a song to start listening";
+    }
+
+    if (hasTrack) {
+      const dur = Math.max(1, t.duration_sec || 1);
+      const pct = Math.min(100, Math.max(0, (state.position_sec / dur) * 100));
+      $("scrub-fill").style.width = `${pct}%`;
+      $("time-display").textContent = `${fmtTime(state.position_sec)} / ${fmtTime(dur)}`;
+      $("play-icon").innerHTML = state.is_playing
+        ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
+        : `<polygon points="7,5 19,12 7,19"/>`;
       $("mini-art").innerHTML = artHtml(t.thumbnail_url, t.title, false);
       $("mini-title").textContent = t.title;
       $("mini-sub").textContent = formatTrackSub(t);
+    } else {
+      $("scrub-fill").style.width = "0%";
+      $("time-display").textContent = "0:00 / 0:00";
+      $("play-icon").innerHTML = `<polygon points="7,5 19,12 7,19"/>`;
+      $("mini-art").innerHTML = "";
+      $("mini-title").textContent = "";
+      $("mini-sub").textContent = "Search or pick a song to start listening";
+      if (stageOpen) closeLyricsStage();
     }
 
     const volVal = state.volume ?? 0.75;
@@ -1022,6 +1139,7 @@
     $("btn-repeat").classList.toggle("active", !!state.repeat_one);
     const lyricsBtn = $("btn-lyrics-stage");
     if (lyricsBtn) {
+      lyricsBtn.disabled = !hasTrack && !stageOpen;
       lyricsBtn.classList.toggle("active", stageOpen);
       if (stageOpen) {
         lyricsBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg><span>Home</span>`;
@@ -1029,7 +1147,7 @@
         lyricsBtn.setAttribute("aria-label", "Return to Home");
       } else {
         lyricsBtn.textContent = "Lyrics";
-        lyricsBtn.title = "Open Lyrics";
+        lyricsBtn.title = hasTrack ? "Open Lyrics" : "Play a track to open Lyrics";
         lyricsBtn.setAttribute("aria-label", "Open Lyrics");
       }
     }
@@ -1204,22 +1322,21 @@
     const seen = new Set();
     const pushGenre = (raw) => {
       const clean = String(raw || "").trim();
-      if (!clean || clean.length < 2) return;
+      if (!clean || isGarbageGenre(clean)) return;
       const key = clean.toLowerCase();
-      if (key === "music" || key === "youtube" || key === "all") return;
       if (seen.has(key)) return;
       seen.add(key);
       out.push(clean);
     };
 
-    // 1. Genres from actual listening history (ranked by play count)
+    // 1. Real genres from listening history (ranked by play count, garbage labels stripped)
     const counts = new Map();
     const labels = new Map();
     for (const s of (state?.scrobbles || [])) {
       const gs = Array.isArray(s?.genres) ? s.genres : [];
       for (const g of gs) {
         const clean = String(g || "").trim();
-        if (!clean) continue;
+        if (!clean || isGarbageGenre(clean)) continue;
         const k = clean.toLowerCase();
         counts.set(k, (counts.get(k) || 0) + 1);
         if (!labels.has(k)) labels.set(k, clean);
@@ -1230,7 +1347,7 @@
       .map(([k]) => labels.get(k));
     for (const g of topListened) pushGenre(g);
 
-    // 2. Onboarding genres selected during account setup
+    // 2. Onboarding genres selected by the user
     for (const seed of (state?.taste_seeds || [])) {
       pushGenre(seed);
     }
@@ -1241,9 +1358,9 @@
       for (const r of (state?.fresh_releases || [])) pushGenre(r?.genre);
     }
 
-    // 4. Minimal starter fallback only when a brand-new account has neither history nor onboarding seeds
-    if (!out.length) {
-      for (const g of STARTER_GENRES.slice(0, 8)) pushGenre(g);
+    // 4. Diverse starter fallback when history hasn't been tagged yet
+    if (out.length < 4) {
+      for (const g of STARTER_GENRES.slice(0, 10)) pushGenre(g);
     }
 
     return out.slice(0, 12);
@@ -1254,8 +1371,15 @@
     const h = state.home;
     const cur = currentTrack();
     const curVid = cur?.video_id || "";
-    const acctName = (state.connected_account || "YOUR LIBRARY").toUpperCase();
+    const prefName = getPreferredUserName();
+    const customNameSet = Boolean((state.display_name || "").trim());
+    const acctName = (prefName || "YOUR LIBRARY").toUpperCase();
     const acctInitial = acctName.replace(/[^A-Z0-9]/g, "")[0] || "F";
+    const greeting = getTimeOfDayGreeting();
+    const welcomeHeading = prefName ? `${greeting}, ${prefName}` : `${greeting}`;
+    const welcomeSub = cur
+      ? `Currently playing ${cur.title} by ${resolveTrackArtist(cur.artist, cur.title).artist || "your library"} — or pick a new vibe below.`
+      : "Fresh session ready — search for a song, explore a genre, or pick something from your history below.";
 
     const nowSec = Math.floor(Date.now() / 1000);
     const recent36hScrobbles = (state.scrobbles || []).filter(
@@ -1266,9 +1390,26 @@
     const homeGenres = getHomeGenreChips();
 
     let html = `
-      <div class="mood-bar" role="navigation" aria-label="Your genres">
-        ${homeGenres.map((g) => `<button type="button" class="mood-chip ${selectedMood === g ? "active" : ""}" data-genre-chip="${esc(g)}" title="Browse ${esc(g)} tracks without interrupting playback">${esc(g)}</button>`).join("")}
-      </div>
+      <section class="home-welcome" aria-label="Welcome">
+        <div class="home-welcome-copy">
+          <div class="home-welcome-kicker">YOUR LISTENING SPACE</div>
+          <h1 class="home-welcome-title">${esc(welcomeHeading)}</h1>
+          <p class="home-welcome-sub">${esc(welcomeSub)}</p>
+        </div>
+        <div class="home-welcome-actions">
+          <button type="button" class="home-action-btn" id="btn-home-edit-name">${customNameSet ? "Change name" : "Set your name"}</button>
+          <button type="button" class="home-action-btn" id="btn-home-tune-genres">Tune genres</button>
+        </div>
+      </section>
+
+      <section class="home-genre-strip" aria-label="Explore by genre">
+        <div class="home-genre-head">
+          <span class="home-genre-label">Explore Your Genres</span>
+        </div>
+        <div class="mood-bar home-genre-bar" role="navigation" aria-label="Your genres">
+          ${homeGenres.map((g) => `<button type="button" class="mood-chip ${selectedMood === g ? "active" : ""}" data-genre-chip="${esc(g)}" title="Browse ${esc(g)} tracks without interrupting playback">${esc(g)}</button>`).join("")}
+        </div>
+      </section>
 
       <section class="shelf">
         <div class="shelf-header">
@@ -1276,7 +1417,7 @@
             <div class="avatar-badge" aria-hidden="true">${esc(acctInitial)}</div>
             <div>
               <div class="shelf-kicker">${esc(sessionKicker)}</div>
-              <h1 class="shelf-title">Listen again</h1>
+              <h2 class="shelf-title">Listen again</h2>
             </div>
           </div>
           <button class="more-btn" id="btn-home-more">Library</button>
@@ -1366,6 +1507,8 @@
       });
     });
 
+    $("btn-home-edit-name")?.addEventListener("click", () => openDisplayNameModal());
+    $("btn-home-tune-genres")?.addEventListener("click", () => openTasteModal());
     $("btn-home-more")?.addEventListener("click", () => { activeTab = "library"; renderAll(); });
     $("btn-home-explore-discover")?.addEventListener("click", () => { activeTab = "explore"; renderAll(); });
 
@@ -1986,6 +2129,35 @@
   function renderNowPlaying() {
     const main = $("main-view");
     const t = currentTrack();
+    if (!t || (!t.video_id && !t.title)) {
+      const prefName = getPreferredUserName();
+      main.innerHTML = `
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">FRESH SESSION</div>
+            <h1 class="shelf-title">Now Playing</h1>
+          </div>
+        </div>
+        <div class="panel-box np-empty-state">
+          <div class="np-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+          </div>
+          <h2 class="np-empty-title">${prefName ? `Nothing queued yet, ${esc(prefName)}` : "Nothing playing yet"}</h2>
+          <p class="np-empty-desc">FREQ starts every session clean without auto-loading old tracks. Search for a song or pick one from Home or your Library to start listening.</p>
+          <div class="np-empty-actions">
+            <button type="button" class="btn-primary" id="btn-np-empty-home">Browse Home</button>
+            <button type="button" class="btn-secondary" id="btn-np-empty-search">Search Music</button>
+          </div>
+        </div>
+      `;
+      $("btn-np-empty-home")?.addEventListener("click", () => { activeTab = "home"; renderAll(); });
+      $("btn-np-empty-search")?.addEventListener("click", () => {
+        const inp = $("search-input");
+        inp?.focus();
+        inp?.select();
+      });
+      return;
+    }
     const vid = t?.video_id || "";
     if (vid && state.signed_in && !commentsCache[vid]) {
       ensureCommentsLoaded(vid);
@@ -2392,12 +2564,17 @@
       songMap.set(sk, se);
       if (s.artist) artistMap.set(s.artist, (artistMap.get(s.artist) || 0) + 1);
       for (const g of s.genres || []) {
-        if (g.trim()) genreMap.set(g.trim(), (genreMap.get(g.trim()) || 0) + 1);
+        const clean = String(g || "").trim();
+        if (!clean || isGarbageGenre(clean)) continue;
+        const k = clean.toLowerCase();
+        const prev = genreMap.get(k) || { label: clean, count: 0 };
+        prev.count++;
+        genreMap.set(k, prev);
       }
     }
     const topSongs = [...songMap.values()].sort((a, b) => b.count - a.count).slice(0, 10);
     const topArtists = [...artistMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
-    const topGenres = [...genreMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+    const topGenres = [...genreMap.values()].sort((a, b) => b.count - a.count).slice(0, 10);
 
     const achMetrics = computeAchievementMetrics();
     const unlockedMap = getMergedUnlockedAchievements();
@@ -2446,16 +2623,20 @@
           </div>
         </div>
         <div class="panel-box">
-          <h3 style="margin-bottom:10px">Top Genres</h3>
+          <div class="stats-card-head">
+            <h3>Top Genres</h3>
+            <button type="button" id="btn-rescan-genres" class="stats-rescan-btn" title="Look up accurate subgenres for your listening history via MusicBrainz &amp; iTunes">Re-scan Genres</button>
+          </div>
           <div class="track-list">
-            ${topGenres.map(([g, c]) => `
-              <div class="track-row">
+            ${topGenres.map(({ label: g, count: c }) => `
+              <div class="track-row stats-artist-row" data-stats-genre="${esc(g)}" title="Explore ${esc(g)}">
                 <div class="track-info">
                   <div class="track-title">${esc(g)}</div>
-                  <div class="track-sub">${c} plays</div>
+                  <div class="track-sub">${c} ${c === 1 ? "play" : "plays"}</div>
                 </div>
+                <span class="stats-artist-cta">Browse →</span>
               </div>
-            `).join("") || `<p style="color:var(--text-muted)">No genre data yet.</p>`}
+            `).join("") || `<p style="color:var(--text-muted)">No parsed genre data yet. Click Re-scan Genres to analyze your plays.</p>`}
           </div>
         </div>
       </div>
@@ -2510,6 +2691,32 @@
     });
     main.querySelectorAll("[data-stats-artist]").forEach((el) => {
       el.addEventListener("click", () => openArtistInfo(el.dataset.statsArtist, { tab: "stats", reopenStage: false }));
+    });
+    main.querySelectorAll("[data-stats-genre]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const g = el.dataset.statsGenre;
+        if (g) openGenreView(g, `${g} music mix official audio`, "stats", "TOP GENRES", "genre");
+      });
+    });
+    $("btn-rescan-genres")?.addEventListener("click", async () => {
+      const btn = $("btn-rescan-genres");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Scanning...";
+      }
+      try {
+        await invoke?.("rescan_scrobble_genres");
+        showToast("Re-scanning your listening history for accurate genres...", false);
+      } catch (err) {
+        showToast(String(err), true);
+      } finally {
+        setTimeout(() => {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Re-scan Genres";
+          }
+        }, 2500);
+      }
     });
   }
 
@@ -2651,6 +2858,21 @@
         <!-- 2. BALANCED TWO-COLUMN UTILITY SECTIONS -->
         <div class="settings-grid-two">
           <div class="settings-col">
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Profile &amp; Display Name</h3>
+                <span class="settings-section-meta">Local device only</span>
+              </div>
+              <p class="settings-desc">
+                Choose what FREQ calls you on the Home screen and menus. Stored only on your device and never transmitted.
+              </p>
+              <div class="settings-inline-form">
+                <input id="settings-display-name" class="text-input" maxlength="40" placeholder="Enter your preferred name or nickname..." value="${esc(state.display_name || "")}" autocomplete="off" />
+                <button type="button" id="settings-save-display-name" class="btn-primary">Save</button>
+                ${(state.display_name || "").trim() ? `<button type="button" id="settings-clear-display-name" class="btn-secondary">Clear</button>` : ""}
+              </div>
+            </div>
+
             <div class="panel-box">
               <div class="settings-section-head">
                 <h3>YouTube Music Library &amp; Account</h3>
@@ -2816,6 +3038,25 @@
       invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
     });
 
+    // Wire Profile Display Name
+    const saveSettingsName = (val) => {
+      const clean = String(val || "").trim().slice(0, 40);
+      invoke("update_settings", { patch: { display_name: clean } });
+      showToast(clean ? `FREQ will call you ${clean}.` : "Display name cleared.", false);
+    };
+    $("settings-save-display-name")?.addEventListener("click", () => {
+      saveSettingsName($("settings-display-name")?.value || "");
+    });
+    $("settings-clear-display-name")?.addEventListener("click", () => {
+      saveSettingsName("");
+    });
+    $("settings-display-name")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        saveSettingsName(e.target.value);
+      }
+    });
+
     // Wire Library, Import, Startup, Updates & Diagnostics
     $("settings-sync-library")?.addEventListener("click", () => {
       if (state?.signed_in) {
@@ -2858,6 +3099,7 @@
   }
 
   function openLyricsStage() {
+    if (!currentTrack()) return;
     stageOpen = true;
     $("lyrics-stage").classList.remove("hidden");
     renderLyricsStage();
@@ -4099,6 +4341,13 @@
             </div>
             <div class="acct-info-grid">
               <div class="acct-field">
+                <div class="acct-field-label">Preferred Name (FREQ)</div>
+                <div class="acct-field-val" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <span>${(state.display_name || "").trim() ? esc(state.display_name.trim()) : "Not set (using default)"}</span>
+                  <button type="button" id="help-edit-display-name" class="btn-secondary" style="padding:4px 8px;font-size:11px">Edit</button>
+                </div>
+              </div>
+              <div class="acct-field">
                 <div class="acct-field-label">Account Nickname</div>
                 <div class="acct-field-val">${esc(acctName)}</div>
               </div>
@@ -4119,7 +4368,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.41")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.42")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -4207,6 +4456,7 @@
       };
     });
 
+    $("help-edit-display-name")?.addEventListener("click", () => openDisplayNameModal());
     $("help-toggle-email")?.addEventListener("click", () => {
       showAccountEmailPlain = !showAccountEmailPlain;
       renderHelp();
@@ -4241,7 +4491,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.41",
+            version: state.version || "0.4.42",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "WinterSnow",
@@ -4274,7 +4524,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.41"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.42"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -4370,9 +4620,10 @@
       $("taste-genre-chips").querySelectorAll(".mood-chip.active").forEach((b) => chosen.push(b.dataset.tasteChip));
       const custom = ($("taste-custom-input").value || "").split(",").map((s) => s.trim()).filter(Boolean);
       const seeds = [...new Set([...chosen, ...custom])];
+      const displayName = String($("taste-display-name")?.value || "").trim().slice(0, 40);
       $("modal-taste").classList.add("hidden");
-      invoke("save_taste_seeds", { seeds });
-      showToast("Building your personalized music buffet...", false);
+      invoke("save_taste_seeds", { seeds, displayName });
+      showToast(displayName ? `Welcome, ${displayName}! Personalizing FREQ...` : "Personalizing your music buffet...", false);
     };
 
     function hideSearchDropdown() {
@@ -4532,11 +4783,11 @@
       btn.onclick = () => { activeTab = btn.dataset.tab; renderAll(); };
     });
 
-    $("btn-prev").onclick = () => invoke("prev_track");
-    $("btn-play").onclick = () => invoke("toggle_play_pause");
-    $("btn-next").onclick = () => invoke("next_track");
-    $("btn-dislike").onclick = () => { invoke("rate_current_track", { rating: "dislike" }); invoke("next_track"); };
-    $("btn-like").onclick = () => openPlaylistModal();
+    $("btn-prev").onclick = () => { if (!currentTrack()) return; invoke("prev_track"); };
+    $("btn-play").onclick = () => { if (!currentTrack()) return; invoke("toggle_play_pause"); };
+    $("btn-next").onclick = () => { if (!currentTrack()) return; invoke("next_track"); };
+    $("btn-dislike").onclick = () => { if (!currentTrack()) return; invoke("rate_current_track", { rating: "dislike" }); invoke("next_track"); };
+    $("btn-like").onclick = () => { if (!currentTrack()) return; openPlaylistModal(); };
     $("btn-shuffle").onclick = () => invoke("toggle_shuffle");
     $("btn-repeat").onclick = () => invoke("toggle_repeat");
     $("btn-lyrics-stage").onclick = () => {
@@ -4544,11 +4795,11 @@
         activeTab = "home";
         closeLyricsStage();
         renderAll();
-      } else {
+      } else if (currentTrack()) {
         openLyricsStage();
       }
     };
-    $("mini-now-playing").onclick = () => openLyricsStage();
+    $("mini-now-playing").onclick = () => { if (currentTrack()) openLyricsStage(); };
 
 
     $("btn-mute")?.addEventListener("click", () => invoke("toggle_mute"));
@@ -4772,11 +5023,11 @@
           inp?.select();
           break;
         }
-        case "pb-play-pause": invoke?.("dispatch_media_key", { action: "play_pause" }); break;
-        case "pb-prev": invoke?.("dispatch_media_key", { action: "prev" }); break;
-        case "pb-next": invoke?.("dispatch_media_key", { action: "next" }); break;
-        case "pb-seek-fwd": invoke?.("seek_relative", { deltaSec: 10 }); break;
-        case "pb-seek-back": invoke?.("seek_relative", { deltaSec: -10 }); break;
+        case "pb-play-pause": if (currentTrack()) invoke?.("dispatch_media_key", { action: "play_pause" }); break;
+        case "pb-prev": if (currentTrack()) invoke?.("dispatch_media_key", { action: "prev" }); break;
+        case "pb-next": if (currentTrack()) invoke?.("dispatch_media_key", { action: "next" }); break;
+        case "pb-seek-fwd": if (currentTrack()) invoke?.("seek_relative", { deltaSec: 10 }); break;
+        case "pb-seek-back": if (currentTrack()) invoke?.("seek_relative", { deltaSec: -10 }); break;
         case "pb-vol-up": invoke?.("adjust_volume", { delta: 0.05 }); break;
         case "pb-vol-down": invoke?.("adjust_volume", { delta: -0.05 }); break;
         case "pb-mute": invoke?.("dispatch_media_key", { action: "mute" }); break;
@@ -4827,10 +5078,10 @@
       const k = (e.key || "").toLowerCase();
 
       // 1. Hardware multimedia keys (fallback/complement to Windows hook & SMTC; Rust dedups within 180ms)
-      if (e.key === "MediaPlayPause") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "play_pause" }); return; }
-      if (e.key === "MediaTrackNext") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "next" }); return; }
-      if (e.key === "MediaTrackPrevious") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "prev" }); return; }
-      if (e.key === "MediaStop") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "stop" }); return; }
+      if (e.key === "MediaPlayPause") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "play_pause" }); return; }
+      if (e.key === "MediaTrackNext") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "next" }); return; }
+      if (e.key === "MediaTrackPrevious") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "prev" }); return; }
+      if (e.key === "MediaStop") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "stop" }); return; }
       if (e.key === "AudioVolumeMute") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "mute" }); return; }
       if (e.key === "AudioVolumeUp") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "vol_up" }); return; }
       if (e.key === "AudioVolumeDown") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "vol_down" }); return; }
@@ -4945,7 +5196,7 @@
         return;
       }
 
-      if (e.code === "Space") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "play_pause" }); }
+      if (e.code === "Space") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "play_pause" }); }
       else if (k === "m" && !ctrl && !e.altKey) { e.preventDefault(); invoke?.("dispatch_media_key", { action: "mute" }); }
       else if (e.key === "/") { e.preventDefault(); $("search-input")?.focus(); }
       else if (e.key === "Escape") {

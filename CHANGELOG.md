@@ -4,6 +4,19 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.42] — 2026-12-27
+### Welcoming Personalized Homepage, Fresh Empty Startup Sessions & Multi-Source Subgenre Parsing
+* **Welcoming Homepage & Custom Display Name:**
+  * Added an optional **"What should we call you?"** input to onboarding (and a dedicated **Profile & Display Name** editor in Settings, Home header, and Help → Account Information) so you choose what FREQ calls you. Stored strictly locally on your device and never transmitted.
+  * Upgraded the **Home** page with a warm time-of-day greeting, contextual session prompt, and quick actions to update your display name or tune your genres.
+* **Fresh, Empty Playback Toolbar on Every Reopen:**
+  * FREQ no longer auto-loads a previous or default track into the bottom playback bar when reopened. Every new listening session starts clean with playback controls idle and disabled until you search for a song or click a track, mix, or playlist.
+  * Added a welcoming empty state to **Now Playing** with quick jumps to Home or Search.
+* **Real Subgenre Parsing for Home Genre Chips & Stats (Fixed "YouTube Music" Genre Bug):**
+  * Eliminated hardcoded `"YouTube Music"` placeholder tags from track ingestion and stripped legacy placeholder tags from saved listening history on startup.
+  * Added multi-source genre resolution combining fast subgenre/label inference (covering Hardstyle, Drum & Bass, Metalcore, Death Metal, Deathcore, Hip-Hop / Rap, Phonk, Dubstep, Techno, Trance, House, Synthwave, Indie Rock, and more) with **MusicBrainz** and **iTunes Search** metadata lookups.
+  * Added automatic background genre backfilling for existing plays plus a manual **Re-scan Genres** button and clickable genre rows on the **Stats** page.
+
 ## [v0.4.41] — 2026-12-26
 ### Spotify-Style Dark Fluent Installer, Pure-Black Open Sans `F` Icon, Desktop Menu Bar, Full Hotkeys, Fixed Media Keys & Help Center
 * **Pure-Black Rounded-Square Open Sans `F` Icon Everywhere:**

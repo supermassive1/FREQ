@@ -13,15 +13,17 @@ mod updater;
 
 use api::{
     add_video_to_youtube_playlist, clean_artist_name, create_youtube_playlist,
-    ensure_valid_access_token, fetch_artist_graph_zero_quota, fetch_artist_info, fetch_channel_tracks,
-    fetch_community_playlists, fetch_liked_music, fetch_listenbrainz_fresh_releases,
-    fetch_playlist_tracks, fetch_video_comments_with_fallback, rename_youtube_playlist,
-    search_music_ranked, ArtistInfo, SearchDropdownResult, TrackCommentsResponse, fetch_subscribed_artists,
-    fetch_suggested_music, fetch_user_playlists, now_unix_secs, open_folder_in_file_manager,
-    open_mailto_url, rate_youtube_video, resolve_track_artist, resolve_video_id_recursive,
-    fetch_local_weather, fetch_vibe_radio_tracks, fetch_vibe_radio_tracks_with_peers,
-    run_oauth_loopback_flow, search_music_ranked_zero_quota, upgrade_artwork_url, FreshRelease,
-    LocalWeather, SubscribedArtist, YouTubePlaylistSummary,
+    ensure_valid_access_token, extract_artist_from_title, fetch_artist_graph_zero_quota,
+    fetch_artist_info, fetch_channel_tracks, fetch_community_playlists, fetch_liked_music,
+    fetch_listenbrainz_fresh_releases, fetch_playlist_tracks, fetch_video_comments_with_fallback,
+    infer_genres_from_metadata, is_record_label_channel, rename_youtube_playlist,
+    resolve_track_genres, search_music_ranked, ArtistInfo, SearchDropdownResult,
+    TrackCommentsResponse, fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists,
+    now_unix_secs, open_folder_in_file_manager, open_mailto_url, rate_youtube_video,
+    resolve_track_artist, resolve_video_id_recursive, fetch_local_weather,
+    fetch_vibe_radio_tracks, fetch_vibe_radio_tracks_with_peers, run_oauth_loopback_flow,
+    search_music_ranked_zero_quota, upgrade_artwork_url, FreshRelease, LocalWeather,
+    SubscribedArtist, YouTubePlaylistSummary,
 };
 use lyrics::fetch_lrclib_lyrics;
 use platform::Platform;
@@ -198,6 +200,7 @@ pub struct AppSnapshot {
     pub signed_in: bool,
     pub yt_session_connected: bool,
     pub connected_account: String,
+    pub display_name: String,
     pub account_handle: String,
     pub connected_email: String,
     pub email_scope_consented: bool,
@@ -253,6 +256,7 @@ pub struct SettingsPatch {
     pub lyric_glow: Option<bool>,
     pub lyric_font_size: Option<f32>,
     pub ui_font: Option<String>,
+    pub display_name: Option<String>,
     pub show_stage_playback_bar: Option<bool>,
     pub show_stage_queue_history: Option<bool>,
     pub onboarding_dismissed: Option<bool>,
@@ -300,6 +304,7 @@ struct BackendState {
 
 type SharedState = Arc<Mutex<BackendState>>;
 
+#[allow(dead_code)]
 fn sample_catalog() -> Vec<TrackItem> {
     vec![
         TrackItem {
@@ -361,7 +366,17 @@ impl BackendState {
 
     fn current_track(&self) -> TrackItem {
         if self.tracks.is_empty() {
-            return sample_catalog()[0].clone();
+            return TrackItem {
+                id: String::new(),
+                video_id: String::new(),
+                title: String::new(),
+                artist: String::new(),
+                album: String::new(),
+                genre: String::new(),
+                thumbnail_url: String::new(),
+                duration_sec: 0,
+                lyrics: Vec::new(),
+            };
         }
         self.tracks[self.current_idx % self.tracks.len()].clone()
     }
@@ -409,7 +424,7 @@ impl BackendState {
                 title: s.title.clone(),
                 artist: s.artist.clone(),
                 album: s.album.clone(),
-                genre: s.genres.first().cloned().unwrap_or_else(|| "YouTube Music".to_string()),
+                genre: s.genres.first().cloned().unwrap_or_default(),
                 thumbnail_url: upgrade_artwork_url(&s.thumbnail_url, &s.video_id),
                 duration_sec: 210,
                 lyrics: Vec::new(),
@@ -1351,6 +1366,7 @@ impl BackendState {
             signed_in: self.is_signed_in(),
             yt_session_connected: self.store.yt_auth.yt_session_connected,
             connected_account: self.store.yt_auth.connected_account.clone(),
+            display_name: self.store.display_name.clone(),
             account_handle: self.store.yt_auth.account_handle.clone(),
             connected_email: self.store.yt_auth.connected_email.clone(),
             email_scope_consented: self.store.yt_auth.email_scope_consented,
@@ -1735,15 +1751,7 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
             }
         }
 
-        let mut initial_tracks: Vec<TrackItem> = Vec::new();
-        let mut source_label = String::new();
-        if !liked_tracks.is_empty() {
-            initial_tracks = liked_tracks.clone();
-            source_label = "Liked Music".to_string();
-        } else if !first_pl_tracks.is_empty() {
-            initial_tracks = first_pl_tracks;
-            source_label = format!("Playlist: {first_pl_title}");
-        }
+        let _ = (&first_pl_tracks, &first_pl_title);
 
         let mut seed_artists: Vec<String> = artists.iter().map(|a| a.name.clone()).collect();
         for t in &liked_tracks {
@@ -1752,6 +1760,8 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
         let fresh_releases = fetch_listenbrainz_fresh_releases(&seed_artists).unwrap_or_default();
 
         if let Ok(mut guard) = shared.lock() {
+            let liked_count = liked_tracks.len();
+            let pl_count = playlists.len();
             guard.playlists = playlists;
             guard.liked_tracks = liked_tracks;
             guard.playlist_tracks = playlist_tracks;
@@ -1769,17 +1779,9 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
             if !fresh_releases.is_empty() {
                 guard.fresh_releases = fresh_releases;
             }
-            // CRITICAL FIX: Never clobber the active queue or current_idx if the user
-            // has already clicked a song or playback is active!
-            if !initial_tracks.is_empty() && !guard.user_selected_track && !guard.is_playing {
-                let count = initial_tracks.len();
-                guard.tracks = initial_tracks;
-                guard.current_idx = 0;
-                guard.position_sec = 0.0;
-                guard.status = format!("Synced {count} tracks from {source_label}.");
-            } else {
-                guard.status = "YouTube Music profile & Home buffet synced.".to_string();
-            }
+            // Fresh session policy: never auto-load a track into the active playback toolbar on startup.
+            // Keep Home/Library/Playlists hydrated while the player bar remains idle until the user picks a song.
+            guard.status = format!("Synced {pl_count} playlists & {liked_count} liked tracks. Pick any track to start.");
         }
         emit_snapshot(&app, &shared);
         emit_toast(&app, "Home & Library refreshed.".to_string(), false);
@@ -2118,6 +2120,9 @@ fn play_or_inject_track(
 fn toggle_play_pause(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
     let need_select = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.tracks.is_empty() {
+            return Ok(());
+        }
         let track = guard.current_track();
         guard.is_playing = !guard.is_playing;
         if guard.is_playing {
@@ -2193,6 +2198,9 @@ fn prev_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), Strin
 fn seek_to(app: AppHandle, state: State<'_, SharedState>, sec: f32) -> Result<(), String> {
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.tracks.is_empty() {
+            return Ok(());
+        }
         guard.position_sec = sec.max(0.0);
         guard.player.seek_to(sec.max(0.0));
     }
@@ -2221,6 +2229,9 @@ fn toggle_play_pause_internal(app: AppHandle, state: SharedState) {
             Ok(g) => g,
             Err(_) => return,
         };
+        if guard.tracks.is_empty() {
+            return;
+        }
         let track = guard.current_track();
         guard.is_playing = !guard.is_playing;
         if guard.is_playing {
@@ -2247,6 +2258,9 @@ fn toggle_play_pause_internal(app: AppHandle, state: SharedState) {
 
 fn pause_playback_internal(app: AppHandle, state: SharedState) {
     if let Ok(mut guard) = state.lock() {
+        if guard.tracks.is_empty() {
+            return;
+        }
         guard.is_playing = false;
         guard.player.pause();
         guard.status = "Paused".to_string();
@@ -2337,6 +2351,9 @@ fn toggle_mute_internal(app: AppHandle, state: SharedState) {
 
 fn seek_relative_internal(app: AppHandle, state: SharedState, delta_sec: f32) {
     if let Ok(mut guard) = state.lock() {
+        if guard.tracks.is_empty() {
+            return;
+        }
         let dur = guard.current_track().duration_sec as f32;
         let max_pos = if dur > 1.0 { (dur - 1.0).max(0.0) } else { 36000.0 };
         let next = (guard.position_sec + delta_sec).clamp(0.0, max_pos);
@@ -3291,6 +3308,9 @@ fn reload_lyrics(app: AppHandle, state: State<'_, SharedState>) -> Result<(), St
 fn resync_lyrics(app: AppHandle, state: State<'_, SharedState>) -> Result<f32, String> {
     let (pos, playing, dur) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.tracks.is_empty() {
+            return Ok(0.0);
+        }
         let t = guard.current_track();
         (guard.position_sec, guard.is_playing, t.duration_sec as f32)
     };
@@ -3322,6 +3342,9 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
             } else {
                 trimmed.chars().take(64).collect()
             };
+        }
+        if let Some(v) = patch.display_name {
+            guard.store.display_name = v.trim().chars().take(40).collect();
         }
         if let Some(v) = patch.show_stage_playback_bar { guard.store.show_stage_playback_bar = v; }
         if let Some(v) = patch.show_stage_queue_history { guard.store.show_stage_queue_history = v; }
@@ -3489,19 +3512,166 @@ fn dismiss_release_notes(app: AppHandle, state: State<'_, SharedState>) -> Resul
 }
 
 #[tauri::command]
-fn save_taste_seeds(app: AppHandle, state: State<'_, SharedState>, seeds: Vec<String>) -> Result<(), String> {
+fn save_taste_seeds(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    seeds: Vec<String>,
+    display_name: Option<String>,
+) -> Result<(), String> {
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
-        guard.store.taste_seeds = seeds
-            .into_iter()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
+        guard.store.taste_seeds = FreqProfileStore::sanitize_genres(seeds);
+        if let Some(name) = display_name {
+            guard.store.display_name = name.trim().chars().take(40).collect();
+        }
         guard.store.taste_onboarding_done = true;
         let _ = guard.store.save();
     }
     emit_snapshot(&app, &state);
     bootstrap_profile(app, state)
+}
+
+fn spawn_scrobble_genre_backfill(app: AppHandle, shared: SharedState, notify: bool) {
+    thread::spawn(move || {
+        // Collect unique (artist, title, album) pairs from scrobbles missing real genres
+        let candidates: Vec<(String, String, String)> = {
+            let guard = match shared.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            let mut seen_artists: HashSet<String> = HashSet::new();
+            let mut list: Vec<(String, String, String)> = Vec::new();
+            for sc in guard.store.scrobbles.iter().rev() {
+                if !sc.genres.is_empty() {
+                    continue;
+                }
+                let raw_artist = clean_artist_name(&sc.artist);
+                let effective_artist = if is_record_label_channel(&raw_artist) {
+                    extract_artist_from_title(&sc.title).unwrap_or(raw_artist)
+                } else {
+                    raw_artist
+                };
+                let key = effective_artist.to_lowercase();
+                if key.is_empty() || key == "youtube music" {
+                    continue;
+                }
+                if seen_artists.insert(key) {
+                    list.push((sc.artist.clone(), sc.title.clone(), sc.album.clone()));
+                    if list.len() >= 35 {
+                        break;
+                    }
+                }
+            }
+            list
+        };
+
+        if candidates.is_empty() {
+            if notify {
+                emit_toast(&app, "All track genres are already up to date.".to_string(), false);
+            }
+            return;
+        }
+
+        let mut resolved_total = 0usize;
+        for (raw_artist, title, album) in candidates {
+            let cleaned_artist = clean_artist_name(&raw_artist);
+            let effective_artist = if is_record_label_channel(&cleaned_artist) {
+                extract_artist_from_title(&title).unwrap_or_else(|| cleaned_artist.clone())
+            } else {
+                cleaned_artist.clone()
+            };
+            let eff_key = effective_artist.to_lowercase();
+
+            // Check cached artist graph first (zero network)
+            let cached_genres: Vec<String> = {
+                let guard = match shared.lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
+                };
+                guard
+                    .store
+                    .artist_graphs
+                    .get(&eff_key)
+                    .map(|g| FreqProfileStore::sanitize_genres(g.genres.clone()))
+                    .unwrap_or_default()
+            };
+
+            let final_genres = if !cached_genres.is_empty() {
+                cached_genres
+            } else {
+                let found = FreqProfileStore::sanitize_genres(resolve_track_genres(&raw_artist, &title, &album));
+                if !found.is_empty() {
+                    if let Ok(mut guard) = shared.lock() {
+                        let entry = guard
+                            .store
+                            .artist_graphs
+                            .entry(eff_key.clone())
+                            .or_insert_with(|| CachedArtistGraph {
+                                artist: effective_artist.clone(),
+                                updated_at: now_unix_secs(),
+                                ..Default::default()
+                            });
+                        if entry.genres.is_empty() {
+                            entry.genres = found.clone();
+                        }
+                    }
+                }
+                // Respect MusicBrainz rate limits gently between uncached artists
+                thread::sleep(Duration::from_millis(650));
+                found
+            };
+
+            if final_genres.is_empty() {
+                continue;
+            }
+
+            let mut updated_any = false;
+            if let Ok(mut guard) = shared.lock() {
+                for sc in &mut guard.store.scrobbles {
+                    if !sc.genres.is_empty() {
+                        continue;
+                    }
+                    let sc_clean = clean_artist_name(&sc.artist);
+                    let sc_eff = if is_record_label_channel(&sc_clean) {
+                        extract_artist_from_title(&sc.title).unwrap_or(sc_clean)
+                    } else {
+                        sc_clean
+                    };
+                    if sc_eff.eq_ignore_ascii_case(&effective_artist) || sc.artist.eq_ignore_ascii_case(&raw_artist) {
+                        sc.genres = final_genres.clone();
+                        updated_any = true;
+                        resolved_total += 1;
+                    }
+                }
+                if updated_any {
+                    guard.store.rebuild_genre_counts();
+                    let _ = guard.store.save();
+                }
+            }
+            if updated_any {
+                emit_snapshot(&app, &shared);
+            }
+        }
+
+        if notify {
+            emit_toast(
+                &app,
+                if resolved_total > 0 {
+                    format!("Parsed real genres for {resolved_total} listening entries.")
+                } else {
+                    "Finished scanning track genres.".to_string()
+                },
+                false,
+            );
+        }
+    });
+}
+
+#[tauri::command]
+fn rescan_scrobble_genres(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    emit_toast(&app, "Parsing genres for your listening history...".to_string(), false);
+    spawn_scrobble_genre_backfill(app, state.inner().clone(), true);
+    Ok(())
 }
 
 fn main() {
@@ -3518,10 +3688,15 @@ fn main() {
 
     let (player, player_rx) = YouTubePlayerBridge::spawn();
     let initial_status = if !store.yt_auth.access_token.is_empty() || !store.yt_auth.refresh_token.is_empty() {
-        if store.yt_auth.connected_account.is_empty() {
-            "YouTube Music session ready".to_string()
+        let who = if !store.display_name.trim().is_empty() {
+            store.display_name.trim().to_string()
         } else {
-            format!("Signed in as {}", store.yt_auth.connected_account)
+            store.yt_auth.connected_account.clone()
+        };
+        if who.is_empty() {
+            "Ready — pick a song or search to start listening.".to_string()
+        } else {
+            format!("Welcome back, {who} — pick a song or search to start listening.")
         }
     } else {
         "Connect your YouTube Music account to sync playlists and stream.".to_string()
@@ -3532,7 +3707,7 @@ fn main() {
     let shared_state: SharedState = Arc::new(Mutex::new(BackendState {
         store,
         player,
-        tracks: sample_catalog(),
+        tracks: Vec::new(),
         playlists: Vec::new(),
         liked_tracks: Vec::new(),
         playlist_tracks: Vec::new(),
@@ -3613,20 +3788,41 @@ fn main() {
                                         need_dur_lyrics_resync = true;
                                     }
                                 }
-                                if !guard.scrobbled_this_track && guard.listened_sec >= 30.0 {
+                                if !guard.scrobbled_this_track && guard.listened_sec >= 30.0 && !guard.tracks.is_empty() {
                                     guard.scrobbled_this_track = true;
                                     let t = guard.current_track();
                                     let thumb = upgrade_artwork_url(&t.thumbnail_url, &t.video_id);
+                                    let cleaned_art = clean_artist_name(&t.artist);
+                                    let eff_art = if is_record_label_channel(&cleaned_art) {
+                                        extract_artist_from_title(&t.title).unwrap_or(cleaned_art)
+                                    } else {
+                                        cleaned_art
+                                    };
+                                    let mut resolved_genres: Vec<String> = guard
+                                        .store
+                                        .artist_graphs
+                                        .get(&eff_art.to_lowercase())
+                                        .map(|g| FreqProfileStore::sanitize_genres(g.genres.clone()))
+                                        .unwrap_or_default();
+                                    if resolved_genres.is_empty() && !FreqProfileStore::is_garbage_genre(&t.genre) {
+                                        resolved_genres.push(t.genre.clone());
+                                    }
+                                    if resolved_genres.is_empty() {
+                                        resolved_genres = FreqProfileStore::sanitize_genres(
+                                            infer_genres_from_metadata(&t.artist, &t.title, &t.album),
+                                        );
+                                    }
+                                    let need_genre_lookup = resolved_genres.is_empty();
                                     let _ = guard.store.record_play(
                                         Platform::YouTubeMusic,
                                         t.title.clone(),
                                         t.artist.clone(),
                                         t.album.clone(),
-                                        vec![t.genre.clone()],
+                                        resolved_genres,
                                         t.video_id.clone(),
                                         thumb,
                                     );
-                                    should_scrobble = Some(t.title);
+                                    should_scrobble = Some((t.title, need_genre_lookup));
                                 }
                             }
                             let _ = app_handle.emit(
@@ -3640,8 +3836,11 @@ fn main() {
                             if need_dur_lyrics_resync {
                                 trigger_lyrics_fetch(app_handle.clone(), Arc::clone(&state_bg), true);
                             }
-                            if should_scrobble.is_some() {
+                            if let Some((_sc_title, need_genre_lookup)) = should_scrobble {
                                 emit_snapshot(&app_handle, &state_bg);
+                                if need_genre_lookup {
+                                    spawn_scrobble_genre_backfill(app_handle.clone(), Arc::clone(&state_bg), false);
+                                }
                             }
                         }
                         PlayerEvent::Ended => {
@@ -3756,6 +3955,15 @@ fn main() {
                     }
                 });
 
+            let app_for_genres = app.handle().clone();
+            let state_for_genres = Arc::clone(&state_for_events);
+            let _ = thread::Builder::new()
+                .name("genre-backfill-startup".to_string())
+                .spawn(move || {
+                    thread::sleep(Duration::from_secs(4));
+                    spawn_scrobble_genre_backfill(app_for_genres, state_for_genres, false);
+                });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -3816,7 +4024,8 @@ fn main() {
             assign_playlist_to_folder,
             close_app,
             get_diagnostics_bundle,
-            open_mailto_report
+            open_mailto_report,
+            rescan_scrobble_genres
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");
