@@ -1727,6 +1727,54 @@ fn dismiss_import_onboarding(app: AppHandle, state: State<'_, SharedState>) -> R
 }
 
 #[tauri::command]
+fn apply_imported_taste(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    top_artists: Vec<importer::ArtistWeight>,
+) -> Result<(), String> {
+    if top_artists.is_empty() {
+        return Err("No favorite artists detected to seed.".to_string());
+    }
+    let count = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let mut existing_lower: HashSet<String> = guard
+            .store
+            .taste_seeds
+            .iter()
+            .map(|s| s.trim().to_lowercase())
+            .collect();
+        let mut added = 0usize;
+        for aw in top_artists.iter().take(10) {
+            let clean = aw.artist.trim();
+            if clean.is_empty() {
+                continue;
+            }
+            let entry = guard
+                .store
+                .artist_counts
+                .entry(clean.to_string())
+                .or_insert(0);
+            *entry = entry.saturating_add(aw.score.max(1));
+            if existing_lower.insert(clean.to_lowercase()) {
+                guard.store.taste_seeds.push(clean.to_string());
+                added += 1;
+            }
+        }
+        guard.store.taste_onboarding_done = true;
+        guard.store.playlist_import_onboarding_done = true;
+        let _ = guard.store.save();
+        added.max(top_artists.len().min(10))
+    };
+    emit_toast(
+        &app,
+        format!("Seeded your top {count} favorite artists — building personalized mixes on Home!"),
+        false,
+    );
+    emit_snapshot(&app, &state);
+    bootstrap_profile(app, state)
+}
+
+#[tauri::command]
 fn preview_playlist_import(
     source: String,
     input: String,
@@ -2543,7 +2591,8 @@ fn main() {
             toggle_mute,
             dismiss_import_onboarding,
             preview_playlist_import,
-            execute_playlist_import
+            execute_playlist_import,
+            apply_imported_taste
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");

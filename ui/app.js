@@ -17,6 +17,7 @@
   let stageDrawer = null; // "options" | "history" | "upnext" | null
   let launcherOpen = false;
   let launcherResolved = false;
+  let launcherStep = "platform";
   let updateDismissed = false;
   let lastSeenTrackVid = "";
   let nowPlayingGlow = false;
@@ -123,6 +124,9 @@
 
   function openLauncher() {
     launcherOpen = true;
+    launcherStep = "platform";
+    const grid = $("launcher-grid");
+    if (grid) grid.style.gridTemplateColumns = "";
     $("launcher-screen").classList.remove("hidden");
     renderLauncher();
   }
@@ -135,6 +139,9 @@
     }, 350);
     launcherOpen = false;
     launcherResolved = true;
+    launcherStep = "platform";
+    const grid = $("launcher-grid");
+    if (grid) grid.style.gridTemplateColumns = "";
     $("launcher-screen").classList.add("hidden");
   }
 
@@ -143,6 +150,12 @@
     $("launcher-version").textContent = `v${state.version}`;
     const chk = $("chk-remember-platform");
     if (chk) chk.checked = !!state.remember_platform;
+    if (launcherStep === "import") {
+      renderLauncherImportPrompt();
+      return;
+    }
+    const gridReset = $("launcher-grid");
+    if (gridReset) gridReset.style.gridTemplateColumns = "";
 
     const platforms = [
       {
@@ -200,11 +213,13 @@
         const pid = btn.dataset.launchPlat;
         const remember = !!$("chk-remember-platform")?.checked;
         if (pid === "YouTubeMusic") {
-          invoke("update_settings", { patch: { remember_platform: remember } });
           if (!state.playlist_import_onboarding_done) {
+            launcherStep = "import";
+            invoke("update_settings", { patch: { remember_platform: remember } });
             renderLauncherImportPrompt();
             return;
           }
+          invoke("update_settings", { patch: { remember_platform: remember } });
           closeLauncher();
           if (state.signed_in) {
             invoke("bootstrap_profile");
@@ -238,14 +253,15 @@
       </div>
     `;
     $("btn-onboard-import-yes").onclick = () => {
+      launcherStep = "platform";
       grid.style.gridTemplateColumns = "";
       closeLauncher();
       if (state.signed_in) {
         invoke("bootstrap_profile");
-        openPlaylistImportModal("Spotify");
+        openPlaylistImportModal("Csv");
       } else {
-        showToast("Connect your YouTube Google account first, then your Playlist Importer will be ready in Settings.", false);
-        openAccountModal();
+        openPlaylistImportModal("Csv");
+        showToast("Tip: Connect your YouTube Google account in Settings when you're ready to save playlists to YouTube.", false);
       }
     };
     $("btn-onboard-import-no").onclick = () => {
@@ -1066,9 +1082,10 @@
             Import playlists from Spotify, Apple Music, or your Last.fm profile and save them directly to your connected YouTube Google account.
           </p>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <button id="settings-import-spotify" class="btn-secondary">Import from Spotify</button>
-            <button id="settings-import-apple" class="btn-secondary">Import from Apple Music</button>
-            <button id="settings-import-lastfm" class="btn-secondary">Import from Last.fm</button>
+            <button id="settings-import-csv" class="btn-primary">Import CSV &amp; Analyze Taste</button>
+            <button id="settings-import-spotify" class="btn-secondary">Spotify URL</button>
+            <button id="settings-import-apple" class="btn-secondary">Apple Music URL</button>
+            <button id="settings-import-lastfm" class="btn-secondary">Last.fm Profile</button>
           </div>
         </div>
 
@@ -1097,6 +1114,7 @@
       $("lbl-fs").textContent = `${e.target.value}px`;
       invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
     });
+    $("settings-import-csv")?.addEventListener("click", () => openPlaylistImportModal("Csv"));
     $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
     $("settings-import-apple")?.addEventListener("click", () => openPlaylistImportModal("AppleMusic"));
     $("settings-import-lastfm")?.addEventListener("click", () => openPlaylistImportModal("LastFm"));
@@ -1423,15 +1441,17 @@
     $("rn-got-it").onclick = closeFn;
   }
 
-  function openPlaylistImportModal(initialSource = "Spotify") {
-    let activeSource = initialSource || "Spotify";
+  function openPlaylistImportModal(initialSource = "Csv") {
+    let activeSource = initialSource || "Csv";
     importPreviewData = null;
+    let loadedFileNames = [];
 
     const card = $("modal-card");
     const backdrop = $("modal-backdrop");
-    card.style.maxWidth = "640px";
+    card.style.maxWidth = "680px";
 
     const renderModalBody = () => {
+      const isCsv = activeSource === "Csv";
       const isSpotify = activeSource === "Spotify";
       const isApple = activeSource === "AppleMusic";
       const isLastfm = activeSource === "LastFm";
@@ -1447,17 +1467,32 @@
           ? "Public Apple Music Playlist URL"
           : "Last.fm Username or Profile URL";
 
+      const topArtistsHtml = importPreviewData?.top_artists?.length ? `
+        <div style="margin:10px 0 12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:13px">Top Favorite Artists Detected (by plays &amp; playlist appearances)</strong>
+            <button id="imp-btn-seed-taste" class="btn-secondary" style="padding:5px 11px;font-size:12px">Seed My Taste &amp; Build Home Mixes</button>
+          </div>
+          <div class="imp-artist-chips">
+            ${importPreviewData.top_artists.map((a) => `
+              <span class="imp-artist-chip">${esc(a.artist)} <span>${a.score > a.appearances ? `${a.score} plays` : `${a.appearances}×`}</span></span>
+            `).join("")}
+          </div>
+        </div>
+      ` : "";
+
       const previewHtml = importPreviewData ? `
-        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <strong>${esc(importPreviewData.note)}</strong>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:13px">${esc(importPreviewData.note)}</strong>
             <span style="font-size:12px;color:var(--text-muted)">${importPreviewData.tracks.length} tracks ready</span>
           </div>
+          ${topArtistsHtml}
           <div class="imp-preview-list">
             ${importPreviewData.tracks.map((t, i) => `
               <div class="imp-preview-row">
                 <span>${i + 1}. <strong>${esc(t.title)}</strong></span>
-                <span style="color:var(--text-muted)">${esc(t.artist)}</span>
+                <span style="color:var(--text-muted)">${esc(t.artist)}${t.play_count > 1 ? ` • ${t.play_count}×` : ""}</span>
               </div>
             `).join("")}
           </div>
@@ -1475,51 +1510,68 @@
               </select>
             </div>
           </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-muted);margin-top:10px;cursor:pointer">
+            <input type="checkbox" id="imp-chk-seed" checked />
+            <span>Also use these top artists to personalize my FREQ Home mixes &amp; recommendations</span>
+          </label>
         </div>
       ` : "";
 
       card.innerHTML = `
         <div class="modal-header">
           <div>
-            <h2 style="margin:0">Import Playlists to YouTube</h2>
-            <p style="font-size:12.5px;color:var(--text-muted);margin-top:4px">Match tracks on YouTube and save directly to your connected Google account.</p>
+            <h2 style="margin:0">Import Playlists &amp; Analyze Taste</h2>
+            <p style="font-size:12.5px;color:var(--text-muted);margin-top:4px">Upload CSV exports (Spotify, Apple Music, Last.fm) to rank favorite artists, build mixes, and save playlists directly to YouTube.</p>
           </div>
           <button class="icon-btn" id="imp-close-x" aria-label="Close">✕</button>
         </div>
 
         <div class="imp-tabs">
-          <button class="imp-tab ${isSpotify ? "active" : ""}" data-imp-src="Spotify">Spotify</button>
-          <button class="imp-tab ${isApple ? "active" : ""}" data-imp-src="AppleMusic">Apple Music</button>
-          <button class="imp-tab ${isLastfm ? "active" : ""}" data-imp-src="LastFm">Last.fm</button>
+          <button class="imp-tab ${isCsv ? "active" : ""}" data-imp-src="Csv">CSV Import (Recommended)</button>
+          <button class="imp-tab ${isSpotify ? "active" : ""}" data-imp-src="Spotify">Spotify URL</button>
+          <button class="imp-tab ${isApple ? "active" : ""}" data-imp-src="AppleMusic">Apple Music URL</button>
+          <button class="imp-tab ${isLastfm ? "active" : ""}" data-imp-src="LastFm">Last.fm Profile</button>
         </div>
 
-        <div class="imp-field">
-          <label for="imp-input">${fieldLabel}</label>
-          <input id="imp-input" class="imp-input" type="text" placeholder="${placeholder}" />
-        </div>
-
-        ${isLastfm ? `
+        ${isCsv ? `
+          <div class="imp-dropzone">
+            <strong style="font-size:13.5px">Select One or Multiple .CSV Files</strong>
+            <p>Supports Exportify (Spotify), Apple Music CSV, Last.fm scrobble CSV, or plain "Artist - Song" text files. Upload multiple playlists at once to aggregate your top favorite artists.</p>
+            <input id="imp-file" type="file" accept=".csv,.txt" multiple style="font-size:12.5px;color:var(--text)" />
+            ${loadedFileNames.length ? `<div style="font-size:12px;color:var(--accent);margin-top:8px">Loaded: ${esc(loadedFileNames.join(", "))}</div>` : ""}
+          </div>
           <div class="imp-field">
-            <label for="imp-lfm-mode">Last.fm Track Source</label>
-            <select id="imp-lfm-mode" class="imp-select">
-              <option value="top_overall">Top Tracks (All Time)</option>
-              <option value="top_12month">Top Tracks (Last 12 Months)</option>
-              <option value="top_1month">Top Tracks (Last 30 Days)</option>
-              <option value="top_7day">Top Tracks (Last 7 Days)</option>
-              <option value="loved">Loved Tracks</option>
-              <option value="recent">Recent Tracks</option>
-            </select>
+            <label for="imp-raw">Or paste CSV data / "Artist - Song" lines directly</label>
+            <textarea id="imp-raw" class="imp-textarea" placeholder="Track Name,Artist Name(s),Play Count&#10;Days of Thunder,The Midnight,42"></textarea>
           </div>
         ` : `
           <div class="imp-field">
-            <label for="imp-raw">Optional: Paste CSV (Exportify) or "Artist - Song" lines (or upload a .csv/.txt file)</label>
-            <textarea id="imp-raw" class="imp-textarea" placeholder="Artist - Song Title&#10;Or paste a CSV export here..."></textarea>
-            <input id="imp-file" type="file" accept=".csv,.txt" style="margin-top:6px;font-size:12px;color:var(--text-muted)" />
+            <label for="imp-input">${fieldLabel}</label>
+            <input id="imp-input" class="imp-input" type="text" placeholder="${placeholder}" />
           </div>
+          ${isLastfm ? `
+            <div class="imp-field">
+              <label for="imp-lfm-mode">Last.fm Track Source</label>
+              <select id="imp-lfm-mode" class="imp-select">
+                <option value="top_overall">Top Tracks (All Time)</option>
+                <option value="top_12month">Top Tracks (Last 12 Months)</option>
+                <option value="top_1month">Top Tracks (Last 30 Days)</option>
+                <option value="top_7day">Top Tracks (Last 7 Days)</option>
+                <option value="loved">Loved Tracks</option>
+                <option value="recent">Recent Tracks</option>
+              </select>
+            </div>
+          ` : `
+            <div class="imp-field">
+              <label for="imp-raw">Optional: Paste CSV or upload a .csv/.txt file instead</label>
+              <textarea id="imp-raw" class="imp-textarea" placeholder="Artist - Song Title&#10;Or paste a CSV export here..."></textarea>
+              <input id="imp-file" type="file" accept=".csv,.txt" multiple style="margin-top:6px;font-size:12px;color:var(--text-muted)" />
+            </div>
+          `}
         `}
 
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <button id="imp-btn-preview" class="btn-secondary">Load &amp; Preview Tracks</button>
+          <button id="imp-btn-preview" class="btn-secondary">${isCsv ? "Analyze CSV &amp; Preview" : "Load &amp; Preview Tracks"}</button>
           ${importPreviewData ? `<button id="imp-btn-create" class="btn-primary" ${importInFlight ? "disabled" : ""}>Create Playlist on YouTube</button>` : ""}
         </div>
 
@@ -1542,31 +1594,24 @@
         btn.onclick = () => {
           activeSource = btn.dataset.impSrc;
           importPreviewData = null;
+          loadedFileNames = [];
           renderModalBody();
         };
       });
 
-      const fileInput = $("imp-file");
-      if (fileInput) {
-        fileInput.onchange = async (e) => {
-          const f = e.target.files?.[0];
-          if (!f) return;
-          const text = await f.text();
-          const ta = $("imp-raw");
-          if (ta) ta.value = text;
-        };
-      }
-
-      $("imp-btn-preview").onclick = async () => {
+      const runPreview = async (rawOverride = null) => {
         const inputVal = $("imp-input")?.value?.trim() || "";
         const modeVal = $("imp-lfm-mode")?.value || "top_overall";
-        const rawVal = $("imp-raw")?.value || "";
+        const rawVal = rawOverride !== null ? rawOverride : ($("imp-raw")?.value || "");
         if (!inputVal && !rawVal.trim()) {
-          showToast("Enter a playlist URL, Last.fm username, or paste/upload a tracklist first.", true);
+          showToast(isCsv ? "Select one or more .csv files or paste track data first." : "Enter a playlist URL, Last.fm username, or paste/upload a CSV first.", true);
           return;
         }
-        $("imp-btn-preview").disabled = true;
-        $("imp-btn-preview").textContent = "Loading tracks...";
+        const previewBtn = $("imp-btn-preview");
+        if (previewBtn) {
+          previewBtn.disabled = true;
+          previewBtn.textContent = "Analyzing...";
+        }
         try {
           importPreviewData = await invoke("preview_playlist_import", {
             source: activeSource,
@@ -1577,10 +1622,47 @@
           renderModalBody();
         } catch (err) {
           showToast(String(err), true);
-          $("imp-btn-preview").disabled = false;
-          $("imp-btn-preview").textContent = "Load & Preview Tracks";
+          if (previewBtn) {
+            previewBtn.disabled = false;
+            previewBtn.textContent = isCsv ? "Analyze CSV & Preview" : "Load & Preview Tracks";
+          }
         }
       };
+
+      const fileInput = $("imp-file");
+      if (fileInput) {
+        fileInput.onchange = async (e) => {
+          const files = Array.from(e.target.files || []);
+          if (!files.length) return;
+          loadedFileNames = files.map((f) => f.name);
+          const chunks = [];
+          for (const f of files) {
+            chunks.push(`--- FILE: ${f.name} ---\n${await f.text()}`);
+          }
+          const combined = chunks.join("\n");
+          const ta = $("imp-raw");
+          if (ta) ta.value = combined;
+          await runPreview(combined);
+        };
+      }
+
+      $("imp-btn-preview").onclick = () => runPreview();
+
+      const seedBtn = $("imp-btn-seed-taste");
+      if (seedBtn && importPreviewData?.top_artists?.length) {
+        seedBtn.onclick = async () => {
+          seedBtn.disabled = true;
+          seedBtn.textContent = "Seeding Taste...";
+          try {
+            await invoke("apply_imported_taste", { topArtists: importPreviewData.top_artists });
+            seedBtn.textContent = "Taste Seeded!";
+          } catch (err) {
+            showToast(String(err), true);
+            seedBtn.disabled = false;
+            seedBtn.textContent = "Seed My Taste & Build Home Mixes";
+          }
+        };
+      }
 
       const createBtn = $("imp-btn-create");
       if (createBtn && importPreviewData) {
@@ -1592,6 +1674,10 @@
           }
           const plTitle = $("imp-pl-title")?.value?.trim() || importPreviewData.suggested_title;
           const plPrivacy = $("imp-pl-privacy")?.value || "private";
+          const alsoSeed = !!$("imp-chk-seed")?.checked;
+          if (alsoSeed && importPreviewData.top_artists?.length) {
+            Promise.resolve(invoke("apply_imported_taste", { topArtists: importPreviewData.top_artists })).catch(() => {});
+          }
           importInFlight = true;
           createBtn.disabled = true;
           const box = $("imp-status-box");

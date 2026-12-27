@@ -4,6 +4,12 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.30] — 2026-12-26
+### Launcher Fix & CSV Taste-Analyzer Playlist Importer
+* **Fixed Onboarding Launcher Flow:** Resolved the bug where clicking a platform on the startup launcher stacked the cards into a single column and prevented entering the app. Clicking **YouTube Music** now cleanly advances to the **Import Your Playlists?** step and lets you continue straight into FREQ.
+* **Multi-CSV Playlist Importer & Favorite Artist Analyzer:** Made **CSV Import** the primary import flow—upload one or multiple `.csv` exports (from Spotify/Exportify, Apple Music, or Last.fm) at once. FREQ aggregates play counts and playlist appearances across all files to rank your top favorite artists.
+* **Seed Taste & Build Playlists Automatically:** Use your ranked favorite artists to instantly seed FREQ's Home recommendations and mixes, or save the imported playlist directly to your connected YouTube Google account. Accessible from onboarding, **Library**, and **Settings**.
+
 ## [v0.4.29] — 2026-12-26
 ### Free Playlist Importer (Spotify, Apple Music & Last.fm)
 * **Onboarding Playlist Import Prompt:** New users are now asked right in the startup launcher whether they want to import existing playlists from **Spotify**, **Apple Music**, or **Last.fm** (with a one-click **Yes** or **No, Skip** choice).
