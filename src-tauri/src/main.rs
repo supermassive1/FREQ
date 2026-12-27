@@ -257,6 +257,11 @@ pub struct AppSnapshot {
     pub radio_label: String,
     pub recent_searches: Vec<String>,
     pub update_info: Option<updater::UpdateInfo>,
+    pub update_checking: bool,
+    pub update_in_progress: bool,
+    pub update_progress_pct: u8,
+    pub update_progress_msg: String,
+    pub update_error: String,
     pub release_notes: ReleaseNotesPayload,
     pub scrobbles: Vec<ScrobbleEntry>,
     pub unlocked_achievements: HashMap<String, u64>,
@@ -318,6 +323,11 @@ struct BackendState {
     radio_mood_context: String,
     radio_fetching: bool,
     update_info: Option<updater::UpdateInfo>,
+    update_checking: bool,
+    update_in_progress: bool,
+    update_progress_pct: u8,
+    update_progress_msg: String,
+    update_error: String,
     search_cache: HashMap<String, (u64, SearchDropdownResult)>,
     weather_cache: Option<(String, u64, LocalWeather)>,
     graph_fetching_artists: HashSet<String>,
@@ -1447,6 +1457,11 @@ impl BackendState {
             radio_label: if self.radio_mode { self.radio_seed_label.clone() } else { String::new() },
             recent_searches: self.store.search_history.iter().rev().take(10).map(|s| s.query.clone()).collect(),
             update_info: self.update_info.clone(),
+            update_checking: self.update_checking,
+            update_in_progress: self.update_in_progress,
+            update_progress_pct: self.update_progress_pct,
+            update_progress_msg: self.update_progress_msg.clone(),
+            update_error: self.update_error.clone(),
             release_notes: build_release_notes_payload(
                 &self.store.last_seen_version,
                 env!("CARGO_PKG_VERSION"),
@@ -4044,15 +4059,23 @@ fn open_logs_folder() -> Result<(), String> {
 #[tauri::command]
 fn check_for_updates(app: AppHandle, state: State<'_, SharedState>, manual: bool) -> Result<(), String> {
     let saved_token = {
-        let guard = state.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.update_checking || guard.update_in_progress {
+            return Ok(());
+        }
+        guard.update_checking = true;
+        guard.update_error.clear();
         guard.store.github_token.clone()
     };
+    emit_snapshot(&app, state.inner());
     let shared = state.inner().clone();
     thread::spawn(move || match updater::check_for_github_update(&saved_token) {
         Ok(info) => {
             let note = info.status_note.clone();
             let avail = info.available;
             if let Ok(mut guard) = shared.lock() {
+                guard.update_checking = false;
+                guard.update_error.clear();
                 guard.update_info = Some(info);
             }
             emit_snapshot(&app, &shared);
@@ -4063,7 +4086,7 @@ fn check_for_updates(app: AppHandle, state: State<'_, SharedState>, manual: bool
                 logger::log_event("UPDATER", "Update check found a newer release; flashing taskbar & showing toast.");
                 emit_toast(
                     &app,
-                    format!("{note} Click 'Update and Relaunch.' at the top or in Settings."),
+                    format!("{note} Click 'Update & Relaunch' on the Launcher or top bar."),
                     false,
                 );
             } else if manual {
@@ -4072,6 +4095,13 @@ fn check_for_updates(app: AppHandle, state: State<'_, SharedState>, manual: bool
         }
         Err(err) => {
             logger::log_error_always(&err);
+            if let Ok(mut guard) = shared.lock() {
+                guard.update_checking = false;
+                if manual {
+                    guard.update_error = err.clone();
+                }
+            }
+            emit_snapshot(&app, &shared);
             if manual {
                 emit_toast(&app, err, true);
             }
@@ -4082,25 +4112,79 @@ fn check_for_updates(app: AppHandle, state: State<'_, SharedState>, manual: bool
 
 #[tauri::command]
 fn install_update(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
-    let (asset_api_url, download_url, saved_token) = {
-        let guard = state.lock().map_err(|e| e.to_string())?;
+    let (info, saved_token) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.update_in_progress {
+            return Ok(());
+        }
         let info = guard
             .update_info
             .clone()
-            .ok_or_else(|| "No update info available.".to_string())?;
-        (info.asset_api_url, info.download_url, guard.store.github_token.clone())
+            .ok_or_else(|| "No update info available. Click Check for Updates first.".to_string())?;
+        if !info.available {
+            return Err("FREQ is already up to date.".to_string());
+        }
+        guard.update_in_progress = true;
+        guard.update_progress_pct = 2;
+        guard.update_progress_msg = format!("Starting download for FREQ v{}...", info.latest_version);
+        guard.update_error.clear();
+        (info, guard.store.github_token.clone())
     };
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.request_user_attention(None);
     }
-    emit_toast(&app, "Downloading update and preparing relaunch...".to_string(), false);
+    emit_snapshot(&app, state.inner());
+    emit_toast(
+        &app,
+        format!("Downloading FREQ v{} — keep FREQ open until relaunch...", info.latest_version),
+        false,
+    );
+    let shared = state.inner().clone();
     thread::spawn(move || {
-        match updater::download_and_relaunch(&asset_api_url, &download_url, &saved_token) {
+        let app_for_cb = app.clone();
+        let shared_for_cb = Arc::clone(&shared);
+        let res = updater::download_and_relaunch(&info, &saved_token, |pct, downloaded, total, msg| {
+            if let Ok(mut guard) = shared_for_cb.lock() {
+                guard.update_progress_pct = pct;
+                guard.update_progress_msg = msg.to_string();
+            }
+            let _ = app_for_cb.emit(
+                "update-progress",
+                serde_json::json!({
+                    "in_progress": true,
+                    "pct": pct,
+                    "downloaded_bytes": downloaded,
+                    "total_bytes": total,
+                    "message": msg,
+                }),
+            );
+        });
+        match res {
             Ok(()) => {
+                // Brief pause so final 100% progress renders before exiting cleanly for the swap script
+                thread::sleep(Duration::from_millis(320));
                 app.exit(0);
             }
             Err(err) => {
                 logger::log_error_always(&err);
+                if let Ok(mut guard) = shared.lock() {
+                    guard.update_in_progress = false;
+                    guard.update_progress_pct = 0;
+                    guard.update_progress_msg.clear();
+                    guard.update_error = err.clone();
+                }
+                let _ = app.emit(
+                    "update-progress",
+                    serde_json::json!({
+                        "in_progress": false,
+                        "pct": 0,
+                        "downloaded_bytes": 0,
+                        "total_bytes": 0,
+                        "message": "",
+                        "error": err,
+                    }),
+                );
+                emit_snapshot(&app, &shared);
                 emit_toast(&app, err, true);
             }
         }
@@ -4350,11 +4434,142 @@ fn rescan_scrobble_genres(app: AppHandle, state: State<'_, SharedState>) -> Resu
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+mod single_instance {
+    use std::ffi::c_void;
+    use std::thread;
+    use std::time::Duration;
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const SW_RESTORE: i32 = 9;
+    const SW_SHOW: i32 = 5;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(
+            lp_mutex_attributes: *mut c_void,
+            b_initial_owner: i32,
+            lp_name: *const u16,
+        ) -> *mut c_void;
+        fn GetLastError() -> u32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            lp_enum_func: extern "system" fn(*mut c_void, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn GetWindowTextW(hwnd: *mut c_void, lp_string: *mut u16, n_max_count: i32) -> i32;
+        fn IsIconic(hwnd: *mut c_void) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, n_cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
+    }
+
+    pub struct SingleInstanceGuard(*mut c_void);
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    extern "system" fn enum_find_freq_window(hwnd: *mut c_void, lparam: isize) -> i32 {
+        unsafe {
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let mut buf = [0u16; 160];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len <= 0 {
+                return 1;
+            }
+            let title = String::from_utf16_lossy(&buf[..len as usize]);
+            let t_trim = title.trim();
+            // Match the FREQ Launcher / Player window ONLY — never an installer window ("FREQ Setup")
+            let is_freq_app = (t_trim == "FREQ" || t_trim.starts_with("FREQ v"))
+                && !t_trim.contains("Setup")
+                && !t_trim.contains("Installer");
+            if is_freq_app {
+                let out_ptr = lparam as *mut *mut c_void;
+                if !out_ptr.is_null() {
+                    *out_ptr = hwnd;
+                }
+                return 0; // stop enumerating
+            }
+            1
+        }
+    }
+
+    fn focus_existing_freq_window() -> bool {
+        let mut found: *mut c_void = std::ptr::null_mut();
+        unsafe {
+            EnumWindows(enum_find_freq_window, (&mut found as *mut *mut c_void) as isize);
+            if !found.is_null() {
+                if IsIconic(found) != 0 {
+                    ShowWindow(found, SW_RESTORE);
+                } else {
+                    ShowWindow(found, SW_SHOW);
+                }
+                SetForegroundWindow(found);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Ensures only one FREQ Launcher / App window runs at a time.
+    /// If FREQ is already open and the user clicks or double-clicks the desktop icon again,
+    /// focuses the existing window cleanly instead of spawning duplicates.
+    pub fn try_acquire() -> Option<SingleInstanceGuard> {
+        let name: Vec<u16> = "Local\\FREQ_Desktop_Launcher_SingleInstance_v1"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+
+        for attempt in 0..10 {
+            unsafe {
+                let handle = CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr());
+                if handle.is_null() {
+                    // Fail-open if OS refuses mutex creation so app can still launch
+                    return Some(SingleInstanceGuard(std::ptr::null_mut()));
+                }
+                if GetLastError() != ERROR_ALREADY_EXISTS {
+                    return Some(SingleInstanceGuard(handle));
+                }
+                CloseHandle(handle);
+            }
+            // Another instance holds the mutex — if its window is visible, bring it to front and exit.
+            if focus_existing_freq_window() {
+                return None;
+            }
+            // If no window was found yet (e.g. previous process is mid-shutdown during self-update), wait briefly.
+            if attempt < 9 {
+                thread::sleep(Duration::from_millis(250));
+            }
+        }
+        let _ = focus_existing_freq_window();
+        None
+    }
+}
+
 fn main() {
     if std::env::args().any(|a| a == "--engine") {
         player::run_engine_process();
         return;
     }
+
+    #[cfg(target_os = "windows")]
+    let _single_instance_guard = match single_instance::try_acquire() {
+        Some(g) => g,
+        None => return,
+    };
 
     logger::init_launch_log();
     let store = FreqProfileStore::load();
@@ -4413,6 +4628,11 @@ fn main() {
         radio_mood_context: String::new(),
         radio_fetching: false,
         update_info: None,
+        update_checking: false,
+        update_in_progress: false,
+        update_progress_pct: 0,
+        update_progress_msg: String::new(),
+        update_error: String::new(),
         search_cache: HashMap::new(),
         weather_cache: None,
         graph_fetching_artists: HashSet::new(),

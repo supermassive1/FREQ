@@ -4,6 +4,37 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.57] — 2026-12-27
+### Reliable Auto-Updater, Separated Installer vs. Launcher Hub & Single-Instance Guard
+* **Fixed Self-Updater Overwriting `freq.exe` with `Setup.exe`:**
+  * Updated the release updater to strictly target the standalone `freq.exe` app binary (never accidentally downloading `FREQ-Setup.exe` over `freq.exe`).
+  * Added redirect-safe GitHub asset downloads (stripping auth headers on pre-signed CDN redirects), PE executable integrity validation (`MZ` header + size check), live streaming download progress, and a retry-hardened Windows swap helper with automatic `.bak` recovery if a file lock occurs.
+* **Strict Separation Between Installer & Launcher Hub + Single-Instance Focus:**
+  * Hardened `FREQ Setup` so it never terminates its own PID and strictly installs the separate `FREQ` Launcher & Desktop Music Player (`freq.exe`).
+  * Added a Windows single-instance guard so clicking or double-clicking the desktop icon while FREQ is already open cleanly brings the existing FREQ window to the front instead of spawning duplicate instances.
+* **Upgraded Launcher Hub Update Bar:**
+  * Added a dedicated inline Update Bar right on the FREQ Launcher Hub with a **Check for Updates** button, version status, one-click **Update to vX.Y.Z** action, live download progress rail, and clear inline error recovery—plus **File → Open Launcher Hub** to return anytime.
+
+## [v0.4.56] — 2026-12-27
+### Unified Themes Settings Panel
+* Renamed the primary Appearance panel in Settings to **Themes** and placed **Live Themes** (and opt-in **Regional Weather**) as its own clean subsection right underneath **Standard Themes** inside that single panel.
+
+## [v0.4.55] — 2026-12-27
+### On-Demand Live Themes Section, Resource Usage Notice & Lightweight Default
+* **Lightweight Standard Theme by Default:**
+  * Changed the default startup theme to **FREQ Dark** (`Ambient`) so live themes are never active on a fresh launch.
+  * Live theme scripts (`winter-snow.js` and `island-life.js`) and their background canvases are now lazy-loaded on demand—consuming zero startup memory or CPU unless you explicitly activate a live theme.
+* **Dedicated Live Themes Section & Resource Notice in Settings:**
+  * Separated **Standard Themes** from a dedicated **Live Themes** section inside Settings (with **Island Life**, **Winter Snow**, and the opt-in **Regional Weather** selector grouped cleanly together).
+  * Selecting a Live Theme now displays a quick confirmation notice explaining that continuous animated scenery may use slightly more CPU and graphics resources before enabling it.
+
+## [v0.4.54] — 2026-12-27
+### Decluttered Home Header: Sleek Now Playing Ticker & Rotating Mood Prompts
+* **Clean Home Greeting Slot:**
+  * Removed extra kicker text and verbose subheadings under the Home screen greeting (and cleaned up the trailing status footer on Home).
+  * When music is playing, displays a sleek, minimal Now Playing line showing the artist and track title with a live hairline progress bar and smoothly rolling song timestamp underneath (clicking jumps straight to Lyrics).
+  * When nothing is playing, gently rotates one conversational prompt at a time (*"What do we feel like today?"*, *"What kind of mood are we in?"*, *"Any particular artist you're looking for?"*, and more) that focuses the search bar when clicked.
+
 ## [v0.4.53] — 2026-12-27
 ### Genre-Coherent Discover Engine & Parsed Explore Buffet
 * **Strict Genre-Coherent Sequential Playback:**

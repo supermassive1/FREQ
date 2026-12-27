@@ -374,7 +374,7 @@ impl Default for FreqProfileStore {
     fn default() -> Self {
         Self {
             default_platform: Some(Platform::YouTubeMusic),
-            theme_mode: ThemeMode::WinterSnow,
+            theme_mode: ThemeMode::Ambient,
             stage_effect: StageEffect::Blur,
             lyric_glow: true,
             lyric_font_size: 26.0,

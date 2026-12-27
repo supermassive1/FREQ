@@ -287,7 +287,7 @@ mod win_installer {
              $s.TargetPath = '{}'; \
              $s.WorkingDirectory = '{}'; \
              $s.IconLocation = '{},0'; \
-             $s.Description = 'FREQ Desktop Music Player'; \
+             $s.Description = 'FREQ Launcher & Desktop Music Player'; \
              $s.Save()",
             lnk_path.to_string_lossy().replace('\'', "''"),
             target.to_string_lossy().replace('\'', "''"),
@@ -297,8 +297,14 @@ mod win_installer {
         run_hidden("powershell.exe", &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps]);
     }
 
+    fn stop_other_freq_processes() {
+        let my_pid = std::process::id();
+        let pid_filter = format!("PID ne {my_pid}");
+        run_hidden("taskkill.exe", &["/F", "/FI", &pid_filter, "/IM", "freq.exe"]);
+    }
+
     fn perform_uninstall() {
-        run_hidden("taskkill.exe", &["/IM", "freq.exe", "/F"]);
+        stop_other_freq_processes();
         thread::sleep(Duration::from_millis(250));
         let dir = install_dir();
         if let Ok(profile) = std::env::var("USERPROFILE") {
@@ -313,6 +319,8 @@ mod win_installer {
             &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FREQ", "/f"],
         );
         let _ = fs::remove_file(dir.join("freq.exe"));
+        let _ = fs::remove_file(dir.join("freq.exe.bak"));
+        let _ = fs::remove_file(dir.join("freq-update.exe"));
         let _ = fs::remove_file(dir.join("icon.ico"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -322,9 +330,9 @@ mod win_installer {
         thread::sleep(Duration::from_millis(260));
         if CANCELLED.load(Ordering::SeqCst) { return; }
 
-        // Close any running FREQ process so upgrade overwrites cleanly
-        run_hidden("taskkill.exe", &["/IM", "freq.exe", "/F"]);
-        thread::sleep(Duration::from_millis(180));
+        // Close any OTHER running FREQ process so upgrade overwrites cleanly (never self-kills)
+        stop_other_freq_processes();
+        thread::sleep(Duration::from_millis(250));
 
         let dir = install_dir();
         if let Err(e) = fs::create_dir_all(&dir) {
@@ -338,12 +346,33 @@ mod win_installer {
             return;
         }
 
-        set_status(hwnd_raw, 36, &format!("Installing FREQ v{VERSION}..."));
+        // Clean up any leftover temp files from previous interrupted updates
+        let _ = fs::remove_file(dir.join("freq-update.exe"));
+        let _ = fs::remove_file(dir.join("freq.exe.bak"));
+
+        set_status(hwnd_raw, 36, &format!("Installing FREQ Launcher & Player v{VERSION}..."));
         let exe_path = dir.join("freq.exe");
         let ico_path = dir.join("icon.ico");
         let uninst_path = dir.join("FREQ-Uninstall.exe");
 
-        if let Err(e) = fs::write(&exe_path, FREQ_EXE_BYTES) {
+        // Write freq.exe with brief retry loop in case OS is still releasing file handles
+        let mut write_err = None;
+        for attempt in 0..8 {
+            match fs::write(&exe_path, FREQ_EXE_BYTES) {
+                Ok(()) => {
+                    write_err = None;
+                    break;
+                }
+                Err(e) => {
+                    write_err = Some(e);
+                    if attempt < 7 {
+                        stop_other_freq_processes();
+                        thread::sleep(Duration::from_millis(350));
+                    }
+                }
+            }
+        }
+        if let Some(e) = write_err {
             if let Some(m) = STATE.get() {
                 if let Ok(mut g) = m.lock() {
                     g.failed = true;
@@ -363,7 +392,7 @@ mod win_installer {
         thread::sleep(Duration::from_millis(200));
         if CANCELLED.load(Ordering::SeqCst) { return; }
 
-        set_status(hwnd_raw, 80, "Creating Desktop & Start Menu shortcuts...");
+        set_status(hwnd_raw, 80, "Creating Desktop & Start Menu launcher shortcuts...");
         if let Ok(profile) = std::env::var("USERPROFILE") {
             let desktop_lnk = PathBuf::from(profile).join("Desktop").join("FREQ.lnk");
             create_shortcut(&desktop_lnk, &exe_path, &ico_path);
@@ -394,7 +423,7 @@ mod win_installer {
             }
         }
         COMPLETED.store(true, Ordering::SeqCst);
-        set_status(hwnd_raw, 100, "Installed! Ready to launch FREQ.");
+        set_status(hwnd_raw, 100, "Installed! Ready to open FREQ Launcher.");
     }
 
     fn launch_freq() {

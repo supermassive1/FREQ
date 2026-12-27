@@ -843,20 +843,152 @@
     }
   }
 
-  // Alphabetized A-Z theme catalog
-  const THEMES_CATALOG = [
+  // Alphabetized A-Z standard (lightweight static) theme catalog
+  const STANDARD_THEMES = [
     { id: "AppleMusic", label: "Apple Music", mood: "Frosted Top Bar", swatches: ["#ffffff", "#f5f5f7", "#fa243c"] },
     { id: "Ambient", label: "FREQ Dark", mood: "Midnight Sonar", swatches: ["#070b14", "#101829", "#38bdf8"] },
     { id: "Oled", label: "FREQ OLED", mood: "True-Black Hi-Fi", swatches: ["#000000", "#080b0a", "#10b981"] },
     { id: "FreqStudio", label: "FREQ Studio", mood: "Analog Console", swatches: ["#110f0d", "#1c1814", "#f59e0b"] },
-    { id: "IslandLife", label: "Island Life 🌴", mood: "Living Beachfront", swatches: ["#163858", "#38bdf8", "#e0f2fe"] },
     { id: "Kazaa", label: "Kazaa", mood: "2001 Indigo & Flame", swatches: ["#141026", "#221a42", "#f97316"] },
     { id: "LimeWire", label: "LimeWire", mood: "Citrus P2P Lime", swatches: ["#0b1610", "#13261b", "#84cc16"] },
     { id: "Napster", label: "Napster", mood: "1999 Steel Blue", swatches: ["#0a1526", "#132645", "#3b82f6"] },
     { id: "Spotify", label: "Spotify", mood: "Dark Emerald", swatches: ["#000000", "#181818", "#1db954"] },
-    { id: "Light", label: "Studio Light", mood: "Editorial Paper", swatches: ["#f3efe6", "#fbf9f4", "#c2410c"] },
-    { id: "WinterSnow", label: "Winter Snow ❄", mood: "Living Alpine", swatches: ["#091426", "#162640", "#7dd3fc"] }
+    { id: "Light", label: "Studio Light", mood: "Editorial Paper", swatches: ["#f3efe6", "#fbf9f4", "#c2410c"] }
   ];
+
+  // Live animated themes — never default, lazy-loaded only when explicitly activated by the user
+  const LIVE_THEMES = [
+    {
+      id: "IslandLife",
+      label: "Island Life 🌴",
+      mood: "Living Beachfront · Day/Night Ocean Cycle",
+      swatches: ["#163858", "#38bdf8", "#e0f2fe"],
+      live: true,
+      script: "island-life.js",
+      globalKey: "FreqIslandLife",
+      canvasId: "island-life-canvas",
+      canvasClass: "island-life-canvas"
+    },
+    {
+      id: "WinterSnow",
+      label: "Winter Snow ❄",
+      mood: "Living Alpine · Snowfall & Wildlife",
+      swatches: ["#091426", "#162640", "#7dd3fc"],
+      live: true,
+      script: "winter-snow.js",
+      globalKey: "FreqWinterSnow",
+      canvasId: "winter-snow-canvas",
+      canvasClass: "winter-snow-canvas"
+    }
+  ];
+
+  const THEMES_CATALOG = [...STANDARD_THEMES, ...LIVE_THEMES];
+  const liveThemeLoadPromises = new Map();
+
+  function isLiveThemeId(themeId) {
+    return LIVE_THEMES.some((t) => t.id === themeId);
+  }
+
+  function ensureLiveThemeEngine(themeMeta) {
+    if (!themeMeta || !themeMeta.live) return Promise.resolve(null);
+    if (window[themeMeta.globalKey]) {
+      return Promise.resolve(window[themeMeta.globalKey]);
+    }
+    if (liveThemeLoadPromises.has(themeMeta.id)) {
+      return liveThemeLoadPromises.get(themeMeta.id);
+    }
+    const p = new Promise((resolve) => {
+      if (!$(themeMeta.canvasId)) {
+        const cv = document.createElement("canvas");
+        cv.id = themeMeta.canvasId;
+        cv.className = themeMeta.canvasClass;
+        cv.setAttribute("aria-hidden", "true");
+        document.body.appendChild(cv);
+      }
+      const s = document.createElement("script");
+      s.src = themeMeta.script;
+      s.async = false;
+      s.onload = () => resolve(window[themeMeta.globalKey] || null);
+      s.onerror = () => {
+        liveThemeLoadPromises.delete(themeMeta.id);
+        resolve(null);
+      };
+      document.body.appendChild(s);
+    });
+    liveThemeLoadPromises.set(themeMeta.id, p);
+    return p;
+  }
+
+  function syncLiveThemesLazy(activeTheme, activeWeatherRegion) {
+    // Stop any previously loaded live engine that is not the active theme
+    for (const lt of LIVE_THEMES) {
+      if (lt.id !== activeTheme && window[lt.globalKey]) {
+        window[lt.globalKey].syncTheme?.(activeTheme);
+      }
+    }
+    const activeLive = LIVE_THEMES.find((t) => t.id === activeTheme);
+    if (!activeLive) return;
+    ensureLiveThemeEngine(activeLive).then((engine) => {
+      if (!engine) return;
+      const curTheme = state?.theme_mode || "Ambient";
+      if (curTheme !== activeLive.id) {
+        engine.syncTheme?.(curTheme);
+        return;
+      }
+      engine.syncTheme?.(curTheme);
+      engine.syncWeatherRegion?.(state?.weather_region || activeWeatherRegion || "");
+    });
+  }
+
+  function openLiveThemeConfirmModal(themeObj) {
+    if (!themeObj) return;
+    document.getElementById("modal-live-theme-confirm")?.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "modal-live-theme-confirm";
+    wrap.className = "modal-backdrop";
+    wrap.setAttribute("role", "dialog");
+    wrap.setAttribute("aria-modal", "true");
+    wrap.setAttribute("aria-labelledby", "live-theme-modal-title");
+    wrap.innerHTML = `
+      <div class="modal-card live-theme-confirm-card">
+        <div class="modal-head">
+          <h3 id="live-theme-modal-title">Enable ${esc(themeObj.label)}?</h3>
+          <button type="button" class="icon-btn" id="btn-live-theme-close" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-note" style="margin:0 0 14px;line-height:1.6">
+            Live themes render continuous animated scenery in the background and <strong>may incur slightly more CPU and graphics resource usage</strong> than standard themes.
+          </p>
+          <p class="modal-note" style="margin:0 0 18px;font-size:12.5px;color:var(--text-muted)">
+            Live theme assets are only loaded when you activate one, and you can switch back to a lightweight standard theme anytime in Settings.
+          </p>
+          <div class="modal-actions">
+            <button type="button" class="btn-primary" id="btn-live-theme-enable">Enable ${esc(themeObj.label)}</button>
+            <button type="button" class="btn-secondary" id="btn-live-theme-cancel">Cancel</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+    const close = () => {
+      document.removeEventListener("keydown", onKey);
+      wrap.remove();
+    };
+    const onKey = (ev) => {
+      if (ev.key === "Escape") close();
+    };
+    document.addEventListener("keydown", onKey);
+    wrap.addEventListener("click", (ev) => {
+      if (ev.target === wrap) close();
+    });
+    wrap.querySelector("#btn-live-theme-close")?.addEventListener("click", close);
+    wrap.querySelector("#btn-live-theme-cancel")?.addEventListener("click", close);
+    wrap.querySelector("#btn-live-theme-enable")?.addEventListener("click", () => {
+      close();
+      invoke("update_settings", { patch: { theme_mode: themeObj.id } });
+    });
+    wrap.querySelector("#btn-live-theme-enable")?.focus();
+  }
 
   // 25 popular desktop application fonts (Google Fonts, alphabetized A-Z)
   const DESKTOP_FONTS = [
@@ -1227,12 +1359,122 @@
   function renderUpdateBanner() {
     const banner = $("update-banner");
     const info = state?.update_info;
-    if (!info || !info.available || updateDismissed) {
+    const inProgress = !!state?.update_in_progress;
+    const btn = $("btn-update-relaunch");
+    const dismissBtn = $("btn-update-dismiss");
+
+    // While the Launcher Hub is open, its dedicated inline Update Bar displays update status & controls
+    if (launcherOpen || (!inProgress && (!info || !info.available || updateDismissed))) {
       banner.classList.add("hidden");
       return;
     }
-    $("update-banner-text").textContent = `An update is available (v${info.latest_version}).`;
+
+    if (inProgress) {
+      const pct = Math.max(0, Math.min(100, Number(state?.update_progress_pct || 0)));
+      const msg = (state?.update_progress_msg || "").trim() || `Downloading FREQ v${info?.latest_version || ""}...`;
+      $("update-banner-text").textContent = `${msg} (${pct}%)`;
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Downloading...";
+      }
+      if (dismissBtn) dismissBtn.classList.add("hidden");
+    } else {
+      $("update-banner-text").textContent = `FREQ v${info.latest_version} is available.`;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Update & Relaunch";
+      }
+      if (dismissBtn) dismissBtn.classList.remove("hidden");
+    }
     banner.classList.remove("hidden");
+  }
+
+  function renderLauncherUpdateBar() {
+    const bar = $("launcher-update-bar");
+    if (!bar || !state) return;
+
+    const info = state.update_info || null;
+    const checking = !!state.update_checking;
+    const inProgress = !!state.update_in_progress;
+    const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
+    const progressMsg = (state.update_progress_msg || "").trim();
+    const errMsg = (state.update_error || "").trim();
+    const curVer = state.version || "0.4.57";
+    const hasUpdate = !!(info && info.available);
+
+    bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
+    bar.classList.toggle("is-downloading", inProgress);
+    bar.classList.toggle("has-error", !!errMsg && !inProgress && !checking);
+
+    const refreshIcon = `<svg class="${checking ? "launcher-spin" : ""}" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
+    const downloadIcon = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 20h14"/></svg>`;
+
+    if (inProgress) {
+      const label = progressMsg || `Downloading FREQ v${info?.latest_version || ""}...`;
+      bar.innerHTML = `
+        <div class="launcher-update-row">
+          <div class="launcher-update-meta">
+            <span class="launcher-update-status-strong">${esc(label)}</span>
+          </div>
+          <span class="launcher-update-pct">${pct}%</span>
+        </div>
+        <div class="launcher-update-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+          <div class="launcher-update-fill" style="width:${Math.max(4, pct)}%"></div>
+        </div>
+      `;
+      return;
+    }
+
+    let statusStrong = `FREQ v${curVer}`;
+    let detailText = "Desktop Launcher Hub";
+    if (checking) {
+      statusStrong = "Checking for updates...";
+      detailText = "Contacting GitHub Releases";
+    } else if (errMsg) {
+      statusStrong = "Update issue";
+      detailText = errMsg;
+    } else if (hasUpdate) {
+      statusStrong = `Update available · v${info.latest_version}`;
+      detailText = `Current v${curVer} · Direct app update`;
+    } else if (info) {
+      statusStrong = `Up to date · v${curVer}`;
+      detailText = "Latest GitHub release installed";
+    }
+
+    bar.innerHTML = `
+      <div class="launcher-update-row">
+        <div class="launcher-update-meta" title="${esc(detailText)}">
+          <span class="launcher-update-status-strong">${esc(statusStrong)}</span>
+          <span class="launcher-update-sep" aria-hidden="true">·</span>
+          <span class="launcher-update-detail">${esc(detailText)}</span>
+        </div>
+        <div class="launcher-update-actions">
+          <button type="button" id="btn-launcher-check-updates" class="launcher-update-btn" ${checking ? "disabled" : ""}>
+            ${refreshIcon}
+            <span>${checking ? "Checking..." : "Check for Updates"}</span>
+          </button>
+          ${hasUpdate ? `
+            <button type="button" id="btn-launcher-install-update" class="launcher-update-btn primary" ${checking ? "disabled" : ""}>
+              ${downloadIcon}
+              <span>${errMsg ? `Retry v${esc(info.latest_version)}` : `Update to v${esc(info.latest_version)}`}</span>
+            </button>
+          ` : ""}
+        </div>
+      </div>
+    `;
+
+    $("btn-launcher-check-updates")?.addEventListener("click", () => {
+      updateDismissed = false;
+      invoke?.("check_for_updates", { manual: true }).catch((err) => {
+        showToast(String(err || "Update check failed."), true);
+      });
+    });
+
+    $("btn-launcher-install-update")?.addEventListener("click", () => {
+      invoke?.("install_update").catch((err) => {
+        showToast(String(err || "Could not start update download."), true);
+      });
+    });
   }
 
   function openTasteModal() {
@@ -1263,6 +1505,7 @@
     document.body.classList.add("launcher-open");
     $("launcher-screen").classList.remove("hidden");
     renderLauncher();
+    renderUpdateBanner();
     requestAnimationFrame(() => {
       window.FreqWinterSnow?.rescan();
       window.FreqIslandLife?.rescan();
@@ -1282,6 +1525,7 @@
     if (grid) grid.style.gridTemplateColumns = "";
     document.body.classList.remove("launcher-open");
     $("launcher-screen").classList.add("hidden");
+    renderUpdateBanner();
     requestAnimationFrame(() => {
       window.FreqWinterSnow?.rescan();
       window.FreqIslandLife?.rescan();
@@ -1300,6 +1544,7 @@
     }
     const chk = $("chk-remember-platform");
     if (chk) chk.checked = !!state.remember_platform;
+    renderLauncherUpdateBar();
     if (launcherStep === "import") {
       renderLauncherImportPrompt();
       return;
@@ -1458,11 +1703,8 @@
     document.body.dataset.theme = activeTheme;
     recordRetroThemeVisit(activeTheme, false);
     applyUniversalFont(state.ui_font || "");
-    window.FreqWinterSnow?.syncTheme(activeTheme);
-    window.FreqIslandLife?.syncTheme(activeTheme);
     const activeWeatherRegion = state.weather_region || "";
-    window.FreqWinterSnow?.syncWeatherRegion?.(activeWeatherRegion);
-    window.FreqIslandLife?.syncWeatherRegion?.(activeWeatherRegion);
+    syncLiveThemesLazy(activeTheme, activeWeatherRegion);
     $("app-version").textContent = `v${state.version}`;
     const curT = currentTrack();
     const curVidNow = curT?.video_id || "";
@@ -1728,6 +1970,7 @@
         : "Search or pick a song to start listening";
       if (stageOpen) closeLyricsStage();
     }
+    syncHomeWelcomeLive(hasTrack ? t : null, posSec, isPlayingNow, spotifyMode);
 
     const volVal = state.volume ?? 0.75;
     spSyncVolume(volVal);
@@ -2151,6 +2394,141 @@
     return out.slice(0, 12);
   }
 
+  const HOME_IDLE_PROMPTS = [
+    "What do we feel like today?",
+    "What kind of mood are we in?",
+    "Any particular artist you're looking for?",
+    "What should kick off the session?",
+    "Ready to discover something new?",
+    "In the mood for a familiar favorite or a fresh mix?",
+    "Which genre is calling your name right now?",
+    "Where should we take the vibe today?"
+  ];
+  let homeIdlePromptIdx = Math.floor(Math.random() * HOME_IDLE_PROMPTS.length);
+  let homeIdlePromptTimer = null;
+
+  function ensureHomeIdlePromptRotation() {
+    if (homeIdlePromptTimer) return;
+    homeIdlePromptTimer = setInterval(() => {
+      const slot = $("home-welcome-slot");
+      const promptEl = $("home-idle-prompt-text");
+      if (!slot || !promptEl || activeTab !== "home") return;
+      const cur = currentTrack();
+      if (cur && (cur.video_id || cur.title)) return;
+      promptEl.classList.add("is-fading");
+      setTimeout(() => {
+        const el = $("home-idle-prompt-text");
+        if (!el) return;
+        homeIdlePromptIdx = (homeIdlePromptIdx + 1) % HOME_IDLE_PROMPTS.length;
+        el.textContent = HOME_IDLE_PROMPTS[homeIdlePromptIdx];
+        el.classList.remove("is-fading");
+      }, 260);
+    }, 8500);
+  }
+
+  function renderHomeWelcomeSlotHtml(track, spotifyMode) {
+    const hasTrack = Boolean(track && (track.video_id || track.title));
+    if (hasTrack) {
+      const artistName = spotifyMode
+        ? (track.artist || "Spotify")
+        : (resolveTrackArtist(track.artist, track.title).artist || "YouTube Music");
+      const posSec = spotifyMode ? spPos : (state?.position_sec || 0);
+      const dur = Math.max(1, (spotifyMode ? (spDur || track.duration_sec) : track.duration_sec) || 1);
+      const ratio = Math.min(1, Math.max(0, posSec / dur));
+      const isPlayingNow = spotifyMode ? spPlaying : Boolean(state?.is_playing);
+      const trackKey = spotifyMode ? (track.id || track.title) : (track.video_id || track.title);
+      const curStr = fmtTime(posSec);
+      return `
+        <button type="button" class="home-np-strip ${isPlayingNow ? "is-playing" : "is-paused"}" id="home-np-strip" data-np-key="${esc(trackKey)}" title="Open Now Playing & Lyrics">
+          <div class="home-np-primary">
+            <span class="home-np-state" id="home-np-state">${isPlayingNow ? "Now playing" : "Paused"}</span>
+            <span class="home-np-sep" aria-hidden="true">·</span>
+            <span class="home-np-artist" id="home-np-artist">${esc(artistName)}</span>
+            <span class="home-np-sep" aria-hidden="true">—</span>
+            <span class="home-np-title" id="home-np-title">${esc(track.title || "")}</span>
+          </div>
+          <div class="home-np-timeline">
+            <div class="home-np-track" aria-hidden="true">
+              <div class="home-np-fill" id="home-np-fill" style="transform:scaleX(${ratio.toFixed(4)})"></div>
+            </div>
+            <div class="home-np-clock" aria-live="off">
+              <span class="home-np-time-viewport"><span class="home-np-time-cur" id="home-np-time-cur" data-last-sec="${esc(curStr)}">${esc(curStr)}</span></span>
+              <span class="home-np-time-slash">/</span>
+              <span class="home-np-time-dur" id="home-np-time-dur">${esc(fmtTime(dur))}</span>
+            </div>
+          </div>
+        </button>
+      `;
+    }
+    const promptText = HOME_IDLE_PROMPTS[homeIdlePromptIdx % HOME_IDLE_PROMPTS.length];
+    return `
+      <button type="button" class="home-idle-prompt" id="home-idle-prompt" title="Click to search for music">
+        <span class="home-idle-prompt-text" id="home-idle-prompt-text">${esc(promptText)}</span>
+      </button>
+    `;
+  }
+
+  function bindHomeWelcomeSlotEvents(root) {
+    if (!root) return;
+    const npBtn = root.querySelector("#home-np-strip");
+    if (npBtn) {
+      npBtn.onclick = () => openLyricsStage();
+    }
+    const idleBtn = root.querySelector("#home-idle-prompt");
+    if (idleBtn) {
+      idleBtn.onclick = () => {
+        const inp = $("search-input");
+        if (inp) {
+          inp.focus();
+          inp.select();
+        }
+      };
+    }
+  }
+
+  function syncHomeWelcomeLive(track, posSec, isPlayingNow, spotifyMode) {
+    const slot = $("home-welcome-slot");
+    if (!slot || activeTab !== "home") return;
+    const hasTrack = Boolean(track && (track.video_id || track.title));
+    const existingNp = $("home-np-strip");
+    const trackKey = hasTrack ? String(spotifyMode ? (track.id || track.title) : (track.video_id || track.title)) : "";
+
+    // If switching between idle <-> playing or track changed, swap slot markup cleanly
+    if (hasTrack !== Boolean(existingNp) || (existingNp && existingNp.dataset.npKey !== trackKey)) {
+      slot.innerHTML = renderHomeWelcomeSlotHtml(track, spotifyMode);
+      bindHomeWelcomeSlotEvents(slot);
+      return;
+    }
+
+    if (!hasTrack || !existingNp) return;
+
+    existingNp.classList.toggle("is-playing", Boolean(isPlayingNow));
+    existingNp.classList.toggle("is-paused", !isPlayingNow);
+
+    const stateEl = $("home-np-state");
+    if (stateEl) stateEl.textContent = isPlayingNow ? "Now playing" : "Paused";
+
+    const dur = Math.max(1, (spotifyMode ? (spDur || track.duration_sec) : track.duration_sec) || 1);
+    const ratio = Math.min(1, Math.max(0, (Number(posSec) || 0) / dur));
+    const fillEl = $("home-np-fill");
+    if (fillEl) fillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+
+    const durEl = $("home-np-time-dur");
+    if (durEl) durEl.textContent = fmtTime(dur);
+
+    const curEl = $("home-np-time-cur");
+    if (curEl) {
+      const nextStr = fmtTime(posSec);
+      if (curEl.dataset.lastSec !== nextStr) {
+        curEl.dataset.lastSec = nextStr;
+        curEl.textContent = nextStr;
+        curEl.classList.remove("is-rolling");
+        void curEl.offsetWidth;
+        curEl.classList.add("is-rolling");
+      }
+    }
+  }
+
   function renderSpotifyHome() {
     const main = $("main-view");
     const cur = currentTrack();
@@ -2178,18 +2556,13 @@
     }
     const spGenres = [...genreCounts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => g).slice(0, 12);
 
-    const welcomeSub = cur
-      ? `Playing ${cur.title} by ${cur.artist || "Spotify"} inside your isolated Spotify space.`
-      : spPlaylists.length
-        ? `${spPlaylists.length} Spotify ${spPlaylists.length === 1 ? "playlist" : "playlists"} · ${allTracks.length} tracks ready — completely separate from YouTube Music.`
-        : "Your Spotify space is separate from YouTube Music. Import a playlist from a previous Spotify account to start listening.";
+    ensureHomeIdlePromptRotation();
 
     let html = `
       <section class="home-welcome" aria-label="Spotify Welcome">
         <div class="home-welcome-copy">
-          <div class="home-welcome-kicker" style="color:#4ade80">YOUR SPOTIFY SPACE · ISOLATED MODE</div>
           <h1 class="home-welcome-title">${esc(welcomeHeading)}</h1>
-          <p class="home-welcome-sub">${esc(welcomeSub)}</p>
+          <div class="home-welcome-slot" id="home-welcome-slot">${renderHomeWelcomeSlotHtml(cur, true)}</div>
         </div>
         <div class="home-welcome-actions">
           <button type="button" class="btn-spotify" id="btn-sp-home-import" style="height:34px;padding:0 14px;font-size:12.5px">Import Spotify Playlist</button>
@@ -2351,8 +2724,8 @@
       `;
     }
 
-    html += `<div style="font-size:12px;color:var(--text-muted);margin-top:12px">Spotify Mode · ${spPlaylists.length} imported ${spPlaylists.length === 1 ? "playlist" : "playlists"} · Zero YouTube data</div>`;
     main.innerHTML = html;
+    bindHomeWelcomeSlotEvents(main);
 
     $("btn-sp-home-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
     $("btn-sp-empty-import-url")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
@@ -2412,9 +2785,6 @@
     const acctInitial = acctName.replace(/[^A-Z0-9]/g, "")[0] || "F";
     const greeting = getTimeOfDayGreeting();
     const welcomeHeading = prefName ? `${greeting}, ${prefName}` : `${greeting}`;
-    const welcomeSub = cur
-      ? `Currently playing ${cur.title} by ${resolveTrackArtist(cur.artist, cur.title).artist || "your library"} — or pick a new vibe below.`
-      : "Fresh session ready — search for a song, explore a genre, or pick something from your history below.";
 
     const nowSec = Math.floor(Date.now() / 1000);
     const recent36hScrobbles = (state.scrobbles || []).filter(
@@ -2424,12 +2794,13 @@
     const sessionKicker = hasRecent36h ? `LAST 36 HOURS · ${acctName}` : `RECENT SESSION · ${acctName}`;
     const homeGenres = getHomeGenreChips();
 
+    ensureHomeIdlePromptRotation();
+
     let html = `
       <section class="home-welcome" aria-label="Welcome">
         <div class="home-welcome-copy">
-          <div class="home-welcome-kicker">YOUR LISTENING SPACE</div>
           <h1 class="home-welcome-title">${esc(welcomeHeading)}</h1>
-          <p class="home-welcome-sub">${esc(welcomeSub)}</p>
+          <div class="home-welcome-slot" id="home-welcome-slot">${renderHomeWelcomeSlotHtml(cur, false)}</div>
         </div>
         <div class="home-welcome-actions">
           <button type="button" class="home-action-btn" id="btn-home-edit-name">${customNameSet ? "Change name" : "Set your name"}</button>
@@ -2530,8 +2901,8 @@
       `;
     }
 
-    html += `<div style="font-size:12px;color:var(--text-muted);margin-top:12px">${esc(state.status)}</div>`;
     main.innerHTML = html;
+    bindHomeWelcomeSlotEvents(main);
 
     // Wire Home Events (genre chips open a browsable genre page without interrupting playback)
     main.querySelectorAll("[data-genre-chip]").forEach((btn) => {
@@ -4620,16 +4991,16 @@
         <!-- 1. APPEARANCE, THEMES & UNIVERSAL TYPOGRAPHY -->
         <div class="panel-box">
           <div class="settings-section-head">
-            <h3>Appearance &amp; Typography</h3>
+            <h3>Themes</h3>
             <span class="settings-section-meta">${esc(activeThemeObj.label)} · ${activeFont ? esc(activeFont) : "Theme Default Font"}</span>
           </div>
 
           <div class="settings-sublabel">
-            <span>Theme (A–Z)</span>
-            <span class="settings-subnote">7 distinct visual themes</span>
+            <span>Standard Themes (A–Z)</span>
+            <span class="settings-subnote">${STANDARD_THEMES.length} lightweight static themes</span>
           </div>
           <div class="theme-swatch-grid">
-            ${THEMES_CATALOG.map((m) => `
+            ${STANDARD_THEMES.map((m) => `
               <button class="theme-swatch-card ${activeTheme === m.id ? "active" : ""}" data-set-theme="${m.id}">
                 <div class="theme-swatch-bar" aria-hidden="true">
                   <span class="theme-swatch-chip" style="background:${m.swatches[0]}"></span>
@@ -4644,43 +5015,68 @@
 
           <div class="settings-divider"></div>
 
-          <div class="settings-sublabel" id="settings-weather-section">
-            <span>Regional Weather (Live Themes)</span>
-            <span class="settings-subnote">Privacy-first · Off by default · No IP or exact location lookup</span>
-          </div>
-          <div class="settings-weather-row">
-            <select id="settings-weather-region" class="imp-input settings-weather-select" aria-label="Regional Weather">
-              ${[
-                ["", "Off (No weather lookup)"],
-                ["us_northeast", "US Northeast"],
-                ["us_southeast", "US Southeast"],
-                ["us_midwest", "US Midwest"],
-                ["us_south", "US South Central"],
-                ["us_mountain", "US Mountain West"],
-                ["us_southwest", "US Southwest"],
-                ["us_pacific_nw", "US Pacific Northwest"],
-                ["us_west_coast", "US West Coast"],
-                ["us_alaska", "Alaska"],
-                ["us_hawaii", "Hawaii & Pacific"],
-                ["ca_east", "Canada — East"],
-                ["ca_west", "Canada — West"],
-                ["caribbean", "Caribbean"],
-                ["uk_ireland", "UK & Ireland"],
-                ["eu_west", "Western Europe"],
-                ["eu_central", "Central Europe"],
-                ["eu_north", "Northern Europe"],
-                ["eu_south", "Southern Europe"],
-                ["asia_east", "East Asia"],
-                ["asia_se", "Southeast Asia"],
-                ["au_nz", "Australia & New Zealand"],
-                ["south_america", "South America"],
-              ].map(([val, label]) =>
-                `<option value="${val}" ${(state.weather_region || "") === val ? "selected" : ""}>${esc(label)}</option>`
-              ).join("")}
-            </select>
-            <span class="settings-weather-hint">
-              Applies to <strong>Island Life</strong> &amp; <strong>Winter Snow</strong>. Uses broad regional forecasts from Open-Meteo only when you select a region.
-            </span>
+          <div id="settings-live-themes-section">
+            <div class="settings-sublabel">
+              <span>Live Themes</span>
+              <span class="settings-subnote">Animated scenery · Loaded only when selected · Slightly more resource usage</span>
+            </div>
+            <div class="live-theme-grid">
+              ${LIVE_THEMES.map((m) => `
+                <button class="theme-swatch-card live-theme-card ${activeTheme === m.id ? "active" : ""}" data-set-theme="${m.id}">
+                  <div class="theme-swatch-bar" aria-hidden="true">
+                    <span class="theme-swatch-chip" style="background:${m.swatches[0]}"></span>
+                    <span class="theme-swatch-chip" style="background:${m.swatches[1]}"></span>
+                    <span class="theme-swatch-chip accent" style="background:${m.swatches[2]}"></span>
+                  </div>
+                  <span class="theme-swatch-name">${m.label}</span>
+                  <span class="theme-swatch-mood">${m.mood}</span>
+                </button>
+              `).join("")}
+            </div>
+            ${isLiveThemeId(activeTheme) ? `
+              <div style="margin-top:12px">
+                <button type="button" class="btn-secondary" id="btn-live-return-standard" style="height:32px;font-size:12px">Switch Back to FREQ Dark (Standard)</button>
+              </div>
+            ` : ""}
+
+            <div class="settings-sublabel" id="settings-weather-section" style="margin-top:16px">
+              <span>Regional Weather (Live Themes)</span>
+              <span class="settings-subnote">Privacy-first · Off by default · No IP or exact location lookup</span>
+            </div>
+            <div class="settings-weather-row">
+              <select id="settings-weather-region" class="imp-input settings-weather-select" aria-label="Regional Weather">
+                ${[
+                  ["", "Off (No weather lookup)"],
+                  ["us_northeast", "US Northeast"],
+                  ["us_southeast", "US Southeast"],
+                  ["us_midwest", "US Midwest"],
+                  ["us_south", "US South Central"],
+                  ["us_mountain", "US Mountain West"],
+                  ["us_southwest", "US Southwest"],
+                  ["us_pacific_nw", "US Pacific Northwest"],
+                  ["us_west_coast", "US West Coast"],
+                  ["us_alaska", "Alaska"],
+                  ["us_hawaii", "Hawaii & Pacific"],
+                  ["ca_east", "Canada — East"],
+                  ["ca_west", "Canada — West"],
+                  ["caribbean", "Caribbean"],
+                  ["uk_ireland", "UK & Ireland"],
+                  ["eu_west", "Western Europe"],
+                  ["eu_central", "Central Europe"],
+                  ["eu_north", "Northern Europe"],
+                  ["eu_south", "Southern Europe"],
+                  ["asia_east", "East Asia"],
+                  ["asia_se", "Southeast Asia"],
+                  ["au_nz", "Australia & New Zealand"],
+                  ["south_america", "South America"],
+                ].map(([val, label]) =>
+                  `<option value="${val}" ${(state.weather_region || "") === val ? "selected" : ""}>${esc(label)}</option>`
+                ).join("")}
+              </select>
+              <span class="settings-weather-hint">
+                Applies to <strong>Island Life</strong> &amp; <strong>Winter Snow</strong>. Uses broad regional forecasts from Open-Meteo only when you select a region.
+              </span>
+            </div>
           </div>
 
           <div class="settings-divider"></div>
@@ -4880,12 +5276,18 @@
                 <span class="settings-section-meta" style="font-variant-numeric:tabular-nums">v${esc(state.version)}</span>
               </div>
               <p class="settings-desc">
-                ${esc(state.update_info?.status_note || "Checks supermassive1/FREQ GitHub releases automatically.")}
+                ${state.update_in_progress
+                  ? esc(`${state.update_progress_msg || "Downloading update..."} (${state.update_progress_pct || 0}%)`)
+                  : state.update_error
+                    ? esc(`Last update error: ${state.update_error}`)
+                    : esc(state.update_info?.status_note || "Checks supermassive1/FREQ GitHub releases automatically.")}
               </p>
               <div class="settings-actions">
-                <button id="settings-check-updates" class="btn-secondary">Check for Updates</button>
+                <button id="settings-check-updates" class="btn-secondary" ${state.update_checking || state.update_in_progress ? "disabled" : ""}>
+                  ${state.update_checking ? "Checking..." : "Check for Updates"}
+                </button>
                 <button id="settings-view-changelog" class="btn-secondary">View What's New</button>
-                ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary">Update to v${esc(state.update_info.latest_version)} &amp; Relaunch</button>` : ""}
+                ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary" ${state.update_in_progress ? "disabled" : ""}>${state.update_in_progress ? `Downloading (${state.update_progress_pct || 0}%)...` : `Update to v${esc(state.update_info.latest_version)} &amp; Relaunch`}</button>` : ""}
               </div>
 
               <div class="settings-divider"></div>
@@ -4905,13 +5307,24 @@
       </div>
     `;
 
-    // Wire Theme Swatches
+    // Wire Theme Swatches (Live Themes prompt with a resource-usage notice before loading)
     main.querySelectorAll("[data-set-theme]").forEach((b) => {
       b.addEventListener("click", () => {
         const chosen = b.dataset.setTheme;
+        if (!chosen) return;
+        const liveObj = LIVE_THEMES.find((t) => t.id === chosen);
+        if (liveObj) {
+          if (activeTheme === chosen) return;
+          openLiveThemeConfirmModal(liveObj);
+          return;
+        }
         recordRetroThemeVisit(chosen, true);
         invoke("update_settings", { patch: { theme_mode: chosen } });
       });
+    });
+
+    $("btn-live-return-standard")?.addEventListener("click", () => {
+      invoke("update_settings", { patch: { theme_mode: "Ambient" } });
     });
 
     // Wire Privacy-First Regional Weather selector
@@ -6500,7 +6913,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.53")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.57")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -6652,10 +7065,10 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.53",
+            version: state.version || "0.4.57",
             os: navigator.platform || "Windows",
             arch: "x64",
-            theme: state.theme_mode || "WinterSnow",
+            theme: state.theme_mode || "Ambient",
             signed_in: !!state.signed_in,
             yt_session_connected: !!state.yt_session_connected,
           };
@@ -6685,7 +7098,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.53"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.57"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -7285,6 +7698,10 @@
           if (isSpotifyMode()) openSpotifyPlaylistImportModal("csv");
           else openCreateFolderModal();
           break;
+        case "open-launcher":
+          if (stageOpen) closeLyricsStage();
+          openLauncher();
+          break;
         case "preferences":
           if (stageOpen) closeLyricsStage();
           activeTab = "settings";
@@ -7538,6 +7955,17 @@
         if (stageOpen) updateActiveLyric(false);
       });
       await listen("toast", (ev) => showToast(ev.payload.message, ev.payload.is_error));
+      await listen("update-progress", (ev) => {
+        if (!state || !ev?.payload) return;
+        const p = ev.payload;
+        state.update_in_progress = !!p.in_progress;
+        state.update_progress_pct = Number(p.pct || 0);
+        state.update_progress_msg = String(p.message || "");
+        if (typeof p.error === "string") state.update_error = p.error;
+        renderLauncherUpdateBar();
+        renderUpdateBanner();
+        if (activeTab === "settings") renderSettings();
+      });
       await listen("import-progress", (ev) => {
         const p = ev.payload;
         const box = $("imp-status-box");
@@ -7566,7 +7994,11 @@
       });
     }
 
-    $("btn-update-relaunch").onclick = () => invoke("install_update");
+    $("btn-update-relaunch").onclick = () => {
+      invoke?.("install_update").catch((err) => {
+        showToast(String(err || "Could not start update download."), true);
+      });
+    };
     $("btn-update-dismiss").onclick = () => {
       updateDismissed = true;
       renderUpdateBanner();

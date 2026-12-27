@@ -44,7 +44,7 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.53"
+            $ver = "0.4.57"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
@@ -99,14 +99,14 @@ jobs:
           Compress-Archive -Path $filesToZip -DestinationPath $zipName -CompressionLevel Fastest -Force
           echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
 
-      - name: Publish GitHub Release (Fluent Setup.exe, freq.exe & Portable ZIP)
+      - name: Publish GitHub Release (freq.exe, Fluent Setup.exe & Portable ZIP)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.build.outputs.tag }}
           name: FREQ ${{ steps.build.outputs.tag }}
           body_path: release-notes.md
           files: |
-            ${{ steps.pkg.outputs.setup_exe }}
             src-tauri/target/release/freq.exe
+            ${{ steps.pkg.outputs.setup_exe }}
             ${{ steps.pkg.outputs.zip_name }}
           make_latest: true
