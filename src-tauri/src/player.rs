@@ -558,8 +558,12 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     obs.observe(document.documentElement || document, { childList: true, subtree: true });
   } catch (e) {}
 
+  var signInPollTimer = null;
   function checkSignedInNow() {
-    if (reportedSignedIn) return;
+    if (reportedSignedIn) {
+      if (signInPollTimer) { clearInterval(signInPollTimer); signInPollTimer = null; }
+      return;
+    }
     if (window.location.hostname !== "music.youtube.com") return;
     try {
       var loggedInCfg = window.ytcfg && window.ytcfg.get && window.ytcfg.get("LOGGED_IN") === true;
@@ -568,12 +572,15 @@ const FALLBACK_BRIDGE_JS: &str = r##"
       var hasAvatar = document.querySelector("ytmusic-settings-button img, #avatar-btn, img#img.yt-img-shadow");
       if (loggedInCfg || hasAuthCookie || (hasAvatar && !hasSignInLink)) {
         reportedSignedIn = true;
+        if (signInPollTimer) { clearInterval(signInPollTimer); signInPollTimer = null; }
         postIpc({ type: "session_signed_in" });
       }
     } catch (e) {}
   }
   checkSignedInNow();
-  setInterval(checkSignedInNow, 250);
+  if (!reportedSignedIn) {
+    signInPollTimer = setInterval(checkSignedInNow, 250);
+  }
 
   window.freqPlayer = {
     loadVideo: function (videoId, volumePct) {

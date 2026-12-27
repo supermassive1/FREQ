@@ -4028,15 +4028,38 @@
 
     $("btn-mute")?.addEventListener("click", () => invoke("toggle_mute"));
     const volSlider = $("vol-slider");
+    let volThrottleTimer = null;
+    let pendingVolVal = null;
+    const flushLiveVolume = () => {
+      volThrottleTimer = null;
+      if (pendingVolVal === null) return;
+      const v = pendingVolVal;
+      pendingVolVal = null;
+      invoke("set_volume", { volume: v, persist: false });
+    };
+    const commitFinalVolume = () => {
+      isDraggingVolume = false;
+      if (volThrottleTimer) {
+        clearTimeout(volThrottleTimer);
+        volThrottleTimer = null;
+      }
+      pendingVolVal = null;
+      const val = Number(volSlider.value);
+      if (state) state.volume = val;
+      invoke("set_volume", { volume: val, persist: true });
+    };
     volSlider.addEventListener("pointerdown", () => { isDraggingVolume = true; });
-    volSlider.addEventListener("pointerup", () => { isDraggingVolume = false; });
-    volSlider.addEventListener("change", () => { isDraggingVolume = false; });
+    volSlider.addEventListener("pointerup", commitFinalVolume);
+    volSlider.addEventListener("change", commitFinalVolume);
     volSlider.oninput = (e) => {
       const val = Number(e.target.value);
       if (state) state.volume = val;
       const pctEl = $("vol-pct");
       if (pctEl) pctEl.textContent = `${Math.round(val * 100)}%`;
-      invoke("set_volume", { volume: val });
+      pendingVolVal = val;
+      if (!volThrottleTimer) {
+        volThrottleTimer = setTimeout(flushLiveVolume, 36);
+      }
     };
 
     $("scrub-bar").onclick = (e) => {
@@ -4190,9 +4213,9 @@
         }, 650);
       }
 
-      // Check GitHub Releases for updates on startup and every 60 seconds (temporary testing interval)
+      // Check GitHub Releases for updates on startup and every 30 minutes
       setTimeout(() => invoke("check_for_updates", { manual: false }), 2500);
-      setInterval(() => invoke("check_for_updates", { manual: false }), 60 * 1000);
+      setInterval(() => invoke("check_for_updates", { manual: false }), 30 * 60 * 1000);
     }
   }
 

@@ -100,13 +100,20 @@ fn parse_lrc_lines(synced: &str) -> Vec<(f32, String)> {
     parsed
 }
 
+fn lyrics_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        let ua = format!("FREQ/{} (Windows)", env!("CARGO_PKG_VERSION"));
+        ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(10))
+            .user_agent(&ua)
+            .build()
+    })
+}
+
 pub fn fetch_lrclib_lyrics(artist: &str, title: &str, duration_sec: u32) -> Result<(bool, Vec<(f32, String)>), String> {
     let (clean_artist, clean_title) = clean_youtube_metadata(artist, title);
-    let ua = format!("FREQ/{} (Windows)", env!("CARGO_PKG_VERSION"));
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(10))
-        .user_agent(&ua)
-        .build();
+    let agent = lyrics_agent();
 
     let queries = if !clean_artist.is_empty() && clean_artist.to_lowercase() != "youtube music" {
         vec![

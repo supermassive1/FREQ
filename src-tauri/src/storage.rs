@@ -339,7 +339,14 @@ impl FreqProfileStore {
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::store_path()?;
-        let data = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let data = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        let tmp_path = path.with_extension("json.tmp");
+        if fs::write(&tmp_path, &data).is_ok() {
+            if fs::rename(&tmp_path, &path).is_ok() {
+                return Ok(());
+            }
+            let _ = fs::remove_file(&tmp_path);
+        }
         fs::write(path, data).map_err(|e| e.to_string())
     }
 

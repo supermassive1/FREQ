@@ -1,7 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "freq",
-  "version": "0.4.38",
+  "productName": "FREQ",
+  "mainBinaryName": "freq",
+  "version": "0.4.39",
   "identifier": "io.freq.desktop",
   "build": {
     "frontendDist": "../ui"
@@ -11,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "FREQ v0.4.38",
+        "title": "FREQ v0.4.39",
         "width": 1280,
         "height": 800,
         "minWidth": 900,
@@ -27,10 +28,30 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "FREQ Audio",
+    "copyright": "Copyright © 2026 FREQ",
+    "category": "Music",
+    "shortDescription": "Native Rust + Tauri desktop music player for YouTube Music",
+    "longDescription": "FREQ is a lightweight, privacy-first desktop music player for YouTube Music with synced lyrics, interactive themes, listening stats, achievements, and playlist tools.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "sidebarImage": "windows/nsis-sidebar.bmp",
+        "headerImage": "windows/nsis-header.bmp",
+        "installMode": "currentUser",
+        "compression": "lzma",
+        "startMenuFolder": "FREQ",
+        "installerHooks": "windows/installer-hooks.nsh"
+      },
+      "wix": {
+        "bannerPath": "windows/wix-banner.bmp",
+        "dialogImagePath": "windows/wix-dialog.bmp"
+      }
+    }
   }
 }

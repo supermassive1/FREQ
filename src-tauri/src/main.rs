@@ -155,8 +155,13 @@ fn parse_changelog_sections(md: &str) -> Vec<ReleaseNoteSection> {
     sections
 }
 
+fn cached_changelog_sections() -> &'static [ReleaseNoteSection] {
+    static SECTIONS: std::sync::OnceLock<Vec<ReleaseNoteSection>> = std::sync::OnceLock::new();
+    SECTIONS.get_or_init(|| parse_changelog_sections(EMBEDDED_CHANGELOG))
+}
+
 fn build_release_notes_payload(last_seen: &str, current: &str) -> ReleaseNotesPayload {
-    let all_sections = parse_changelog_sections(EMBEDDED_CHANGELOG);
+    let all_sections = cached_changelog_sections();
     let prev_trimmed = last_seen.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
     let cur_trimmed = current.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
     let should_prompt = prev_trimmed != cur_trimmed;
@@ -164,7 +169,7 @@ fn build_release_notes_payload(last_seen: &str, current: &str) -> ReleaseNotesPa
     let mut chosen: Vec<ReleaseNoteSection> = Vec::new();
     if let Some(prev_tuple) = parse_semver_tuple(prev_trimmed) {
         let cur_tuple = parse_semver_tuple(cur_trimmed);
-        for sec in &all_sections {
+        for sec in all_sections {
             if let Some(st) = parse_semver_tuple(&sec.version) {
                 let newer_than_prev = st > prev_tuple;
                 let not_future = cur_tuple.map(|ct| st <= ct).unwrap_or(true);
@@ -175,7 +180,7 @@ fn build_release_notes_payload(last_seen: &str, current: &str) -> ReleaseNotesPa
         }
     }
     if chosen.is_empty() {
-        chosen = all_sections.into_iter().take(3).collect();
+        chosen = all_sections.iter().take(3).cloned().collect();
     }
 
     ReleaseNotesPayload {
@@ -1389,9 +1394,11 @@ impl BackendState {
 }
 
 fn emit_snapshot(app: &AppHandle, state: &SharedState) {
-    if let Ok(guard) = state.lock() {
-        let _ = app.emit("state-updated", guard.snapshot());
-    }
+    let snap = match state.lock() {
+        Ok(guard) => guard.snapshot(),
+        Err(_) => return,
+    };
+    let _ = app.emit("state-updated", snap);
 }
 
 fn emit_toast(app: &AppHandle, message: String, is_error: bool) {
@@ -1596,9 +1603,16 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
                 return;
             }
         };
-        let playlists = fetch_user_playlists(&token).unwrap_or_default();
-        let liked_tracks = fetch_liked_music(&token).unwrap_or_default();
-        let artists = fetch_subscribed_artists(&token).unwrap_or_default();
+        let (playlists, liked_tracks, artists) = thread::scope(|s| {
+            let t_pl = s.spawn(|| fetch_user_playlists(&token).unwrap_or_default());
+            let t_liked = s.spawn(|| fetch_liked_music(&token).unwrap_or_default());
+            let t_sub = s.spawn(|| fetch_subscribed_artists(&token).unwrap_or_default());
+            (
+                t_pl.join().unwrap_or_default(),
+                t_liked.join().unwrap_or_default(),
+                t_sub.join().unwrap_or_default(),
+            )
+        });
 
         // Pull tracks from up to 4 user playlists to feed the Home buffet
         let mut playlist_tracks: Vec<TrackItem> = Vec::new();
@@ -2161,7 +2175,7 @@ fn seek_to(app: AppHandle, state: State<'_, SharedState>, sec: f32) -> Result<()
 }
 
 #[tauri::command]
-fn set_volume(state: State<'_, SharedState>, volume: f32) -> Result<(), String> {
+fn set_volume(state: State<'_, SharedState>, volume: f32, persist: Option<bool>) -> Result<(), String> {
     let mut guard = state.lock().map_err(|e| e.to_string())?;
     let vol = volume.clamp(0.0, 1.0);
     guard.store.volume = vol;
@@ -2169,7 +2183,9 @@ fn set_volume(state: State<'_, SharedState>, volume: f32) -> Result<(), String> 
         guard.pre_mute_volume = vol;
     }
     guard.player.set_volume(vol);
-    let _ = guard.store.save();
+    if persist.unwrap_or(true) {
+        let _ = guard.store.save();
+    }
     Ok(())
 }
 

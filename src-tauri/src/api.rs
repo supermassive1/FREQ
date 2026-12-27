@@ -383,11 +383,37 @@ struct SearchResultSnippet {
     thumbnails: Option<ThumbnailsMap>,
 }
 
-fn http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(12))
-        .user_agent(&format!("FREQ/{} (Windows)", env!("CARGO_PKG_VERSION")))
-        .build()
+fn http_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(12))
+            .user_agent(&format!("FREQ/{} (Windows)", env!("CARGO_PKG_VERSION")))
+            .build()
+    })
+}
+
+fn browser_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(12))
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+            .build()
+    })
+}
+
+fn metadata_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(10))
+            .user_agent(&format!(
+                "FREQ-Desktop/{} (https://github.com/supermassive1/FREQ)",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .build()
+    })
 }
 
 fn format_ureq_err(context: &str, err: ureq::Error) -> String {
@@ -1039,10 +1065,7 @@ pub fn resolve_video_id_zero_quota(artist: &str, title: &str) -> Option<String> 
         "https://www.youtube.com/results?search_query={}",
         urlencoding::encode(q_trimmed)
     );
-    let html = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(12))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .build()
+    let html = browser_agent()
         .get(&url)
         .set("Accept-Language", "en-US,en;q=0.9")
         .call()
@@ -1256,10 +1279,7 @@ pub fn search_music_ranked_zero_quota(query: &str) -> Result<SearchDropdownResul
         "https://www.youtube.com/results?search_query={}",
         urlencoding::encode(trimmed)
     );
-    let html = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(12))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .build()
+    let html = browser_agent()
         .get(&url)
         .set("Accept-Language", "en-US,en;q=0.9")
         .call()
@@ -1391,10 +1411,7 @@ fn wmo_code_to_condition(code: i64) -> (&'static str, bool) {
 }
 
 pub fn fetch_local_weather() -> Result<LocalWeather, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(8))
-        .user_agent(&format!("FREQ-Desktop/{}", env!("CARGO_PKG_VERSION")))
-        .build();
+    let agent = metadata_agent();
 
     let (city, lat, lon) = match agent
         .get("http://ip-api.com/json/?fields=status,city,regionName,lat,lon")
@@ -2094,10 +2111,7 @@ fn fetch_comments_public(video_id: &str) -> CommentFetchOutcome {
     if vid.len() != 11 {
         return CommentFetchOutcome::Ok(Vec::new());
     }
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(12))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        .build();
+    let agent = browser_agent();
     let watch_url = format!("https://www.youtube.com/watch?v={vid}");
     let html = match agent
         .get(&watch_url)
@@ -2499,17 +2513,20 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
         return CachedArtistGraph::default();
     }
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(7))
-        .user_agent(&format!(
-            "FREQ-Desktop/{} (https://github.com/supermassive1/FREQ)",
-            env!("CARGO_PKG_VERSION")
-        ))
-        .build();
+    let agent = metadata_agent();
 
-    let (mbid, genres, affiliated) = fetch_musicbrainz_artist_meta(&agent, &clean_seed);
-    let lb_similar = fetch_listenbrainz_similar_artists(&agent, &mbid);
-    let dz_related = fetch_deezer_related_artists(&agent, &clean_seed);
+    let ((mbid, genres, affiliated, lb_similar), dz_related) = std::thread::scope(|s| {
+        let mb_handle = s.spawn(|| {
+            let (mbid, genres, affiliated) = fetch_musicbrainz_artist_meta(agent, &clean_seed);
+            let lb_similar = fetch_listenbrainz_similar_artists(agent, &mbid);
+            (mbid, genres, affiliated, lb_similar)
+        });
+        let dz_handle = s.spawn(|| fetch_deezer_related_artists(agent, &clean_seed));
+        (
+            mb_handle.join().unwrap_or_default(),
+            dz_handle.join().unwrap_or_default(),
+        )
+    });
 
     let seed_low = clean_seed.to_lowercase();
     let mut score_map: HashMap<String, (String, i32, bool)> = HashMap::new();
@@ -3034,13 +3051,10 @@ pub fn fetch_artist_info(
         resolved_name
     };
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(10))
-        .user_agent("FREQ/0.4.38 (Desktop Music Player; https://github.com/freq-music)")
-        .build();
+    let agent = metadata_agent();
 
     let (info, wiki_is_label_only) = fetch_artist_info_core(
-        &agent,
+        agent,
         &display_name,
         cached_graph,
         detected_label.clone().unwrap_or_default(),
@@ -3053,7 +3067,7 @@ pub fn fetch_artist_info(
         if let Some(extracted) = extract_artist_from_title(raw_title) {
             if !extracted.eq_ignore_ascii_case(&display_name) {
                 let (alt_info, _alt_label_only) =
-                    fetch_artist_info_core(&agent, &extracted, cached_graph, display_name.clone());
+                    fetch_artist_info_core(agent, &extracted, cached_graph, display_name.clone());
                 if alt_info.official_verified || !alt_info.full_extract.is_empty() {
                     return alt_info;
                 }

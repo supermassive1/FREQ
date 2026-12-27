@@ -12,6 +12,29 @@
   let dpr = 1;
   let vw = 0;
   let vh = 0;
+  let nearFlakeSprite = null;
+
+  function getNearFlakeSprite() {
+    if (nearFlakeSprite) return nearFlakeSprite;
+    const size = 48;
+    const half = size / 2;
+    const off = document.createElement("canvas");
+    off.width = size;
+    off.height = size;
+    const octx = off.getContext("2d");
+    if (octx) {
+      const g = octx.createRadialGradient(half, half, 0.8, half, half, half);
+      g.addColorStop(0, "rgba(248, 252, 255, 1)");
+      g.addColorStop(0.55, "rgba(226, 240, 255, 0.5)");
+      g.addColorStop(1, "rgba(210, 232, 255, 0)");
+      octx.fillStyle = g;
+      octx.beginPath();
+      octx.arc(half, half, half, 0, Math.PI * 2);
+      octx.fill();
+    }
+    nearFlakeSprite = off;
+    return nearFlakeSprite;
+  }
 
   let flakes = [];
   let windParticles = [];
@@ -517,6 +540,7 @@
           ];
 
     const seenEls = new Set();
+    const rowRectCache = new Map();
     let cardPerchCount = 0;
 
     for (const cfg of selectors) {
@@ -540,7 +564,11 @@
           // Clip card snow cleanly inside its carousel row & fade near soft carousel edges
           const rowEl = el.closest ? el.closest(".card-row") : null;
           if (rowEl) {
-            const rr = rowEl.getBoundingClientRect();
+            let rr = rowRectCache.get(rowEl);
+            if (!rr) {
+              rr = rowEl.getBoundingClientRect();
+              rowRectCache.set(rowEl, rr);
+            }
             clipLeft = Math.max(clipLeft, rr.left + 2);
             clipRight = Math.min(clipRight, rr.right - 2);
             if (rowEl.classList.contains("can-scroll-right") && r.right > rr.right - 46) {
@@ -4770,14 +4798,12 @@
 
   function drawFlake(f, renderX) {
     if (f.layer === "near") {
-      const g = ctx.createRadialGradient(renderX, f.y, 0.2, renderX, f.y, f.size);
-      g.addColorStop(0, `rgba(248, 252, 255, ${(f.alpha * 1.1).toFixed(2)})`);
-      g.addColorStop(0.55, `rgba(226, 240, 255, ${(f.alpha * 0.55).toFixed(2)})`);
-      g.addColorStop(1, "rgba(210, 232, 255, 0)");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(renderX, f.y, f.size, 0, Math.PI * 2);
-      ctx.fill();
+      const sprite = getNearFlakeSprite();
+      const diam = f.size * 2;
+      const prevAlpha = ctx.globalAlpha;
+      ctx.globalAlpha = Math.min(1, f.alpha * 1.1);
+      ctx.drawImage(sprite, renderX - f.size, f.y - f.size, diam, diam);
+      ctx.globalAlpha = prevAlpha;
     } else {
       ctx.fillStyle = `rgba(240, 247, 255, ${f.alpha.toFixed(2)})`;
       if (f.size >= 2.3) {
@@ -4827,9 +4853,9 @@
     lastFrameTs = ts;
     simTime += dt;
 
-    if (ts < fastScanUntil || ts - lastScanTs > 220) {
+    if (ts < fastScanUntil || ts - lastScanTs > 900) {
       scanLedges();
-      if (ts - lastScanTs > 220) {
+      if (ts - lastScanTs > 900) {
         syncTopBarReadout(true);
         lastScanTs = ts;
       }

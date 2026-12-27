@@ -1,6 +1,6 @@
 [package]
 name = "freq"
-version = "0.4.38"
+version = "0.4.39"
 edition = "2021"
 description = "FREQ — Native Rust + Tauri desktop music player for YouTube Music."
 
@@ -19,7 +19,9 @@ tao = "0.33"
 wry = "0.51"
 
 [profile.release]
-opt-level = 0
+opt-level = 2
+lto = "thin"
+codegen-units = 1
 strip = true
 panic = "abort"
 

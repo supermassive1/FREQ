@@ -4,6 +4,21 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.39] — 2026-12-26
+### Performance Overhaul & Custom Branded Windows EXE / MSI Installer
+* **Custom Branded Windows Setup Installer (EXE & MSI):**
+  * Replaced the plain default installer screens with bespoke **Winter Alpine FREQ** artwork across both the NSIS `.exe` setup wizard (`164×314` starry mountain/cabin/equalizer sidebar + `150×57` header badge) and the WiX `.msi` installer (`493×312` dialog + `493×58` banner).
+  * Updated installer identity to **FREQ** (`FREQ_0.4.39_x64-setup.exe`, dedicated `FREQ` Start Menu folder, `FREQ Audio` publisher metadata, LZMA compression, and branded setup progress messages via Tauri v2 NSIS hooks) while preserving `freq.exe` compatibility for auto-updates.
+* **Rust Backend & Network Performance Optimizations:**
+  * Enabled LLVM release optimizations (`opt-level = 2`, thin LTO, single codegen unit) on the main `freq` crate instead of unoptimized `opt-level = 0`, delivering noticeably snappier execution and a leaner binary.
+  * Introduced persistent connection-pooled HTTP/TLS clients (`OnceLock<ureq::Agent>`) across YouTube, LRCLIB, Wikipedia, MusicBrainz, ListenBrainz, and weather calls so sockets and TLS sessions are reused instead of re-handshaking on every request.
+  * Parallelized startup library sync (`Playlists`, `Liked Music`, and `Subscribed Artists`) and MusicBrainz/Deezer artist graph lookups via `std::thread::scope` for ~3× faster startup sync.
+  * Cached parsed release-note changelog sections in memory, released the state mutex before IPC snapshot broadcasts, and switched profile persistence to compact atomic temp-file writes (`freq-profile.json.tmp` → `freq-profile.json`).
+* **Frontend & Winter Snow 60fps Optimizations:**
+  * Pre-rendered the foreground bokeh snowflake radial gradient onto a reusable offscreen sprite canvas, eliminating thousands of per-frame gradient allocations at 60fps.
+  * Cached carousel row measurements during ledge scans and relaxed idle layout rescans from 220ms to 900ms (preserving instant smooth tracking during scroll, resize, and carousel shifts).
+  * Throttled live volume slider drags so audio responds instantly without hitting disk until release, stopped the audio WebView's 250ms sign-in poll once connected, and changed background update polling from 60 seconds to 30 minutes.
+
 ## [v0.4.38] — 2026-12-26
 ### Achievements, Nested Wikipedia Artist Info, Redesigned Home/Explore, 25-Font Switcher & Living Winter Snow Polish
 * **Listening Achievements & Unlock Notifications:**
