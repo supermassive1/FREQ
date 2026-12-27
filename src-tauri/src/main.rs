@@ -2229,7 +2229,7 @@ fn run_pending_batches_now(app: AppHandle, state: State<'_, SharedState>) -> Res
             if added == 0 {
                 emit_toast(
                     &app_bg,
-                    "Background queue checked (YouTube quota may be cooling down — will retry automatically).",
+                    "Background queue checked (YouTube quota may be cooling down — will retry automatically).".to_string(),
                     false,
                 );
             }
@@ -2245,7 +2245,7 @@ fn clear_pending_batches(app: AppHandle, state: State<'_, SharedState>) -> Resul
         let _ = guard.store.save();
     }
     emit_snapshot(&app, &state);
-    emit_toast(&app, "Cleared pending background import queue.", false);
+    emit_toast(&app, "Cleared pending background import queue.".to_string(), false);
     Ok(())
 }
 

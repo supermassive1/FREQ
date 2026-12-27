@@ -4,7 +4,7 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
-## [v0.4.32] — 2026-12-26
+## [v0.4.33] — 2026-12-26
 ### Smart Batched Discography Importer & Priority Artist/Genre Focus
 * **Transparent YouTube Batching Alert:** When importing large libraries, FREQ clearly lets you know that YouTube enforces daily playlist limits (not FREQ), imports your first wave immediately, and **silently batches the remaining songs in the background over time**.
 * **Start With Your Favorite Artist or Genre:** Click any of your detected top favorite artists—or type a preferred artist or genre—to move those songs straight to the front of the first import batch so what matters most to you lands in your playlist first.
