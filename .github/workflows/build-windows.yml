@@ -34,7 +34,7 @@ jobs:
 
       - name: Build FREQ release binary (freq.exe)
         id: build
-        shell: powershell
+        shell: pwsh
         env:
           FREQ_YT_CLIENT_ID: ${{ secrets.FREQ_YT_CLIENT_ID }}
           FREQ_YT_CLIENT_SECRET: ${{ secrets.FREQ_YT_CLIENT_SECRET }}
@@ -82,7 +82,7 @@ jobs:
 
       - name: Build Dark Fluent Setup.exe & Portable ZIP
         id: pkg
-        shell: powershell
+        shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $ver = "${{ steps.build.outputs.version }}"
