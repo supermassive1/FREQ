@@ -1706,7 +1706,7 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
                 .map(|t| t.best_url())
                 .unwrap_or_default();
             let thumbnail_url = upgrade_artwork_url(&raw_thumb, &vid);
-            let inferred_genre = infer_genres_from_metadata(&artist, &title, effective_seed).into_iter().next().unwrap_or_default();
+            let inferred_genre = infer_genres_from_metadata(&artist, &title, &effective_seed).into_iter().next().unwrap_or_default();
             Some(TrackItem {
                 id: vid.clone(),
                 video_id: vid,
@@ -2494,11 +2494,6 @@ pub fn is_valid_genre_tag(tag: &str) -> bool {
 pub fn infer_genres_from_metadata(artist: &str, title: &str, album: &str) -> Vec<String> {
     let hay = format!(" {} {} {} ", artist.to_lowercase(), title.to_lowercase(), album.to_lowercase());
     let mut out: Vec<String> = Vec::new();
-    let mut push = |label: &str| {
-        if !out.iter().any(|x| x.eq_ignore_ascii_case(label)) {
-            out.push(label.to_string());
-        }
-    };
 
     // High-signal subgenre & scene label patterns
     let rules: &[(&[&str], &str)] = &[
@@ -2528,9 +2523,11 @@ pub fn infer_genres_from_metadata(artist: &str, title: &str, album: &str) -> Vec
 
     for (keywords, genre_label) in rules {
         if keywords.iter().any(|kw| hay.contains(kw)) {
-            push(genre_label);
-            if out.len() >= 3 {
-                break;
+            if !out.iter().any(|x| x.eq_ignore_ascii_case(genre_label)) {
+                out.push((*genre_label).to_string());
+                if out.len() >= 3 {
+                    break;
+                }
             }
         }
     }
@@ -2591,9 +2588,7 @@ pub fn resolve_track_genres(artist: &str, title: &str, album: &str) -> Vec<Strin
         }
     }
 
-    let mut out: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut push_clean = |g: String| {
+    fn push_clean(out: &mut Vec<String>, seen: &mut HashSet<String>, g: String) {
         let norm = normalize_genre_label(&g);
         if norm.is_empty() || !is_valid_genre_tag(&norm) {
             return;
@@ -2602,15 +2597,18 @@ pub fn resolve_track_genres(artist: &str, title: &str, album: &str) -> Vec<Strin
         if seen.insert(key) && out.len() < 3 {
             out.push(norm);
         }
-    };
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
 
     // 1. High-precision subgenre inference from metadata / labels (instant & great for Hardstyle/DnB/Metalcore/Deathcore/Rap)
     for g in infer_genres_from_metadata(&performing_artist, title, album) {
-        push_clean(g);
+        push_clean(&mut out, &mut seen, g);
     }
     if performing_artist != artist {
         for g in infer_genres_from_metadata(artist, title, album) {
-            push_clean(g);
+            push_clean(&mut out, &mut seen, g);
         }
     }
 
@@ -2620,14 +2618,14 @@ pub fn resolve_track_genres(artist: &str, title: &str, album: &str) -> Vec<Strin
     if !performing_artist.is_empty() && !performing_artist.eq_ignore_ascii_case("YouTube Music") {
         let (_mbid, mb_genres, _aff) = fetch_musicbrainz_artist_meta(agent, &performing_artist);
         for g in mb_genres {
-            push_clean(g);
+            push_clean(&mut out, &mut seen, g);
         }
     }
 
     // 3. Fast zero-key iTunes Search API fallback if still fewer than 2 genres
     if out.len() < 2 {
         for g in fetch_itunes_track_genres(agent, &performing_artist, title) {
-            push_clean(g);
+            push_clean(&mut out, &mut seen, g);
         }
     }
 
@@ -3436,5 +3434,451 @@ pub fn fetch_artist_info(
 
     info
 }
+
+// ============================================================================
+// SPOTIFY OAUTH 2.0 PKCE (IN DEVELOPMENT) — ZERO CLIENT SECRET REQUIRED
+// ============================================================================
+
+pub const SPOTIFY_LOOPBACK_REDIRECT_URI: &str = "http://127.0.0.1:43822/callback";
+
+#[derive(Debug, Clone)]
+pub struct SpotifyLibrarySummary {
+    pub display_name: String,
+    pub user_id: String,
+    pub email: String,
+    pub product: String,
+    pub playlists_count: usize,
+    pub saved_tracks_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct SpotifyAuthResult {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in: u64,
+    pub summary: SpotifyLibrarySummary,
+}
+
+#[derive(Deserialize)]
+struct SpotifyTokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct SpotifyMeResponse {
+    id: Option<String>,
+    display_name: Option<String>,
+    email: Option<String>,
+    product: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SpotifyPagedTotal {
+    total: Option<usize>,
+}
+
+fn fill_os_random_bytes(buf: &mut [u8]) {
+    let mut filled = false;
+
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                h_algorithm: *mut std::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status == 0 {
+            filled = true;
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+            if f.read_exact(buf).is_ok() {
+                filled = true;
+            }
+        }
+    }
+
+    if !filled {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        for (idx, chunk) in buf.chunks_mut(8).enumerate() {
+            let mut h = RandomState::new().build_hasher();
+            h.write_u64(now_unix_secs());
+            h.write_u32(std::process::id());
+            h.write_usize(idx);
+            let val = h.finish().to_le_bytes();
+            for (dst, src) in chunk.iter_mut().zip(val.iter()) {
+                *dst = *src;
+            }
+        }
+    }
+}
+
+fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+
+    let bit_len = (data.len() as u64) * 8;
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+        h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g);
+        h[7] = h[7].wrapping_add(hh);
+    }
+
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+fn base64url_no_pad(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity((bytes.len() * 4 + 2) / 3);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i];
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] } else { 0 };
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+        }
+        if i + 2 < bytes.len() {
+            out.push(TABLE[(b2 & 0x3f) as usize] as char);
+        }
+        i += 3;
+    }
+    out
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
+pub fn fetch_spotify_profile_and_counts(access_token: &str) -> Result<SpotifyLibrarySummary, String> {
+    let agent = http_agent();
+    let auth_header = format!("Bearer {access_token}");
+
+    let me: SpotifyMeResponse = agent
+        .get("https://api.spotify.com/v1/me")
+        .set("Authorization", &auth_header)
+        .call()
+        .map_err(|e| format_ureq_err("Spotify profile error", e))?
+        .into_json()
+        .map_err(|e| format!("Invalid Spotify profile JSON: {e}"))?;
+
+    let playlists_count = agent
+        .get("https://api.spotify.com/v1/me/playlists?limit=1")
+        .set("Authorization", &auth_header)
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<SpotifyPagedTotal>().ok())
+        .and_then(|p| p.total)
+        .unwrap_or(0);
+
+    let saved_tracks_count = agent
+        .get("https://api.spotify.com/v1/me/tracks?limit=1")
+        .set("Authorization", &auth_header)
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<SpotifyPagedTotal>().ok())
+        .and_then(|p| p.total)
+        .unwrap_or(0);
+
+    let user_id = me.id.unwrap_or_default();
+    let display_name = me
+        .display_name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            if !user_id.trim().is_empty() {
+                user_id.clone()
+            } else {
+                "Spotify User".to_string()
+            }
+        });
+
+    Ok(SpotifyLibrarySummary {
+        display_name,
+        user_id,
+        email: me.email.unwrap_or_default(),
+        product: me.product.unwrap_or_else(|| "free".to_string()),
+        playlists_count,
+        saved_tracks_count,
+    })
+}
+
+pub fn refresh_spotify_access_token(
+    client_id: &str,
+    refresh_token: &str,
+) -> Result<(String, String, u64), String> {
+    let agent = http_agent();
+    let parsed: SpotifyTokenResponse = agent
+        .post("https://accounts.spotify.com/api/token")
+        .send_form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token),
+            ("client_id", client_id),
+        ])
+        .map_err(|e| format_ureq_err("Spotify token refresh error", e))?
+        .into_json()
+        .map_err(|e| format!("Invalid Spotify refresh JSON: {e}"))?;
+
+    if parsed.access_token.trim().is_empty() {
+        return Err("Spotify token refresh returned an empty access token".to_string());
+    }
+    Ok((
+        parsed.access_token,
+        parsed.refresh_token.unwrap_or_else(|| refresh_token.to_string()),
+        parsed.expires_in.unwrap_or(3600),
+    ))
+}
+
+pub fn run_spotify_oauth_pkce_flow(
+    client_id: String,
+    include_email: bool,
+) -> Result<SpotifyAuthResult, String> {
+    let clean_client_id = client_id.trim().to_string();
+    if clean_client_id.len() < 16
+        || !clean_client_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(
+            "Enter a valid Spotify App Client ID from developer.spotify.com/dashboard first."
+                .to_string(),
+        );
+    }
+
+    let server = tiny_http::Server::http("127.0.0.1:43822").map_err(|e| {
+        format!("Could not bind local Spotify callback port 43822 ({e}). Close any pending sign-in window and try again.")
+    })?;
+
+    // Cryptographically strong PKCE verifier (48 random bytes -> 64 base64url chars) + CSRF state
+    let mut verifier_raw = [0u8; 48];
+    fill_os_random_bytes(&mut verifier_raw);
+    let code_verifier = base64url_no_pad(&verifier_raw);
+    let code_challenge = base64url_no_pad(&sha256_bytes(code_verifier.as_bytes()));
+
+    let mut state_raw = [0u8; 24];
+    fill_os_random_bytes(&mut state_raw);
+    let csrf_state = format!("freq_sp_{}", hex_encode(&state_raw));
+
+    // Minimal least-privilege Spotify scopes; email is strictly opt-in via explicit consent.
+    let base_scopes = "user-read-private playlist-read-private playlist-read-collaborative user-library-read user-read-recently-played";
+    let scope = if include_email {
+        format!("{base_scopes} user-read-email")
+    } else {
+        base_scopes.to_string()
+    };
+
+    let auth_url = format!(
+        "https://accounts.spotify.com/authorize?response_type=code&client_id={}&scope={}&redirect_uri={}&code_challenge_method=S256&code_challenge={}&state={}&show_dialog=true",
+        urlencoding::encode(&clean_client_id),
+        urlencoding::encode(&scope),
+        urlencoding::encode(SPOTIFY_LOOPBACK_REDIRECT_URI),
+        urlencoding::encode(&code_challenge),
+        urlencoding::encode(&csrf_state),
+    );
+
+    open_external_url(&auth_url)?;
+
+    let mut connected_tokens: Option<(String, String, u64)> = None;
+    let mut exchange_error: Option<String> = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            exchange_error = Some("Spotify sign-in timed out after 3 minutes.".to_string());
+            break;
+        }
+        let req = match server.recv_timeout(remaining) {
+            Ok(Some(r)) => r,
+            Ok(None) => {
+                exchange_error = Some("Spotify sign-in timed out.".to_string());
+                break;
+            }
+            Err(_) => {
+                exchange_error = Some("Spotify local callback server interrupted.".to_string());
+                break;
+            }
+        };
+
+        let url_str = req.url().to_string();
+        if !url_str.starts_with("/callback") {
+            let _ = req.respond(tiny_http::Response::from_string("FREQ Spotify OAuth listener").with_status_code(404));
+            continue;
+        }
+
+        let returned_err = extract_query_param(&url_str, "error");
+        let returned_state = extract_query_param(&url_str, "state");
+        let auth_code = if returned_err.is_none()
+            && returned_state.as_deref() == Some(csrf_state.as_str())
+        {
+            extract_query_param(&url_str, "code")
+        } else {
+            None
+        };
+
+        if let Some(err_code) = returned_err {
+            exchange_error = Some(format!("Spotify authorization declined: {err_code}"));
+        } else if returned_state.as_deref() != Some(csrf_state.as_str()) {
+            exchange_error = Some("Spotify OAuth state mismatch — sign-in aborted for security.".to_string());
+        } else if let Some(code) = auth_code {
+            let agent = http_agent();
+            match agent
+                .post("https://accounts.spotify.com/api/token")
+                .send_form(&[
+                    ("grant_type", "authorization_code"),
+                    ("code", code.as_str()),
+                    ("redirect_uri", SPOTIFY_LOOPBACK_REDIRECT_URI),
+                    ("client_id", clean_client_id.as_str()),
+                    ("code_verifier", code_verifier.as_str()),
+                ])
+                .map_err(|e| format_ureq_err("Spotify token endpoint error", e))
+                .and_then(|resp| {
+                    resp.into_json::<SpotifyTokenResponse>()
+                        .map_err(|e| format!("Invalid Spotify token JSON: {e}"))
+                }) {
+                Ok(parsed) if !parsed.access_token.trim().is_empty() => {
+                    connected_tokens = Some((
+                        parsed.access_token,
+                        parsed.refresh_token.unwrap_or_default(),
+                        parsed.expires_in.unwrap_or(3600),
+                    ));
+                }
+                Ok(_) => {
+                    exchange_error = Some("Spotify returned an empty access token.".to_string());
+                }
+                Err(err) => {
+                    exchange_error = Some(err);
+                }
+            }
+        } else {
+            exchange_error = Some("Spotify did not return an authorization code.".to_string());
+        }
+
+        let body = if connected_tokens.is_some() {
+            "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Spotify Connected</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(29,185,84,0.35)'><div style='width:48px;height:48px;margin:0 auto 14px;border-radius:12px;background:#1db954;color:#052e16;display:grid;place-items:center;font-weight:900;font-size:22px'>✓</div><h2 style='margin:0 0 8px;font-size:20px'>Spotify Account Connected</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Your Spotify OAuth PKCE session is saved locally in FREQ. You can close this browser tab and return to FREQ.</p></div></body></html>"
+        } else {
+            "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Spotify Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(239,68,68,0.35)'><h2 style='margin:0 0 8px;font-size:20px'>Spotify Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Spotify was not connected. Check that <code>http://127.0.0.1:43822/callback</code> is registered in your Spotify Developer App and try again from FREQ.</p></div></body></html>"
+        };
+        let resp = tiny_http::Response::from_string(body).with_header(
+            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+                .unwrap(),
+        );
+        let _ = req.respond(resp);
+        break;
+    }
+
+    let (access_token, refresh_token, expires_in) = match connected_tokens {
+        Some(t) => t,
+        None => {
+            return Err(exchange_error
+                .unwrap_or_else(|| "Spotify sign-in did not complete.".to_string()));
+        }
+    };
+
+    let summary = fetch_spotify_profile_and_counts(&access_token)?;
+    Ok(SpotifyAuthResult {
+        access_token,
+        refresh_token,
+        expires_in,
+        summary,
+    })
+}
+
 
 

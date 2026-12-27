@@ -126,12 +126,42 @@ impl Default for YouTubeAuthState {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SpotifyAuthState {
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: String,
+    #[serde(default)]
+    pub expires_at_unix: u64,
+    #[serde(default)]
+    pub connected_account: String,
+    #[serde(default)]
+    pub spotify_user_id: String,
+    #[serde(default)]
+    pub connected_email: String,
+    #[serde(default)]
+    pub email_scope_consented: bool,
+    #[serde(default)]
+    pub product: String,
+    #[serde(default)]
+    pub playlists_count: usize,
+    #[serde(default)]
+    pub saved_tracks_count: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaylistFolder {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub playlist_ids: Vec<String>,
+}
+
+fn default_scrobble_duration() -> u32 {
+    210
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,6 +176,8 @@ pub struct ScrobbleEntry {
     pub video_id: String,
     #[serde(default)]
     pub thumbnail_url: String,
+    #[serde(default = "default_scrobble_duration")]
+    pub duration_sec: u32,
 }
 
 fn default_true() -> bool {
@@ -255,6 +287,8 @@ pub struct FreqProfileStore {
     #[serde(default)]
     pub github_token: String,
     pub yt_auth: YouTubeAuthState,
+    #[serde(default)]
+    pub spotify_auth: SpotifyAuthState,
     pub scrobbles: Vec<ScrobbleEntry>,
     pub artist_counts: HashMap<String, u64>,
     pub genre_counts: HashMap<String, u64>,
@@ -313,6 +347,7 @@ impl Default for FreqProfileStore {
             remember_platform: false,
             github_token: String::new(),
             yt_auth: YouTubeAuthState::default(),
+            spotify_auth: SpotifyAuthState::default(),
             scrobbles: Vec::new(),
             artist_counts: HashMap::new(),
             genre_counts: HashMap::new(),
@@ -463,6 +498,7 @@ impl FreqProfileStore {
         genres: Vec<String>,
         video_id: String,
         thumbnail_url: String,
+        duration_sec: u32,
     ) -> Result<(), String> {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -470,6 +506,11 @@ impl FreqProfileStore {
             .unwrap_or(0);
 
         let clean_genres = Self::sanitize_genres(genres);
+        let safe_duration = if (20..=7200).contains(&duration_sec) {
+            duration_sec
+        } else {
+            default_scrobble_duration()
+        };
 
         if !artist.trim().is_empty() {
             *self.artist_counts.entry(artist.trim().to_string()).or_insert(0) += 1;
@@ -487,6 +528,7 @@ impl FreqProfileStore {
             timestamp,
             video_id,
             thumbnail_url,
+            duration_sec: safe_duration,
         });
 
         self.save()

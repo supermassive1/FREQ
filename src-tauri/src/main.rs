@@ -22,6 +22,8 @@ use api::{
     now_unix_secs, open_folder_in_file_manager, open_mailto_url, rate_youtube_video,
     resolve_track_artist, resolve_video_id_recursive, fetch_local_weather,
     fetch_vibe_radio_tracks, fetch_vibe_radio_tracks_with_peers, run_oauth_loopback_flow,
+    fetch_spotify_profile_and_counts, refresh_spotify_access_token, run_spotify_oauth_pkce_flow,
+    SPOTIFY_LOOPBACK_REDIRECT_URI,
     search_music_ranked_zero_quota, upgrade_artwork_url, FreshRelease, LocalWeather,
     SubscribedArtist, YouTubePlaylistSummary,
 };
@@ -197,6 +199,7 @@ fn build_release_notes_payload(last_seen: &str, current: &str) -> ReleaseNotesPa
 #[derive(Clone, Serialize)]
 pub struct AppSnapshot {
     pub version: String,
+    pub active_platform: Platform,
     pub signed_in: bool,
     pub yt_session_connected: bool,
     pub connected_account: String,
@@ -204,6 +207,16 @@ pub struct AppSnapshot {
     pub account_handle: String,
     pub connected_email: String,
     pub email_scope_consented: bool,
+    pub spotify_signed_in: bool,
+    pub spotify_account: String,
+    pub spotify_user_id: String,
+    pub spotify_product: String,
+    pub spotify_email: String,
+    pub spotify_email_consented: bool,
+    pub spotify_client_id: String,
+    pub spotify_playlists_count: usize,
+    pub spotify_saved_tracks_count: usize,
+    pub spotify_redirect_uri: String,
     pub onboarding_dismissed: bool,
     pub status: String,
     pub tracks: Vec<TrackItem>,
@@ -268,6 +281,7 @@ pub struct SettingsPatch {
 struct BackendState {
     store: FreqProfileStore,
     player: YouTubePlayerBridge,
+    active_platform: Platform,
     tracks: Vec<TrackItem>,
     playlists: Vec<YouTubePlaylistSummary>,
     liked_tracks: Vec<TrackItem>,
@@ -362,6 +376,11 @@ fn sample_catalog() -> Vec<TrackItem> {
 impl BackendState {
     fn is_signed_in(&self) -> bool {
         !self.store.yt_auth.access_token.is_empty() || !self.store.yt_auth.refresh_token.is_empty()
+    }
+
+    fn is_spotify_signed_in(&self) -> bool {
+        !self.store.spotify_auth.access_token.is_empty()
+            || !self.store.spotify_auth.refresh_token.is_empty()
     }
 
     fn current_track(&self) -> TrackItem {
@@ -1363,6 +1382,7 @@ impl BackendState {
             .collect();
         AppSnapshot {
             version: env!("CARGO_PKG_VERSION").to_string(),
+            active_platform: self.active_platform,
             signed_in: self.is_signed_in(),
             yt_session_connected: self.store.yt_auth.yt_session_connected,
             connected_account: self.store.yt_auth.connected_account.clone(),
@@ -1370,6 +1390,16 @@ impl BackendState {
             account_handle: self.store.yt_auth.account_handle.clone(),
             connected_email: self.store.yt_auth.connected_email.clone(),
             email_scope_consented: self.store.yt_auth.email_scope_consented,
+            spotify_signed_in: self.is_spotify_signed_in(),
+            spotify_account: self.store.spotify_auth.connected_account.clone(),
+            spotify_user_id: self.store.spotify_auth.spotify_user_id.clone(),
+            spotify_product: self.store.spotify_auth.product.clone(),
+            spotify_email: self.store.spotify_auth.connected_email.clone(),
+            spotify_email_consented: self.store.spotify_auth.email_scope_consented,
+            spotify_client_id: self.store.spotify_auth.client_id.clone(),
+            spotify_playlists_count: self.store.spotify_auth.playlists_count,
+            spotify_saved_tracks_count: self.store.spotify_auth.saved_tracks_count,
+            spotify_redirect_uri: SPOTIFY_LOOPBACK_REDIRECT_URI.to_string(),
             onboarding_dismissed: self.store.onboarding_dismissed,
             status: self.status.clone(),
             tracks: self.tracks.clone(),
@@ -1857,6 +1887,188 @@ fn sign_out_google(app: AppHandle, state: State<'_, SharedState>) -> Result<(), 
         guard.selected_playlist_id = None;
         let _ = guard.store.save();
         guard.status = "Signed out of YouTube Music.".to_string();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn start_spotify_signin(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    client_id: String,
+    include_email: Option<bool>,
+) -> Result<(), String> {
+    let inc_email = include_email.unwrap_or(false);
+    let clean_cid = client_id.trim().to_string();
+    if clean_cid.len() < 16 {
+        return Err(
+            "Enter your Spotify Developer App Client ID first (see setup steps in the dialog)."
+                .to_string(),
+        );
+    }
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.spotify_auth.client_id = clean_cid.clone();
+        let _ = guard.store.save();
+        guard.status = "Opening browser for Spotify OAuth PKCE sign-in...".to_string();
+    }
+    emit_snapshot(&app, &state);
+    let shared = state.inner().clone();
+    thread::spawn(move || match run_spotify_oauth_pkce_flow(clean_cid, inc_email) {
+        Ok(auth) => {
+            let label = auth.summary.display_name.clone();
+            if let Ok(mut guard) = shared.lock() {
+                guard.store.spotify_auth.access_token = auth.access_token;
+                if !auth.refresh_token.is_empty() {
+                    guard.store.spotify_auth.refresh_token = auth.refresh_token;
+                }
+                guard.store.spotify_auth.expires_at_unix = now_unix_secs() + auth.expires_in;
+                guard.store.spotify_auth.connected_account = auth.summary.display_name.clone();
+                guard.store.spotify_auth.spotify_user_id = auth.summary.user_id.clone();
+                guard.store.spotify_auth.product = auth.summary.product.clone();
+                guard.store.spotify_auth.playlists_count = auth.summary.playlists_count;
+                guard.store.spotify_auth.saved_tracks_count = auth.summary.saved_tracks_count;
+                guard.store.spotify_auth.email_scope_consented = inc_email;
+                if inc_email {
+                    guard.store.spotify_auth.connected_email = auth.summary.email;
+                } else {
+                    guard.store.spotify_auth.connected_email.clear();
+                }
+                guard.active_platform = Platform::Spotify;
+                let _ = guard.store.save();
+                guard.status = format!("Connected Spotify ({label}) — integration in development.");
+            }
+            emit_snapshot(&app, &shared);
+            emit_toast(&app, format!("Connected Spotify as {label}"), false);
+        }
+        Err(err) => {
+            if let Ok(mut guard) = shared.lock() {
+                guard.status = format!("Spotify sign-in incomplete: {err}");
+            }
+            emit_snapshot(&app, &shared);
+            emit_toast(&app, format!("Spotify sign-in failed: {err}"), true);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn sync_spotify_library(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let (client_id, access_token, refresh_token, expires_at, inc_email) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if !guard.is_spotify_signed_in() {
+            return Err("Connect your Spotify account first.".to_string());
+        }
+        guard.status = "Refreshing Spotify profile & library counts...".to_string();
+        (
+            guard.store.spotify_auth.client_id.clone(),
+            guard.store.spotify_auth.access_token.clone(),
+            guard.store.spotify_auth.refresh_token.clone(),
+            guard.store.spotify_auth.expires_at_unix,
+            guard.store.spotify_auth.email_scope_consented,
+        )
+    };
+    emit_snapshot(&app, &state);
+    let shared = state.inner().clone();
+    thread::spawn(move || {
+        let now = now_unix_secs();
+        let mut active_token = access_token;
+        let mut updated_tokens: Option<(String, String, u64)> = None;
+
+        if (active_token.is_empty() || now + 60 >= expires_at) && !refresh_token.is_empty() {
+            match refresh_spotify_access_token(&client_id, &refresh_token) {
+                Ok((new_at, new_rt, exp)) => {
+                    active_token = new_at.clone();
+                    updated_tokens = Some((new_at, new_rt, exp));
+                }
+                Err(err) => {
+                    emit_toast(&app, format!("Spotify refresh failed: {err}"), true);
+                    return;
+                }
+            }
+        }
+
+        match fetch_spotify_profile_and_counts(&active_token) {
+            Ok(summary) => {
+                if let Ok(mut guard) = shared.lock() {
+                    if let Some((at, rt, exp)) = updated_tokens {
+                        guard.store.spotify_auth.access_token = at;
+                        guard.store.spotify_auth.refresh_token = rt;
+                        guard.store.spotify_auth.expires_at_unix = now_unix_secs() + exp;
+                    }
+                    guard.store.spotify_auth.connected_account = summary.display_name.clone();
+                    guard.store.spotify_auth.spotify_user_id = summary.user_id.clone();
+                    guard.store.spotify_auth.product = summary.product.clone();
+                    guard.store.spotify_auth.playlists_count = summary.playlists_count;
+                    guard.store.spotify_auth.saved_tracks_count = summary.saved_tracks_count;
+                    if inc_email {
+                        guard.store.spotify_auth.connected_email = summary.email.clone();
+                    }
+                    let _ = guard.store.save();
+                    guard.status = format!(
+                        "Spotify synced: {} playlists · {} saved tracks",
+                        summary.playlists_count, summary.saved_tracks_count
+                    );
+                }
+                emit_snapshot(&app, &shared);
+                emit_toast(
+                    &app,
+                    format!(
+                        "Spotify synced ({} playlists, {} liked tracks)",
+                        summary.playlists_count, summary.saved_tracks_count
+                    ),
+                    false,
+                );
+            }
+            Err(err) => {
+                emit_toast(&app, format!("Spotify sync failed: {err}"), true);
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn sign_out_spotify(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.spotify_auth.access_token.clear();
+        guard.store.spotify_auth.refresh_token.clear();
+        guard.store.spotify_auth.expires_at_unix = 0;
+        guard.store.spotify_auth.connected_account.clear();
+        guard.store.spotify_auth.spotify_user_id.clear();
+        guard.store.spotify_auth.connected_email.clear();
+        guard.store.spotify_auth.email_scope_consented = false;
+        guard.store.spotify_auth.product.clear();
+        guard.store.spotify_auth.playlists_count = 0;
+        guard.store.spotify_auth.saved_tracks_count = 0;
+        if guard.active_platform == Platform::Spotify {
+            guard.active_platform = Platform::YouTubeMusic;
+        }
+        let _ = guard.store.save();
+        guard.status = "Signed out of Spotify.".to_string();
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(&app, "Signed out of Spotify".to_string(), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_active_platform(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    platform: String,
+) -> Result<(), String> {
+    let target = match platform.trim() {
+        "Spotify" => Platform::Spotify,
+        _ => Platform::YouTubeMusic,
+    };
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.active_platform = target;
+        guard.store.default_platform = Some(target);
+        let _ = guard.store.save();
     }
     emit_snapshot(&app, &state);
     Ok(())
@@ -3704,9 +3916,11 @@ fn main() {
 
     let cached_discovered = store.cached_buffet.discovered_tracks.clone();
     let initial_pre_mute = if store.volume > 0.01 { store.volume } else { 0.75 };
+    let initial_platform = store.default_platform.unwrap_or(Platform::YouTubeMusic);
     let shared_state: SharedState = Arc::new(Mutex::new(BackendState {
         store,
         player,
+        active_platform: initial_platform,
         tracks: Vec::new(),
         playlists: Vec::new(),
         liked_tracks: Vec::new(),
@@ -3813,6 +4027,11 @@ fn main() {
                                         );
                                     }
                                     let need_genre_lookup = resolved_genres.is_empty();
+                                    let scrobble_dur = if duration > 20.0 {
+                                        duration.round() as u32
+                                    } else {
+                                        t.duration_sec
+                                    };
                                     let _ = guard.store.record_play(
                                         Platform::YouTubeMusic,
                                         t.title.clone(),
@@ -3821,6 +4040,7 @@ fn main() {
                                         resolved_genres,
                                         t.video_id.clone(),
                                         thumb,
+                                        scrobble_dur,
                                     );
                                     should_scrobble = Some((t.title, need_genre_lookup));
                                 }
@@ -3971,6 +4191,10 @@ fn main() {
             bootstrap_profile,
             start_google_signin,
             sign_out_google,
+            start_spotify_signin,
+            sync_spotify_library,
+            sign_out_spotify,
+            set_active_platform,
             open_session_login,
             close_session_login,
             select_track,

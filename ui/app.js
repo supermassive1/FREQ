@@ -13,6 +13,8 @@
   let activeTab = "home";
   let selectedMood = "All";
   let statsInterval = "week";
+  let statsHoursMode = "timeOfDay";
+  let showSpotifyEmailPlain = false;
   let stageOpen = false;
   let stageDrawer = null; // "options" | "history" | "upnext" | null
   let launcherOpen = false;
@@ -810,15 +812,21 @@
           ? `Signed in as ${getPreferredUserName() || "YouTube Account"} — Click to launch`
           : "Sign in with Google OAuth & YouTube Premium audio session",
         accent: "#ff0033",
-        active: true,
+        status: "active",
+        badgeText: state.signed_in ? "Ready" : "Active",
+        badgeClass: "live",
         icon: `<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><polygon points="9,6 19,12 9,18"/></svg>`
       },
       {
         id: "Spotify",
         name: "Spotify",
-        desc: "Web API library sync & native Connect playback",
+        desc: state.spotify_signed_in
+          ? `Connected as ${state.spotify_account || "Spotify User"} (${state.spotify_playlists_count || 0} playlists) — Click to manage or continue`
+          : "OAuth PKCE account sign-in & library sync — Click to log in",
         accent: "#1db954",
-        active: false,
+        status: "dev",
+        badgeText: state.spotify_signed_in ? "Connected · Dev" : "In Development",
+        badgeClass: state.spotify_signed_in ? "live" : "dev",
         icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/><path d="M6.5 13.5c3.5-1.1 8.2-.9 11.5.8"/><path d="M8 17.2c2.6-.7 6.1-.6 8.5.6"/></svg>`
       },
       {
@@ -826,7 +834,9 @@
         name: "Apple Music",
         desc: "MusicKit library sync, playlists & lossless audio",
         accent: "#fa243c",
-        active: false,
+        status: "soon",
+        badgeText: "Coming Soon",
+        badgeClass: "soon",
         icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>`
       },
       {
@@ -834,30 +844,40 @@
         name: "Amazon Music",
         desc: "Amazon Music HD catalog & personal library",
         accent: "#00a8e1",
-        active: false,
+        status: "soon",
+        badgeText: "Coming Soon",
+        badgeClass: "soon",
         icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 16c4.5 3 11.5 3 16 0"/><path d="M17 14.5l3 1.5-1.5 3"/><path d="M9 12V7l6-1.5V11"/></svg>`
       }
     ];
 
     const grid = $("launcher-grid");
-    grid.innerHTML = platforms.map((p) => `
-      <button class="platform-card ${p.active ? "active-platform" : "coming-soon"}" style="--plat-accent:${p.accent}" data-launch-plat="${p.id}">
+    grid.innerHTML = platforms.map((p) => {
+      const cardCls = p.status === "active"
+        ? "active-platform"
+        : p.status === "dev"
+          ? "in-dev-platform"
+          : "coming-soon";
+      return `
+      <button class="platform-card ${cardCls}" style="--plat-accent:${p.accent}" data-launch-plat="${p.id}">
         <div class="platform-icon">${p.icon}</div>
         <div class="platform-body">
           <div class="platform-name">
             <span>${esc(p.name)}</span>
-            <span class="platform-badge ${p.active ? "live" : "soon"}">${p.active ? (state.signed_in ? "Ready" : "Active") : "Coming Soon"}</span>
+            <span class="platform-badge ${p.badgeClass}">${esc(p.badgeText)}</span>
           </div>
           <div class="platform-desc">${esc(p.desc)}</div>
         </div>
       </button>
-    `).join("");
+    `;
+    }).join("");
 
     grid.querySelectorAll("[data-launch-plat]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const pid = btn.dataset.launchPlat;
         const remember = !!$("chk-remember-platform")?.checked;
         if (pid === "YouTubeMusic") {
+          invoke("set_active_platform", { platform: "YouTubeMusic" }).catch(() => {});
           if (!state.playlist_import_onboarding_done) {
             launcherStep = "import";
             invoke("update_settings", { patch: { remember_platform: remember } });
@@ -871,6 +891,10 @@
           } else {
             openAccountModal();
           }
+        } else if (pid === "Spotify") {
+          invoke("update_settings", { patch: { remember_platform: remember } });
+          invoke("set_active_platform", { platform: "Spotify" }).catch(() => {});
+          openSpotifyModal({ fromLauncher: true });
         } else {
           showToast(`${pid.replace(/([A-Z])/g, " $1").trim()} integration is coming soon!`, false);
         }
@@ -2547,34 +2571,158 @@
     });
   }
 
+  function formatListeningHoursShort(sec) {
+    const totalSec = Math.max(0, Math.round(sec || 0));
+    if (totalSec < 60) return `${totalSec}s`;
+    const mins = totalSec / 60;
+    if (mins < 60) return `${Math.round(mins)}m`;
+    const hrs = mins / 60;
+    return hrs >= 100 ? `${Math.round(hrs)}h` : `${hrs.toFixed(1)}h`;
+  }
+
+  function formatListeningHoursHero(sec) {
+    const totalSec = Math.max(0, Math.round(sec || 0));
+    if (totalSec === 0) return { num: "0.0", unit: "hrs" };
+    const mins = totalSec / 60;
+    if (mins < 60) return { num: String(Math.round(mins)), unit: "min" };
+    const hrs = mins / 60;
+    return { num: hrs >= 100 ? String(Math.round(hrs)) : hrs.toFixed(1), unit: "hrs" };
+  }
+
   function renderStats() {
     const main = $("main-view");
     const now = Math.floor(Date.now() / 1000);
     const windows = { day: 86400, week: 7 * 86400, month: 30 * 86400, all: 0 };
+    const windowLabels = { day: "Last 24 Hours", week: "Last 7 Days", month: "Last 30 Days", all: "All Time" };
     const cutoff = windows[statsInterval] ? now - windows[statsInterval] : 0;
-    const filtered = state.scrobbles.filter((s) => s.timestamp >= cutoff);
+    const filtered = (state.scrobbles || []).filter((s) => s.timestamp >= cutoff);
 
     const songMap = new Map();
     const artistMap = new Map();
     const genreMap = new Map();
+    const genreSecMap = new Map();
+    const hourlySec = new Array(24).fill(0);
+    const hourlyPlays = new Array(24).fill(0);
+    const daySet = new Set();
+
+    const todBuckets = [
+      { id: "morning", label: "Morning", hint: "5:00 AM – 12:00 PM", sec: 0, plays: 0, color: "#38bdf8" },
+      { id: "afternoon", label: "Afternoon", hint: "12:00 PM – 5:00 PM", sec: 0, plays: 0, color: "#f59e0b" },
+      { id: "evening", label: "Evening", hint: "5:00 PM – 10:00 PM", sec: 0, plays: 0, color: "#ff3b5c" },
+      { id: "latenight", label: "Late Night", hint: "10:00 PM – 5:00 AM", sec: 0, plays: 0, color: "#a855f7" },
+    ];
+
+    let totalListenedSec = 0;
+
     for (const s of filtered) {
+      const dur = (Number(s.duration_sec) >= 20 && Number(s.duration_sec) <= 7200) ? Number(s.duration_sec) : 210;
+      totalListenedSec += dur;
+
+      const dt = new Date((s.timestamp || now) * 1000);
+      const hr = dt.getHours();
+      hourlySec[hr] += dur;
+      hourlyPlays[hr] += 1;
+      daySet.add(`${dt.getFullYear()}-${dt.getMonth()}-${dt.getDate()}`);
+
+      if (hr >= 5 && hr < 12) {
+        todBuckets[0].sec += dur; todBuckets[0].plays += 1;
+      } else if (hr >= 12 && hr < 17) {
+        todBuckets[1].sec += dur; todBuckets[1].plays += 1;
+      } else if (hr >= 17 && hr < 22) {
+        todBuckets[2].sec += dur; todBuckets[2].plays += 1;
+      } else {
+        todBuckets[3].sec += dur; todBuckets[3].plays += 1;
+      }
+
       const sk = `${s.title}|||${s.artist}`;
       const se = songMap.get(sk) || { title: s.title, artist: s.artist, thumb: s.thumbnail_url, count: 0 };
       se.count++;
       songMap.set(sk, se);
       if (s.artist) artistMap.set(s.artist, (artistMap.get(s.artist) || 0) + 1);
-      for (const g of s.genres || []) {
-        const clean = String(g || "").trim();
-        if (!clean || isGarbageGenre(clean)) continue;
+
+      const cleanGenres = (s.genres || [])
+        .map((g) => String(g || "").trim())
+        .filter((g) => g && !isGarbageGenre(g));
+      for (const clean of cleanGenres) {
         const k = clean.toLowerCase();
         const prev = genreMap.get(k) || { label: clean, count: 0 };
         prev.count++;
         genreMap.set(k, prev);
       }
+      const primaryGenre = cleanGenres[0] || "Unclassified";
+      const pk = primaryGenre.toLowerCase();
+      const prevGSec = genreSecMap.get(pk) || { label: primaryGenre, sec: 0, plays: 0 };
+      prevGSec.sec += dur;
+      prevGSec.plays += 1;
+      genreSecMap.set(pk, prevGSec);
     }
+
     const topSongs = [...songMap.values()].sort((a, b) => b.count - a.count).slice(0, 10);
     const topArtists = [...artistMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
     const topGenres = [...genreMap.values()].sort((a, b) => b.count - a.count).slice(0, 10);
+
+    // Build Listening Hours donut segments based on statsHoursMode ("timeOfDay" | "genre")
+    const GENRE_PALETTE = ["#ff3b5c", "#38bdf8", "#a855f7", "#10b981", "#f59e0b", "#64748b"];
+    let rawSegments = [];
+    if (statsHoursMode === "genre") {
+      const sortedG = [...genreSecMap.values()].sort((a, b) => b.sec - a.sec);
+      const top5 = sortedG.slice(0, 5);
+      const rest = sortedG.slice(5);
+      rawSegments = top5.map((g, i) => ({
+        id: `genre-${i}`,
+        label: g.label,
+        hint: `${g.plays} ${g.plays === 1 ? "play" : "plays"}`,
+        sec: g.sec,
+        plays: g.plays,
+        color: GENRE_PALETTE[i % GENRE_PALETTE.length],
+        genreClick: g.label !== "Unclassified" ? g.label : ""
+      }));
+      if (rest.length > 0) {
+        const otherSec = rest.reduce((acc, r) => acc + r.sec, 0);
+        const otherPlays = rest.reduce((acc, r) => acc + r.plays, 0);
+        rawSegments.push({
+          id: "genre-other",
+          label: `Other (${rest.length})`,
+          hint: `${otherPlays} ${otherPlays === 1 ? "play" : "plays"}`,
+          sec: otherSec,
+          plays: otherPlays,
+          color: GENRE_PALETTE[5],
+          genreClick: ""
+        });
+      }
+    } else {
+      rawSegments = todBuckets.filter((b) => b.sec > 0);
+    }
+
+    const activeSegments = rawSegments.map((seg) => ({
+      ...seg,
+      pct: totalListenedSec > 0 ? Math.round((seg.sec / totalListenedSec) * 100) : 0
+    }));
+
+    // SVG Ring math (radius 86 -> circumference 540.354)
+    const RING_R = 86;
+    const RING_C = 2 * Math.PI * RING_R;
+    const GAP_PX = activeSegments.length > 1 ? 3.5 : 0;
+    let runningOffset = 0;
+    const svgArcs = activeSegments.map((seg) => {
+      const frac = totalListenedSec > 0 ? seg.sec / totalListenedSec : 0;
+      const rawLen = frac * RING_C;
+      const dashLen = Math.max(2, rawLen - GAP_PX);
+      const offset = -runningOffset;
+      runningOffset += rawLen;
+      return { ...seg, dashLen, offset };
+    });
+
+    const heroTotal = formatListeningHoursHero(totalListenedSec);
+    const avgTrackSec = filtered.length > 0 ? Math.round(totalListenedSec / filtered.length) : 0;
+    const peakTod = [...todBuckets].sort((a, b) => b.sec - a.sec)[0];
+    const activeDays = Math.max(1, daySet.size);
+    const avgPerDaySec = totalListenedSec / activeDays;
+    const maxHourSec = Math.max(1, ...hourlySec);
+    const formatHourLabel = (h) => {
+      const h12 = h % 12 === 0 ? 12 : h % 12;
+      return `${h12}:00 ${h < 12 ? "AM" : "PM"}`;
+    };
 
     const achMetrics = computeAchievementMetrics();
     const unlockedMap = getMergedUnlockedAchievements();
@@ -2592,7 +2740,124 @@
           ).join("")}
         </div>
       </div>
-      <p style="color:var(--text-muted);margin-bottom:18px">${filtered.length} plays • ${songMap.size} unique songs • ${artistMap.size} artists</p>
+      <p style="color:var(--text-muted);margin-bottom:18px;font-variant-numeric:tabular-nums">${filtered.length} plays • ${formatListeningHoursShort(totalListenedSec)} listened • ${songMap.size} unique songs • ${artistMap.size} artists</p>
+
+      <section class="lh-panel" aria-label="Listening Hours Breakdown">
+        <div class="lh-header">
+          <div>
+            <div class="shelf-kicker">LISTENING HOURS</div>
+            <div class="lh-title-row">
+              <h2 class="lh-title">Time Breakdown</h2>
+              <span class="lh-scope-note">${esc(windowLabels[statsInterval] || "All Time")}</span>
+            </div>
+          </div>
+          <div class="lh-mode-switch" role="tablist" aria-label="Breakdown Dimension">
+            <button type="button" class="lh-mode-btn ${statsHoursMode === "timeOfDay" ? "active" : ""}" data-lh-mode="timeOfDay" role="tab" aria-selected="${statsHoursMode === "timeOfDay"}">Time of Day</button>
+            <button type="button" class="lh-mode-btn ${statsHoursMode === "genre" ? "active" : ""}" data-lh-mode="genre" role="tab" aria-selected="${statsHoursMode === "genre"}">By Genre</button>
+          </div>
+        </div>
+
+        ${filtered.length > 0 ? `
+          <div class="lh-body">
+            <div class="lh-donut-stage" id="lh-donut-stage">
+              <svg class="lh-donut-svg" viewBox="0 0 224 224" role="img" aria-label="Listening hours ring chart">
+                <circle class="lh-donut-track" cx="112" cy="112" r="${RING_R}" />
+                ${svgArcs.map((arc) => `
+                  <circle
+                    class="lh-donut-arc"
+                    cx="112" cy="112" r="${RING_R}"
+                    stroke="${arc.color}"
+                    stroke-dasharray="${arc.dashLen.toFixed(2)} ${(RING_C - arc.dashLen).toFixed(2)}"
+                    stroke-dashoffset="${arc.offset.toFixed(2)}"
+                    data-lh-seg="${esc(arc.id)}"
+                    data-lh-label="${esc(arc.label)}"
+                    data-lh-val="${esc(formatListeningHoursShort(arc.sec))}"
+                    data-lh-sub="${esc(`${arc.pct}% · ${arc.plays} ${arc.plays === 1 ? "play" : "plays"}`)}"
+                    data-lh-genre="${esc(arc.genreClick || "")}"
+                  />
+                `).join("")}
+              </svg>
+              <div class="lh-donut-center" id="lh-donut-center"
+                data-default-kicker="Total Listened"
+                data-default-val="${esc(`${heroTotal.num} ${heroTotal.unit}`)}"
+                data-default-sub="${esc(`${filtered.length} plays · ${fmtTime(avgTrackSec)} avg`)}">
+                <div class="lh-center-kicker" id="lh-center-kicker">Total Listened</div>
+                <div class="lh-center-value" id="lh-center-value">${esc(heroTotal.num)} <span style="font-size:15px;font-weight:600;color:var(--text-muted)">${esc(heroTotal.unit)}</span></div>
+                <div class="lh-center-sub" id="lh-center-sub">${filtered.length} plays · ${fmtTime(avgTrackSec)} avg</div>
+              </div>
+            </div>
+
+            <div class="lh-right-col">
+              <div class="lh-kpi-strip">
+                <div class="lh-kpi-cell">
+                  <div class="lh-kpi-label">Peak Window</div>
+                  <div class="lh-kpi-val">${esc(peakTod && peakTod.sec > 0 ? peakTod.label : "—")}</div>
+                </div>
+                <div class="lh-kpi-cell">
+                  <div class="lh-kpi-label">Active Day Avg</div>
+                  <div class="lh-kpi-val">${esc(formatListeningHoursShort(avgPerDaySec))} / day</div>
+                </div>
+                <div class="lh-kpi-cell">
+                  <div class="lh-kpi-label">Top Genre</div>
+                  <div class="lh-kpi-val">${esc(topGenres[0]?.label || "Scanning...")}</div>
+                </div>
+              </div>
+
+              <div class="lh-breakdown-list">
+                ${activeSegments.map((seg) => `
+                  <div class="lh-row" style="--seg-color:${seg.color}"
+                    data-lh-row="${esc(seg.id)}"
+                    data-lh-label="${esc(seg.label)}"
+                    data-lh-val="${esc(formatListeningHoursShort(seg.sec))}"
+                    data-lh-sub="${esc(`${seg.pct}% · ${seg.plays} ${seg.plays === 1 ? "play" : "plays"}`)}"
+                    data-lh-genre="${esc(seg.genreClick || "")}"
+                    title="${seg.genreClick ? `Click to browse ${esc(seg.genreClick)}` : `${esc(seg.label)} — ${esc(formatListeningHoursShort(seg.sec))}`}">
+                    <div class="lh-row-swatch"></div>
+                    <div class="lh-row-label-wrap">
+                      <span class="lh-row-label">${esc(seg.label)}</span>
+                      <span class="lh-row-hint">${esc(seg.hint)}</span>
+                    </div>
+                    <div class="lh-row-bar-track">
+                      <div class="lh-row-bar-fill" style="width:${Math.max(4, seg.pct)}%"></div>
+                    </div>
+                    <div class="lh-row-hrs">${esc(formatListeningHoursShort(seg.sec))}</div>
+                    <div class="lh-row-pct">${seg.pct}%</div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+
+          <div class="lh-hourly-block">
+            <div class="lh-hourly-head">
+              <span>24-Hour Listening Activity</span>
+              <span>${daySet.size} active ${daySet.size === 1 ? "day" : "days"}</span>
+            </div>
+            <div class="lh-hourly-bars">
+              ${hourlySec.map((sec, hr) => {
+                const hPct = sec > 0 ? Math.max(10, Math.round((sec / maxHourSec) * 100)) : 5;
+                const tip = sec > 0
+                  ? `${formatHourLabel(hr)} · ${formatListeningHoursShort(sec)} (${hourlyPlays[hr]} ${hourlyPlays[hr] === 1 ? "play" : "plays"})`
+                  : `${formatHourLabel(hr)} · No plays`;
+                return `<div class="lh-hour-col" title="${esc(tip)}"><div class="lh-hour-bar ${sec > 0 ? "has-data" : ""}" style="height:${hPct}%"></div></div>`;
+              }).join("")}
+            </div>
+            <div class="lh-hourly-axis">
+              <span>12 AM</span><span>6 AM</span><span>12 PM</span><span>6 PM</span><span>11 PM</span>
+            </div>
+          </div>
+        ` : `
+          <div class="lh-empty">
+            <div class="lh-empty-ring" aria-hidden="true"></div>
+            <div>
+              <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px">No listening hours recorded in this window</div>
+              <div style="font-size:12.5px;color:var(--text-muted);margin-bottom:10px">Play any song for 30+ seconds to build your time-of-day and genre duration breakdown.</div>
+              <button type="button" id="lh-empty-home-btn" class="btn-secondary" style="height:30px;font-size:12px">Explore Home</button>
+            </div>
+          </div>
+        `}
+      </section>
+
       <div class="stats-grid">
         <div class="panel-box">
           <h3 style="margin-bottom:10px">Top Songs</h3>
@@ -2686,6 +2951,51 @@
     main.querySelectorAll("[data-int]").forEach((btn) => {
       btn.addEventListener("click", () => { statsInterval = btn.dataset.int; renderStats(); });
     });
+    main.querySelectorAll("[data-lh-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => { statsHoursMode = btn.dataset.lhMode; renderStats(); });
+    });
+    $("lh-empty-home-btn")?.addEventListener("click", () => setTab("home"));
+
+    // Interactive Donut + Breakdown hover synchronization
+    const donutStage = $("lh-donut-stage");
+    const centerEl = $("lh-donut-center");
+    const centerKicker = $("lh-center-kicker");
+    const centerVal = $("lh-center-value");
+    const centerSub = $("lh-center-sub");
+    const resetDonutFocus = () => {
+      if (!donutStage || !centerEl) return;
+      donutStage.classList.remove("has-active");
+      main.querySelectorAll(".lh-donut-arc.is-active, .lh-row.is-active").forEach((n) => n.classList.remove("is-active"));
+      if (centerKicker) centerKicker.textContent = centerEl.dataset.defaultKicker || "Total Listened";
+      if (centerVal) {
+        centerVal.innerHTML = `${esc(heroTotal.num)} <span style="font-size:15px;font-weight:600;color:var(--text-muted)">${esc(heroTotal.unit)}</span>`;
+      }
+      if (centerSub) centerSub.textContent = centerEl.dataset.defaultSub || "";
+    };
+    const focusDonutSegment = (segId, label, val, sub) => {
+      if (!donutStage) return;
+      donutStage.classList.add("has-active");
+      main.querySelectorAll(".lh-donut-arc").forEach((n) => n.classList.toggle("is-active", n.dataset.lhSeg === segId));
+      main.querySelectorAll(".lh-row").forEach((n) => n.classList.toggle("is-active", n.dataset.lhRow === segId));
+      if (centerKicker) centerKicker.textContent = label || "Segment";
+      if (centerVal) centerVal.textContent = val || "0m";
+      if (centerSub) centerSub.textContent = sub || "";
+    };
+    main.querySelectorAll("[data-lh-seg]").forEach((arc) => {
+      arc.addEventListener("mouseenter", () => focusDonutSegment(arc.dataset.lhSeg, arc.dataset.lhLabel, arc.dataset.lhVal, arc.dataset.lhSub));
+      arc.addEventListener("mouseleave", resetDonutFocus);
+      arc.addEventListener("click", () => {
+        if (arc.dataset.lhGenre) openGenreView(arc.dataset.lhGenre, `${arc.dataset.lhGenre} music mix official audio`, "stats", "LISTENING HOURS", "genre");
+      });
+    });
+    main.querySelectorAll("[data-lh-row]").forEach((row) => {
+      row.addEventListener("mouseenter", () => focusDonutSegment(row.dataset.lhRow, row.dataset.lhLabel, row.dataset.lhVal, row.dataset.lhSub));
+      row.addEventListener("mouseleave", resetDonutFocus);
+      row.addEventListener("click", () => {
+        if (row.dataset.lhGenre) openGenreView(row.dataset.lhGenre, `${row.dataset.lhGenre} music mix official audio`, "stats", "LISTENING HOURS", "genre");
+      });
+    });
+
     main.querySelectorAll("[data-q]").forEach((el) => {
       el.addEventListener("click", () => invoke("search_and_play", { query: el.dataset.q, label: el.dataset.label }));
     });
@@ -2888,6 +3198,22 @@
 
             <div class="panel-box">
               <div class="settings-section-head">
+                <h3>Spotify Integration</h3>
+                <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected · Dev" : "In Development"}</span>
+              </div>
+              <p class="settings-desc">
+                ${state.spotify_signed_in
+                  ? `Signed in as ${esc(state.spotify_account || "Spotify User")} (${state.spotify_playlists_count || 0} playlists · ${state.spotify_saved_tracks_count || 0} saved tracks). Direct Spotify playback is actively in development.`
+                  : "Connect your Spotify account using OAuth 2.0 PKCE (no client secret required) as we build native Spotify library and playback support."}
+              </p>
+              <div class="settings-actions">
+                <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Connect Spotify Account"}</button>
+                ${state.spotify_signed_in ? `<button id="settings-sync-spotify" class="btn-secondary">Sync Spotify Counts</button>` : ""}
+              </div>
+            </div>
+
+            <div class="panel-box">
+              <div class="settings-section-head">
                 <h3>Playlist Import &amp; Transfer</h3>
               </div>
               <p class="settings-desc">
@@ -3067,6 +3393,8 @@
       }
     });
     $("settings-open-account")?.addEventListener("click", () => openAccountModal());
+    $("settings-open-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
+    $("settings-sync-spotify")?.addEventListener("click", () => invoke("sync_spotify_library").catch((e) => showToast(String(e), true)));
     $("settings-import-csv")?.addEventListener("click", () => openPlaylistImportModal("Csv"));
     $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
     $("settings-import-apple")?.addEventListener("click", () => openPlaylistImportModal("AppleMusic"));
@@ -3888,6 +4216,19 @@
         </div>
       </div>
 
+      <div class="modal-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong>3. Spotify Account (In Development)</strong>
+          <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
+        </div>
+        <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">${state.spotify_signed_in
+          ? `Connected as ${esc(state.spotify_account || "Spotify User")} · ${state.spotify_playlists_count || 0} playlists, ${state.spotify_saved_tracks_count || 0} saved tracks.`
+          : "Sign in with Spotify via OAuth 2.0 PKCE (public desktop client — no client secret stored)."}</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button id="m-open-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
+        </div>
+      </div>
+
       <div style="display:flex;justify-content:flex-end;margin-top:16px">
         <button id="m-close" class="btn-secondary">Done</button>
       </div>
@@ -3901,10 +4242,172 @@
     $("m-signout")?.addEventListener("click", () => invoke("sign_out_google"));
     $("m-sess").onclick = () => invoke("open_session_login");
     $("m-sess-done").onclick = () => invoke("close_session_login");
+    $("m-open-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
     $("m-close").onclick = () => {
       $("modal-backdrop").classList.add("hidden");
       invoke("update_settings", { patch: { onboarding_dismissed: true } });
     };
+  }
+
+  function openSpotifyModal(opts = {}) {
+    const fromLauncher = !!opts.fromLauncher;
+    const card = $("modal-card");
+    const redirectUri = state?.spotify_redirect_uri || "http://127.0.0.1:43822/callback";
+    const spSignedIn = !!state?.spotify_signed_in;
+    const spRawEmail = (state?.spotify_email || "").trim();
+    const spEmailDisplay = !spRawEmail
+      ? (spSignedIn ? "Not requested (opt-in off)" : "—")
+      : (showSpotifyEmailPlain ? spRawEmail : maskEmailForPrivacy(spRawEmail));
+
+    card.innerHTML = `
+      <div class="sp-modal-head">
+        <div class="sp-modal-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/>
+            <path d="M6.5 13.5c3.5-1.1 8.2-.9 11.5.8"/>
+            <path d="M8 17.2c2.6-.7 6.1-.6 8.5.6"/>
+          </svg>
+        </div>
+        <div style="flex:1;min-width:0">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h2 style="font-size:18px;margin:0">Spotify Integration</h2>
+            <span class="platform-badge ${spSignedIn ? "live" : "dev"}">${spSignedIn ? "Connected · Dev" : "In Development"}</span>
+          </div>
+          <p style="font-size:12px;color:var(--text-muted);margin:2px 0 0">OAuth 2.0 PKCE desktop sign-in — tokens stay strictly local on your device.</p>
+        </div>
+      </div>
+
+      <div class="sp-dev-banner">
+        <strong>In Development:</strong> Spotify OAuth PKCE account sign-in, local token refresh, and profile/library count sync work today. Direct Spotify playlist browsing and Connect playback inside FREQ are actively being built next.
+      </div>
+
+      ${spSignedIn ? `
+        <div class="modal-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+            <strong>Connected Spotify Account</strong>
+            <span style="color:var(--green);font-weight:600;font-size:12px">Active Session</span>
+          </div>
+          <div class="sp-acct-grid">
+            <div class="sp-acct-tile">
+              <div class="sp-acct-k">Display Name</div>
+              <div class="sp-acct-v">${esc(state.spotify_account || "Spotify User")}</div>
+            </div>
+            <div class="sp-acct-tile">
+              <div class="sp-acct-k">Plan / Tier</div>
+              <div class="sp-acct-v" style="text-transform:capitalize">${esc(state.spotify_product || "free")}</div>
+            </div>
+            <div class="sp-acct-tile">
+              <div class="sp-acct-k">Playlists Synced</div>
+              <div class="sp-acct-v">${Number(state.spotify_playlists_count || 0)}</div>
+            </div>
+            <div class="sp-acct-tile">
+              <div class="sp-acct-k">Saved Tracks</div>
+              <div class="sp-acct-v">${Number(state.spotify_saved_tracks_count || 0)}</div>
+            </div>
+          </div>
+          <div style="font-size:12px;color:var(--text-muted);display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
+            <span>Email: <strong style="color:var(--text)">${esc(spEmailDisplay)}</strong></span>
+            ${spRawEmail ? `<button type="button" id="sp-toggle-email" class="btn-secondary" style="height:26px;padding:0 10px;font-size:11px">${showSpotifyEmailPlain ? "Hide" : "Reveal"}</button>` : ""}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" id="sp-sync-now" class="btn-primary">Sync Library Counts</button>
+            ${fromLauncher ? `<button type="button" id="sp-continue-app" class="btn-spotify">Continue to FREQ</button>` : ""}
+            <button type="button" id="sp-signout" class="btn-secondary">Sign Out of Spotify</button>
+          </div>
+        </div>
+      ` : ""}
+
+      <div class="modal-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong>${spSignedIn ? "Reconnect or Update Client ID" : "Sign In with Spotify (PKCE)"}</strong>
+          <span style="font-size:11px;color:var(--text-muted)">No Client Secret needed</span>
+        </div>
+
+        <label for="sp-client-id" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">Spotify App Client ID</label>
+        <input id="sp-client-id" class="text-input" style="width:100%;margin-bottom:10px" placeholder="Paste your 32-character Spotify Client ID..." value="${esc(state?.spotify_client_id || "")}" autocomplete="off" spellcheck="false" />
+
+        <div style="font-size:11.5px;color:var(--text-muted);font-weight:600">Required Loopback Redirect URI (add in Spotify Developer Dashboard):</div>
+        <div class="sp-uri-box">
+          <span id="sp-redirect-uri-text">${esc(redirectUri)}</span>
+          <button type="button" id="sp-copy-uri" class="btn-secondary" style="height:24px;padding:0 8px;font-size:11px">Copy</button>
+        </div>
+
+        <ol class="sp-steps">
+          <li>Open <strong>developer.spotify.com/dashboard</strong> and click <strong>Create app</strong>.</li>
+          <li>Under <strong>Redirect URIs</strong>, add <code>${esc(redirectUri)}</code> and select <strong>Web API</strong>.</li>
+          <li>Copy your app's <strong>Client ID</strong> above (never paste a Client Secret).</li>
+        </ol>
+
+        <div style="font-size:11.5px;color:var(--text-muted);margin:10px 0 8px;line-height:1.45">
+          <strong>Default Scopes:</strong> <code>user-read-private</code>, <code>playlist-read-private</code>, <code>playlist-read-collaborative</code>, <code>user-library-read</code>, <code>user-read-recently-played</code>.
+        </div>
+
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:12px;cursor:pointer;line-height:1.4">
+          <input type="checkbox" id="sp-oauth-email" style="margin-top:2px" ${state?.spotify_email_consented ? "checked" : ""} />
+          <span><strong>Optional Consent — Include my Spotify email (<code>user-read-email</code>)</strong> <span style="color:var(--text-muted)">— Off by default. Stored strictly locally on this device only.</span></span>
+        </label>
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button type="button" id="sp-start-oauth" class="btn-spotify">${spSignedIn ? "Reconnect Spotify Account" : "Sign in with Spotify"}</button>
+          ${fromLauncher && !spSignedIn ? `<button type="button" id="sp-enter-anyway" class="btn-secondary">Enter FREQ Now</button>` : ""}
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;margin-top:14px">
+        <button type="button" id="sp-modal-close" class="btn-secondary">Close</button>
+      </div>
+    `;
+
+    $("modal-backdrop").classList.remove("hidden");
+
+    $("sp-copy-uri")?.addEventListener("click", () => {
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(redirectUri).then(() => showToast("Redirect URI copied!", false)).catch(() => {});
+      }
+    });
+
+    $("sp-toggle-email")?.addEventListener("click", () => {
+      showSpotifyEmailPlain = !showSpotifyEmailPlain;
+      openSpotifyModal(opts);
+    });
+
+    $("sp-sync-now")?.addEventListener("click", () => {
+      invoke("sync_spotify_library").catch((e) => showToast(String(e), true));
+    });
+
+    $("sp-signout")?.addEventListener("click", async () => {
+      await invoke("sign_out_spotify").catch((e) => showToast(String(e), true));
+      setTimeout(() => openSpotifyModal(opts), 180);
+    });
+
+    $("sp-start-oauth")?.addEventListener("click", async () => {
+      const clientId = ($("sp-client-id")?.value || "").trim();
+      const includeEmail = !!$("sp-oauth-email")?.checked;
+      if (clientId.length < 16) {
+        showToast("Paste your Spotify Developer App Client ID first.", true);
+        $("sp-client-id")?.focus();
+        return;
+      }
+      try {
+        await invoke("start_spotify_signin", { clientId, includeEmail });
+        showToast("Opening Spotify OAuth PKCE sign-in in your browser...", false);
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    const enterFreq = () => {
+      $("modal-backdrop").classList.add("hidden");
+      if (fromLauncher) {
+        closeLauncher();
+        if (state?.signed_in) invoke("bootstrap_profile");
+      }
+    };
+    $("sp-continue-app")?.addEventListener("click", enterFreq);
+    $("sp-enter-anyway")?.addEventListener("click", enterFreq);
+    $("sp-modal-close")?.addEventListener("click", () => {
+      $("modal-backdrop").classList.add("hidden");
+    });
   }
 
   function hidePlaylistContextMenu() {
@@ -4368,7 +4871,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.42")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.43")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -4378,6 +4881,34 @@
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
               <button type="button" id="help-manage-account" class="btn-primary">Manage / Reconnect Account</button>
               ${state.signed_in && !rawEmail ? `<button type="button" id="help-consent-email" class="btn-secondary">Opt In &amp; Sync Email Address</button>` : ""}
+            </div>
+          </div>
+
+          <div class="panel-box" style="margin-top:14px">
+            <div class="settings-section-head">
+              <h3>Connected Spotify Account</h3>
+              <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected · Dev" : "In Development"}</span>
+            </div>
+            <div class="acct-info-grid">
+              <div class="acct-field">
+                <div class="acct-field-label">Spotify Display Name</div>
+                <div class="acct-field-val">${state.spotify_signed_in ? esc(state.spotify_account || "Spotify User") : "Not connected"}</div>
+              </div>
+              <div class="acct-field">
+                <div class="acct-field-label">Spotify Plan</div>
+                <div class="acct-field-val" style="text-transform:capitalize">${state.spotify_signed_in ? esc(state.spotify_product || "free") : "—"}</div>
+              </div>
+              <div class="acct-field">
+                <div class="acct-field-label">Playlists &amp; Saved Tracks</div>
+                <div class="acct-field-val">${state.spotify_signed_in ? `${Number(state.spotify_playlists_count || 0)} playlists · ${Number(state.spotify_saved_tracks_count || 0)} saved` : "—"}</div>
+              </div>
+              <div class="acct-field">
+                <div class="acct-field-label">Spotify Email</div>
+                <div class="acct-field-val">${state.spotify_email ? esc(maskEmailForPrivacy(state.spotify_email)) : (state.spotify_signed_in ? "Not requested (opt-in off)" : "—")}</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+              <button type="button" id="help-manage-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify Account" : "Connect Spotify Account"}</button>
             </div>
           </div>
         ` : ""}
@@ -4462,6 +4993,7 @@
       renderHelp();
     });
     $("help-manage-account")?.addEventListener("click", () => openAccountModal());
+    $("help-manage-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
     $("help-consent-email")?.addEventListener("click", () => {
       invoke?.("start_google_signin", { readOnly: false, includeEmail: true });
     });
@@ -4491,7 +5023,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.42",
+            version: state.version || "0.4.43",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "WinterSnow",
@@ -4524,7 +5056,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.42"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.43"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };

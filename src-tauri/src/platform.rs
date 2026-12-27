@@ -4,12 +4,14 @@ use std::fmt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Platform {
     YouTubeMusic,
+    Spotify,
 }
 
 impl Platform {
     pub fn display_name(&self) -> &'static str {
         match self {
             Self::YouTubeMusic => "YouTube Music",
+            Self::Spotify => "Spotify",
         }
     }
 
@@ -17,6 +19,7 @@ impl Platform {
     pub fn web_url(&self) -> &'static str {
         match self {
             Self::YouTubeMusic => "https://music.youtube.com",
+            Self::Spotify => "https://open.spotify.com",
         }
     }
 
@@ -24,6 +27,7 @@ impl Platform {
     pub fn accent_rgb(&self) -> (u8, u8, u8) {
         match self {
             Self::YouTubeMusic => (255, 0, 51),
+            Self::Spotify => (29, 185, 84),
         }
     }
 }

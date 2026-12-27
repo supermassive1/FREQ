@@ -4,6 +4,17 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.43] — 2026-12-27
+### Listening Hours Utility Analytics & Spotify Integration (In Development)
+* **Listening Hours Analytics in Stats:**
+  * Added a modern, utility-oriented **Listening Hours** breakdown module featuring an interactive segmented SVG donut chart with live center KPI readout, tabular figures, and synchronized hover highlighting.
+  * Switch seamlessly between **Time of Day** (Morning, Afternoon, Evening, Late Night) and **By Genre** duration breakdowns, paired with an inline KPI strip (Peak Window, Active Day Avg, Top Genre) and a **24-Hour Listening Activity** bar chart.
+  * Updated local play recording to store exact track duration (`duration_sec`) on each scrobble for accurate listening time totals across `24h`, `7 Days`, `30 Days`, and `All Time` windows.
+* **Spotify Integration — In Development (Launcher Click-Through & OAuth 2.0 PKCE Login):**
+  * Updated the Startup Platform Launcher so **Spotify** now displays an **In Development** badge and supports full click-through instead of being locked as Coming Soon.
+  * Implemented real **Spotify OAuth 2.0 PKCE** desktop authentication (`http://127.0.0.1:43822/callback`) with cryptographic `S256` code challenge, single-use CSRF `state` verification, local-only token storage & refresh, and zero client secret required.
+  * Added a dedicated **Spotify Integration** dialog (accessible from the Launcher, Settings, Connect Platforms, and Help → Account Information) with copyable Redirect URI, setup steps, profile & library count sync (playlists & saved tracks), and explicit opt-in consent for `user-read-email`.
+
 ## [v0.4.42] — 2026-12-27
 ### Welcoming Personalized Homepage, Fresh Empty Startup Sessions & Multi-Source Subgenre Parsing
 * **Welcoming Homepage & Custom Display Name:**

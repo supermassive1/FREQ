@@ -12,6 +12,7 @@ pub enum ProviderId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ProviderAvailability {
     Active,
+    InDevelopment,
     ComingSoon,
 }
 
@@ -34,8 +35,8 @@ pub fn catalog_providers() -> Vec<ProviderSummary> {
         ProviderSummary {
             id: ProviderId::Spotify,
             name: "Spotify",
-            subtitle: "Web API + Native Connect SDK",
-            availability: ProviderAvailability::ComingSoon,
+            subtitle: "OAuth PKCE Account Sign-In & Library Sync (In Development)",
+            availability: ProviderAvailability::InDevelopment,
         },
         ProviderSummary {
             id: ProviderId::AppleMusic,
