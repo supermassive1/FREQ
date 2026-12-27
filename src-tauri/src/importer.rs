@@ -10,6 +10,8 @@ pub struct ImportedTrack {
     pub title: String,
     #[serde(default = "default_one")]
     pub play_count: u64,
+    #[serde(default)]
+    pub genre: String,
 }
 
 fn default_one() -> u64 {
@@ -40,11 +42,41 @@ pub struct ImportProgressEvent {
     pub total: usize,
     pub matched: usize,
     pub failed: usize,
+    pub queued_remaining: usize,
     pub message: String,
     pub playlist_title: String,
     pub playlist_id: String,
     pub done: bool,
     pub error: Option<String>,
+}
+
+pub fn prioritize_tracks(tracks: Vec<ImportedTrack>, priority_focus: &str) -> Vec<ImportedTrack> {
+    let tokens: Vec<String> = priority_focus
+        .split(',')
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return tracks;
+    }
+
+    let mut preferred: Vec<ImportedTrack> = Vec::new();
+    let mut rest: Vec<ImportedTrack> = Vec::new();
+    for tr in tracks {
+        let a = tr.artist.to_lowercase();
+        let g = tr.genre.to_lowercase();
+        let t = tr.title.to_lowercase();
+        let is_match = tokens
+            .iter()
+            .any(|tok| a.contains(tok) || g.contains(tok) || t.contains(tok));
+        if is_match {
+            preferred.push(tr);
+        } else {
+            rest.push(tr);
+        }
+    }
+    preferred.extend(rest);
+    preferred
 }
 
 fn web_agent() -> ureq::Agent {
@@ -88,12 +120,12 @@ fn aggregate_tracks_and_artists(
     for t in raw {
         let artist = decode_html_entities(t.artist.trim()).trim().to_string();
         let title = decode_html_entities(t.title.trim()).trim().to_string();
+        let genre = decode_html_entities(t.genre.trim()).trim().to_string();
         if title.is_empty() {
             continue;
         }
         let weight = t.play_count.max(1);
 
-        // Aggregate artist popularity across all raw rows (plays + playlist appearances)
         for a_name in primary_artist_names(&artist) {
             let a_key = a_name.to_lowercase();
             let entry = artist_scores
@@ -106,6 +138,9 @@ fn aggregate_tracks_and_artists(
         let t_key = format!("{}::{}", artist.to_lowercase(), title.to_lowercase());
         if let Some(existing) = track_map.get_mut(&t_key) {
             existing.play_count = existing.play_count.saturating_add(weight);
+            if existing.genre.is_empty() && !genre.is_empty() {
+                existing.genre = genre;
+            }
         } else {
             track_order.push(t_key.clone());
             track_map.insert(
@@ -114,6 +149,7 @@ fn aggregate_tracks_and_artists(
                     artist,
                     title,
                     play_count: weight,
+                    genre,
                 },
             );
         }
@@ -124,8 +160,6 @@ fn aggregate_tracks_and_artists(
         .filter_map(|k| track_map.remove(&k))
         .collect();
 
-    // If any track has play_count > 1 (either from Play Count column or multi-playlist overlap),
-    // sort highest-frequency tracks first while keeping relative order for ties.
     let has_weights = tracks.iter().any(|t| t.play_count > 1);
     if has_weights {
         tracks.sort_by(|a, b| b.play_count.cmp(&a.play_count));
@@ -145,7 +179,7 @@ fn aggregate_tracks_and_artists(
             .cmp(&a.score)
             .then_with(|| b.appearances.cmp(&a.appearances))
     });
-    top_artists.truncate(12);
+    top_artists.truncate(18);
 
     (tracks, top_artists, total_raw)
 }
@@ -174,7 +208,7 @@ fn parse_csv_line(line: &str) -> Vec<String> {
     cols
 }
 
-fn detect_csv_columns(cols: &[String]) -> Option<(usize, usize, Option<usize>)> {
+fn detect_csv_columns(cols: &[String]) -> Option<(usize, usize, Option<usize>, Option<usize>)> {
     if cols.len() < 2 {
         return None;
     }
@@ -194,7 +228,8 @@ fn detect_csv_columns(cols: &[String]) -> Option<(usize, usize, Option<usize>)> 
     let plays_idx = lower.iter().position(|c| {
         c.contains("play") || c.contains("scrobble") || c == "count" || c == "frequency"
     });
-    Some((title_idx, artist_idx, plays_idx))
+    let genre_idx = lower.iter().position(|c| c.contains("genre"));
+    Some((title_idx, artist_idx, plays_idx, genre_idx))
 }
 
 pub fn parse_raw_tracklist(raw_text: &str) -> (Vec<ImportedTrack>, Vec<ArtistWeight>, usize) {
@@ -207,8 +242,7 @@ pub fn parse_raw_tracklist(raw_text: &str) -> (Vec<ImportedTrack>, Vec<ArtistWei
         return (Vec::new(), Vec::new(), 0);
     }
 
-    // Support one or multiple concatenated CSV files (each may have its own header row)
-    let mut current_cols: Option<(usize, usize, Option<usize>)> = None;
+    let mut current_cols: Option<(usize, usize, Option<usize>, Option<usize>)> = None;
     let mut csv_tracks: Vec<ImportedTrack> = Vec::new();
     let mut saw_csv_header = false;
 
@@ -223,7 +257,7 @@ pub fn parse_raw_tracklist(raw_text: &str) -> (Vec<ImportedTrack>, Vec<ArtistWei
             saw_csv_header = true;
             continue;
         }
-        if let Some((ti, ai, pi)) = current_cols {
+        if let Some((ti, ai, pi, gi)) = current_cols {
             let title = cols.get(ti).cloned().unwrap_or_default();
             let artist = cols.get(ai).cloned().unwrap_or_default();
             let play_count = pi
@@ -231,21 +265,22 @@ pub fn parse_raw_tracklist(raw_text: &str) -> (Vec<ImportedTrack>, Vec<ArtistWei
                 .and_then(|s| s.trim().replace(',', "").parse::<u64>().ok())
                 .unwrap_or(1)
                 .max(1);
+            let genre = gi.and_then(|idx| cols.get(idx)).cloned().unwrap_or_default();
             if !title.trim().is_empty() {
                 csv_tracks.push(ImportedTrack {
                     artist: artist.replace(';', ", "),
                     title,
                     play_count,
+                    genre,
                 });
             }
         }
     }
 
     if saw_csv_header && !csv_tracks.is_empty() {
-        return aggregate_tracks_and_artists(csv_tracks, 100);
+        return aggregate_tracks_and_artists(csv_tracks, 1500);
     }
 
-    // Fallback: plain "Artist - Title" or tab-separated lines
     let mut plain_tracks = Vec::new();
     for line in lines {
         if line.starts_with("--- FILE:") {
@@ -258,28 +293,32 @@ pub fn parse_raw_tracklist(raw_text: &str) -> (Vec<ImportedTrack>, Vec<ArtistWei
                 artist: a.trim().to_string(),
                 title: t.trim().to_string(),
                 play_count: 1,
+                genre: String::new(),
             });
         } else if let Some((a, t)) = cleaned.split_once(" - ") {
             plain_tracks.push(ImportedTrack {
                 artist: a.trim().to_string(),
                 title: t.trim().to_string(),
                 play_count: 1,
+                genre: String::new(),
             });
         } else if let Some((a, t)) = cleaned.split_once(" — ") {
             plain_tracks.push(ImportedTrack {
                 artist: a.trim().to_string(),
                 title: t.trim().to_string(),
                 play_count: 1,
+                genre: String::new(),
             });
         } else if !cleaned.is_empty() {
             plain_tracks.push(ImportedTrack {
                 artist: String::new(),
                 title: cleaned.to_string(),
                 play_count: 1,
+                genre: String::new(),
             });
         }
     }
-    aggregate_tracks_and_artists(plain_tracks, 100)
+    aggregate_tracks_and_artists(plain_tracks, 1500)
 }
 
 fn extract_spotify_playlist_id(input: &str) -> Option<String> {
@@ -369,12 +408,13 @@ fn fetch_spotify_playlist(url_or_id: &str) -> Result<ImportPreview, String> {
                     artist: t_artist,
                     title: t_title,
                     play_count: 1,
+                    genre: String::new(),
                 });
             }
         }
     }
 
-    let (tracks, top_artists, total_raw_rows) = aggregate_tracks_and_artists(raw_tracks, 100);
+    let (tracks, top_artists, total_raw_rows) = aggregate_tracks_and_artists(raw_tracks, 500);
     if tracks.is_empty() {
         return Err("No tracks found in that Spotify link. Make sure the playlist is public, or upload a CSV export.".to_string());
     }
@@ -419,6 +459,7 @@ fn collect_apple_jsonld_tracks(val: &Value, out: &mut Vec<ImportedTrack>) {
                             artist,
                             title,
                             play_count: 1,
+                            genre: String::new(),
                         });
                     }
                 }
@@ -476,7 +517,7 @@ fn fetch_apple_music_playlist(url: &str) -> Result<ImportPreview, String> {
         break;
     }
 
-    let (tracks, top_artists, total_raw_rows) = aggregate_tracks_and_artists(raw_tracks, 100);
+    let (tracks, top_artists, total_raw_rows) = aggregate_tracks_and_artists(raw_tracks, 500);
     if tracks.is_empty() {
         return Err("Apple Music did not expose public tracks for that URL. Ensure the playlist is shared publicly, or upload a CSV export.".to_string());
     }
@@ -570,13 +611,14 @@ fn fetch_lastfm_profile(username_or_url: &str, mode: &str) -> Result<ImportPrevi
                     artist,
                     title,
                     play_count: 1,
+                    genre: String::new(),
                 });
             }
         }
         pos = abs + 17;
     }
 
-    let (tracks, top_artists, total_raw_rows) = aggregate_tracks_and_artists(raw_tracks, 50);
+    let (tracks, top_artists, total_raw_rows) = aggregate_tracks_and_artists(raw_tracks, 100);
     if tracks.is_empty() {
         return Err(format!(
             "No public tracks found for Last.fm user '{user}'. Make sure your Last.fm listening history is public or upload a Last.fm CSV."
@@ -623,7 +665,7 @@ pub fn preview_import(
                 format!("{clean_src} Imported Playlist")
             },
             note: format!(
-                "Analyzed {total_raw_rows} rows → {} unique tracks & {} top favorite artists.",
+                "Analyzed {total_raw_rows} rows → {} unique tracks & {} top artists.",
                 tracks.len(),
                 top_artists.len()
             ),

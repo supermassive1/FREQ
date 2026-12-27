@@ -756,6 +756,46 @@ pub fn fetch_listenbrainz_fresh_releases(seed_artists: &[String]) -> Result<Vec<
     Ok(releases)
 }
 
+pub fn resolve_video_id_zero_quota(artist: &str, title: &str) -> Option<String> {
+    let clean_artist = artist.trim();
+    let clean_title = title.trim();
+    let query = if clean_artist.is_empty() {
+        format!("{clean_title} official audio")
+    } else {
+        format!("{clean_artist} {clean_title} official audio")
+    };
+    let q_trimmed = query.trim();
+    if q_trimmed.is_empty() {
+        return None;
+    }
+
+    let url = format!(
+        "https://www.youtube.com/results?search_query={}",
+        urlencoding::encode(q_trimmed)
+    );
+    let html = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .build()
+        .get(&url)
+        .set("Accept-Language", "en-US,en;q=0.9")
+        .call()
+        .ok()?
+        .into_string()
+        .ok()?;
+
+    // Extract the first videoRenderer videoId from YouTube's embedded ytInitialData JSON
+    let marker = "\"videoRenderer\":{\"videoId\":\"";
+    if let Some(pos) = html.find(marker) {
+        let rest = &html[pos + marker.len()..];
+        let vid: String = rest.chars().take_while(|c| *c != '"').collect();
+        if vid.len() == 11 {
+            return Some(vid);
+        }
+    }
+    None
+}
+
 pub fn resolve_video_id_recursive(
     token: &str,
     artist: &str,

@@ -158,6 +158,28 @@ pub struct CachedBuffet {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPlaylistTrack {
+    pub artist: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingPlaylistBatch {
+    pub playlist_id: String,
+    pub playlist_title: String,
+    #[serde(default)]
+    pub priority_focus: String,
+    #[serde(default)]
+    pub remaining_tracks: Vec<PendingPlaylistTrack>,
+    #[serde(default)]
+    pub total_tracks: usize,
+    #[serde(default)]
+    pub completed_tracks: usize,
+    #[serde(default)]
+    pub next_run_after_unix: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FreqProfileStore {
     pub default_platform: Option<Platform>,
     pub theme_mode: ThemeMode,
@@ -207,6 +229,8 @@ pub struct FreqProfileStore {
     pub last_seen_version: String,
     #[serde(default)]
     pub playlist_import_onboarding_done: bool,
+    #[serde(default)]
+    pub pending_import_batches: Vec<PendingPlaylistBatch>,
 }
 
 impl Default for FreqProfileStore {
@@ -241,6 +265,7 @@ impl Default for FreqProfileStore {
             taste_onboarding_done: false,
             last_seen_version: String::new(),
             playlist_import_onboarding_done: false,
+            pending_import_batches: Vec::new(),
         }
     }
 }

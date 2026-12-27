@@ -25,6 +25,7 @@
   let releaseNotesShown = false;
   let importPreviewData = null;
   let importInFlight = false;
+  let newlyCreatedPlaylistIds = new Set();
   let commentsCache = {};
   let searchTimer = null;
   let lastSearchResult = null;
@@ -325,8 +326,9 @@
     `;
     for (const pl of state.playlists) {
       const isAct = state.selected_playlist_id === pl.id;
+      const isFresh = newlyCreatedPlaylistIds.has(pl.id);
       html += `
-        <button class="pl-row ${isAct ? "active" : ""}" data-pl-id="${esc(pl.id)}" data-pl-title="${esc(pl.title)}">
+        <button class="pl-row ${isAct ? "active" : ""} ${isFresh ? "pl-new-glow" : ""}" data-pl-id="${esc(pl.id)}" data-pl-title="${esc(pl.title)}">
           <div class="pl-title">${esc(pl.title)}</div>
           <div class="pl-sub">Playlist • ${pl.item_count} items</div>
         </button>
@@ -348,6 +350,9 @@
     });
     plWrap.querySelectorAll("[data-pl-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (newlyCreatedPlaylistIds.has(btn.dataset.plId)) {
+          newlyCreatedPlaylistIds.delete(btn.dataset.plId);
+        }
         invoke("load_playlist_tracks", {
           playlistId: btn.dataset.plId,
           playlistTitle: btn.dataset.plTitle
@@ -1087,6 +1092,20 @@
             <button id="settings-import-apple" class="btn-secondary">Apple Music URL</button>
             <button id="settings-import-lastfm" class="btn-secondary">Last.fm Profile</button>
           </div>
+          ${(state.pending_import_batches || []).length ? `
+            <div class="batch-queue-box">
+              <div style="font-size:12.5px;font-weight:600;margin-bottom:6px">Silent Background Batch Queue (YouTube Limit Pacing)</div>
+              ${state.pending_import_batches.map((b) => `
+                <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px">
+                  • <strong style="color:var(--text)">${esc(b.playlist_title)}</strong>: ${b.completed_tracks} / ${b.total_tracks} added (${b.remaining_tracks.length} remaining silently${b.priority_focus ? ` • Started with ${esc(b.priority_focus)}` : ""})
+                </div>
+              `).join("")}
+              <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+                <button id="settings-run-batch-now" class="btn-secondary" style="height:30px;font-size:12px">Run Next Batch Now</button>
+                <button id="settings-clear-batches" class="btn-secondary" style="height:30px;font-size:12px">Cancel Queue</button>
+              </div>
+            </div>
+          ` : ""}
         </div>
 
         <div class="panel-box">
@@ -1118,6 +1137,8 @@
     $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
     $("settings-import-apple")?.addEventListener("click", () => openPlaylistImportModal("AppleMusic"));
     $("settings-import-lastfm")?.addEventListener("click", () => openPlaylistImportModal("LastFm"));
+    $("settings-run-batch-now")?.addEventListener("click", () => invoke("run_pending_batches_now"));
+    $("settings-clear-batches")?.addEventListener("click", () => invoke("clear_pending_batches"));
     $("settings-log-toggle")?.addEventListener("click", () => {
       invoke("update_settings", { patch: { debug_logging: !state.debug_logging } });
     });
@@ -1445,10 +1466,40 @@
     let activeSource = initialSource || "Csv";
     importPreviewData = null;
     let loadedFileNames = [];
+    let tasteSeeded = false;
+    let playlistSaved = false;
+    let batchSize = 50;
+    let priorityFocus = "";
 
     const card = $("modal-card");
     const backdrop = $("modal-backdrop");
     card.style.maxWidth = "680px";
+
+    const closeImp = () => {
+      card.style.maxWidth = "";
+      backdrop.classList.add("hidden");
+    };
+
+    const getPrioritizedTracks = (tracks) => {
+      const tokens = priorityFocus
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      if (!tokens.length) return { ordered: tracks, priorityCount: 0 };
+      const pref = [];
+      const rest = [];
+      for (const t of tracks) {
+        const a = (t.artist || "").toLowerCase();
+        const g = (t.genre || "").toLowerCase();
+        const ti = (t.title || "").toLowerCase();
+        if (tokens.some((tok) => a.includes(tok) || g.includes(tok) || ti.includes(tok))) {
+          pref.push(t);
+        } else {
+          rest.push(t);
+        }
+      }
+      return { ordered: [...pref, ...rest], priorityCount: pref.length };
+    };
 
     const renderModalBody = () => {
       const isCsv = activeSource === "Csv";
@@ -1467,39 +1518,75 @@
           ? "Public Apple Music Playlist URL"
           : "Last.fm Username or Profile URL";
 
+      const rawTracks = importPreviewData?.tracks || [];
+      const totalParsed = rawTracks.length;
+      const { ordered, priorityCount } = getPrioritizedTracks(rawTracks);
+      const firstWaveCount = Math.min(totalParsed, batchSize);
+      const deferredCount = Math.max(0, totalParsed - firstWaveCount);
+      const isLargeLibrary = deferredCount > 0;
+
+      const selectedTokens = new Set(
+        priorityFocus.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
+      );
+
+      const batchAlertHtml = isLargeLibrary ? `
+        <div class="imp-batch-alert">
+          <strong>Large Discography Detected — Smart Background Batching Enabled</strong>
+          Due to <u>YouTube's daily playlist limits</u> (not a FREQ restriction), we'll import your top <strong>${firstWaveCount} songs right now</strong> and <strong>silently batch the remaining ${deferredCount} songs in the background over time</strong>—no action required. Pick a favorite artist or genre below to make sure what matters most to you lands in Batch 1 first.
+        </div>
+      ` : "";
+
       const topArtistsHtml = importPreviewData?.top_artists?.length ? `
-        <div style="margin:10px 0 12px">
+        <div style="margin:8px 0 10px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
-            <strong style="font-size:13px">Top Favorite Artists Detected (by plays &amp; playlist appearances)</strong>
-            <button id="imp-btn-seed-taste" class="btn-secondary" style="padding:5px 11px;font-size:12px">Seed My Taste &amp; Build Home Mixes</button>
+            <strong style="font-size:12.5px">Start With Your Favorite Artist or Genre (click to prioritize)</strong>
+            <button id="imp-btn-seed-taste" class="${tasteSeeded ? "btn-primary" : "btn-secondary"}" style="height:28px;padding:0 11px;font-size:11.5px" ${tasteSeeded ? "disabled" : ""}>
+              ${tasteSeeded ? "✓ Taste Seeded" : "Seed My Taste & Build Home Mixes"}
+            </button>
           </div>
           <div class="imp-artist-chips">
-            ${importPreviewData.top_artists.map((a) => `
-              <span class="imp-artist-chip">${esc(a.artist)} <span>${a.score > a.appearances ? `${a.score} plays` : `${a.appearances}×`}</span></span>
-            `).join("")}
+            ${importPreviewData.top_artists.map((a) => {
+              const isSel = selectedTokens.has(a.artist.toLowerCase());
+              return `<button type="button" class="imp-artist-chip clickable ${isSel ? "selected" : ""}" data-prio-artist="${esc(a.artist)}">${esc(a.artist)} <span>${a.score > a.appearances ? `${a.score} plays` : `${a.appearances}×`}</span></button>`;
+            }).join("")}
+          </div>
+          <div class="imp-field" style="margin-bottom:6px">
+            <label for="imp-prio-input">Priority Artist or Genre Focus (optional — comma-separated)</label>
+            <input id="imp-prio-input" class="imp-input" type="text" value="${esc(priorityFocus)}" placeholder="e.g. The Midnight, Structures, Synthwave, Metalcore..." />
           </div>
         </div>
       ` : "";
 
       const previewHtml = importPreviewData ? `
-        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap">
-            <strong style="font-size:13px">${esc(importPreviewData.note)}</strong>
-            <span style="font-size:12px;color:var(--text-muted)">${importPreviewData.tracks.length} tracks ready</span>
+        <div style="margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:8px;flex-wrap:wrap">
+            <strong style="font-size:12.5px">${esc(importPreviewData.note)}</strong>
+            <span style="font-size:11.5px;color:var(--text-muted)">
+              Batch 1: ${firstWaveCount} tracks${deferredCount > 0 ? ` • +${deferredCount} silent` : ""}${priorityCount > 0 ? ` • ${priorityCount} prioritized` : ""}
+            </span>
           </div>
+          ${batchAlertHtml}
           ${topArtistsHtml}
-          <div class="imp-preview-list">
-            ${importPreviewData.tracks.map((t, i) => `
-              <div class="imp-preview-row">
+          <div class="imp-preview-list" style="max-height:145px">
+            ${ordered.slice(0, Math.min(ordered.length, 60)).map((t, i) => `
+              <div class="imp-preview-row ${i < priorityCount ? "prioritized" : ""}">
                 <span>${i + 1}. <strong>${esc(t.title)}</strong></span>
                 <span style="color:var(--text-muted)">${esc(t.artist)}${t.play_count > 1 ? ` • ${t.play_count}×` : ""}</span>
               </div>
             `).join("")}
           </div>
-          <div style="display:grid;grid-template-columns:1fr 150px;gap:10px">
+          <div style="display:grid;grid-template-columns:1fr 125px 110px;gap:8px">
             <div class="imp-field" style="margin-bottom:0">
               <label for="imp-pl-title">New YouTube Playlist Name</label>
               <input id="imp-pl-title" class="imp-input" type="text" value="${esc(importPreviewData.suggested_title)}" />
+            </div>
+            <div class="imp-field" style="margin-bottom:0">
+              <label for="imp-pl-limit">Batch 1 Size</label>
+              <select id="imp-pl-limit" class="imp-select">
+                <option value="25" ${batchSize === 25 ? "selected" : ""}>25 now</option>
+                <option value="50" ${batchSize === 50 ? "selected" : ""}>50 now</option>
+                <option value="100" ${batchSize === 100 ? "selected" : ""}>100 now</option>
+              </select>
             </div>
             <div class="imp-field" style="margin-bottom:0">
               <label for="imp-pl-privacy">Visibility</label>
@@ -1510,101 +1597,142 @@
               </select>
             </div>
           </div>
-          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-muted);margin-top:10px;cursor:pointer">
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-top:8px;cursor:pointer">
             <input type="checkbox" id="imp-chk-seed" checked />
-            <span>Also use these top artists to personalize my FREQ Home mixes &amp; recommendations</span>
+            <span>Also use these top artists to personalize my FREQ Home mixes</span>
           </label>
         </div>
       ` : "";
 
+      const readyToContinue = tasteSeeded || playlistSaved;
+
       card.innerHTML = `
-        <div class="modal-header">
+        <div class="modal-header" style="flex-shrink:0">
           <div>
-            <h2 style="margin:0">Import Playlists &amp; Analyze Taste</h2>
-            <p style="font-size:12.5px;color:var(--text-muted);margin-top:4px">Upload CSV exports (Spotify, Apple Music, Last.fm) to rank favorite artists, build mixes, and save playlists directly to YouTube.</p>
+            <h2 style="margin:0;font-size:18px">Import Playlists &amp; Analyze Taste</h2>
+            <p style="font-size:12px;color:var(--text-muted);margin-top:3px">Upload CSV exports to rank favorite artists, prioritize what imports first, and save playlists to YouTube.</p>
           </div>
           <button class="icon-btn" id="imp-close-x" aria-label="Close">✕</button>
         </div>
 
-        <div class="imp-tabs">
-          <button class="imp-tab ${isCsv ? "active" : ""}" data-imp-src="Csv">CSV Import (Recommended)</button>
-          <button class="imp-tab ${isSpotify ? "active" : ""}" data-imp-src="Spotify">Spotify URL</button>
-          <button class="imp-tab ${isApple ? "active" : ""}" data-imp-src="AppleMusic">Apple Music URL</button>
-          <button class="imp-tab ${isLastfm ? "active" : ""}" data-imp-src="LastFm">Last.fm Profile</button>
-        </div>
+        <div class="imp-scroll-body">
+          <div class="imp-tabs" style="margin:4px 0 10px">
+            <button class="imp-tab ${isCsv ? "active" : ""}" data-imp-src="Csv">CSV Import</button>
+            <button class="imp-tab ${isSpotify ? "active" : ""}" data-imp-src="Spotify">Spotify URL</button>
+            <button class="imp-tab ${isApple ? "active" : ""}" data-imp-src="AppleMusic">Apple Music URL</button>
+            <button class="imp-tab ${isLastfm ? "active" : ""}" data-imp-src="LastFm">Last.fm Profile</button>
+          </div>
 
-        ${isCsv ? `
-          <div class="imp-dropzone">
-            <strong style="font-size:13.5px">Select One or Multiple .CSV Files</strong>
-            <p>Supports Exportify (Spotify), Apple Music CSV, Last.fm scrobble CSV, or plain "Artist - Song" text files. Upload multiple playlists at once to aggregate your top favorite artists.</p>
-            <input id="imp-file" type="file" accept=".csv,.txt" multiple style="font-size:12.5px;color:var(--text)" />
-            ${loadedFileNames.length ? `<div style="font-size:12px;color:var(--accent);margin-top:8px">Loaded: ${esc(loadedFileNames.join(", "))}</div>` : ""}
-          </div>
-          <div class="imp-field">
-            <label for="imp-raw">Or paste CSV data / "Artist - Song" lines directly</label>
-            <textarea id="imp-raw" class="imp-textarea" placeholder="Track Name,Artist Name(s),Play Count&#10;Days of Thunder,The Midnight,42"></textarea>
-          </div>
-        ` : `
-          <div class="imp-field">
-            <label for="imp-input">${fieldLabel}</label>
-            <input id="imp-input" class="imp-input" type="text" placeholder="${placeholder}" />
-          </div>
-          ${isLastfm ? `
-            <div class="imp-field">
-              <label for="imp-lfm-mode">Last.fm Track Source</label>
-              <select id="imp-lfm-mode" class="imp-select">
-                <option value="top_overall">Top Tracks (All Time)</option>
-                <option value="top_12month">Top Tracks (Last 12 Months)</option>
-                <option value="top_1month">Top Tracks (Last 30 Days)</option>
-                <option value="top_7day">Top Tracks (Last 7 Days)</option>
-                <option value="loved">Loved Tracks</option>
-                <option value="recent">Recent Tracks</option>
-              </select>
+          ${isCsv ? `
+            <div class="imp-dropzone compact">
+              <strong style="font-size:13px">Select One or Multiple .CSV Files</strong>
+              <p>Exportify (Spotify), Apple Music CSV, Last.fm scrobble CSV, or plain "Artist - Song" lists.</p>
+              <input id="imp-file" type="file" accept=".csv,.txt" multiple style="font-size:12px;color:var(--text)" />
+              ${loadedFileNames.length ? `<div style="font-size:11.5px;color:var(--accent);margin-top:6px">Loaded: ${esc(loadedFileNames.join(", "))}</div>` : ""}
             </div>
+            ${!importPreviewData ? `
+              <div class="imp-field" style="margin-bottom:6px">
+                <label for="imp-raw">Or paste CSV / "Artist - Song" lines directly</label>
+                <textarea id="imp-raw" class="imp-textarea" style="min-height:58px" placeholder="Track Name,Artist Name(s),Play Count&#10;Days of Thunder,The Midnight,42"></textarea>
+              </div>
+            ` : ""}
           ` : `
             <div class="imp-field">
-              <label for="imp-raw">Optional: Paste CSV or upload a .csv/.txt file instead</label>
-              <textarea id="imp-raw" class="imp-textarea" placeholder="Artist - Song Title&#10;Or paste a CSV export here..."></textarea>
-              <input id="imp-file" type="file" accept=".csv,.txt" multiple style="margin-top:6px;font-size:12px;color:var(--text-muted)" />
+              <label for="imp-input">${fieldLabel}</label>
+              <input id="imp-input" class="imp-input" type="text" placeholder="${placeholder}" />
             </div>
+            ${isLastfm ? `
+              <div class="imp-field">
+                <label for="imp-lfm-mode">Last.fm Track Source</label>
+                <select id="imp-lfm-mode" class="imp-select">
+                  <option value="top_overall">Top Tracks (All Time)</option>
+                  <option value="top_12month">Top Tracks (Last 12 Months)</option>
+                  <option value="top_1month">Top Tracks (Last 30 Days)</option>
+                  <option value="top_7day">Top Tracks (Last 7 Days)</option>
+                  <option value="loved">Loved Tracks</option>
+                  <option value="recent">Recent Tracks</option>
+                </select>
+              </div>
+            ` : `
+              <div class="imp-field">
+                <label for="imp-raw">Optional: Upload a .csv/.txt file instead</label>
+                <input id="imp-file" type="file" accept=".csv,.txt" multiple style="font-size:12px;color:var(--text-muted)" />
+              </div>
+            `}
           `}
-        `}
 
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <button id="imp-btn-preview" class="btn-secondary">${isCsv ? "Analyze CSV &amp; Preview" : "Load &amp; Preview Tracks"}</button>
-          ${importPreviewData ? `<button id="imp-btn-create" class="btn-primary" ${importInFlight ? "disabled" : ""}>Create Playlist on YouTube</button>` : ""}
+          <div id="imp-status-box" class="imp-progress-wrap ${importInFlight || playlistSaved ? "" : "hidden"}">
+            <div id="imp-status-msg" style="font-size:12px;font-weight:600">${playlistSaved ? "Batch 1 saved to your YouTube account!" : "Preparing import..."}</div>
+            <div class="imp-progress-bar"><div id="imp-progress-fill" class="imp-progress-fill" style="width:${playlistSaved ? "100%" : "0%"}"></div></div>
+            <div id="imp-status-sub" style="font-size:11.5px;color:var(--text-muted)"></div>
+          </div>
+
+          ${previewHtml}
         </div>
 
-        <div id="imp-status-box" class="imp-progress-wrap hidden">
-          <div id="imp-status-msg" style="font-size:12.5px;font-weight:600">Preparing import...</div>
-          <div class="imp-progress-bar"><div id="imp-progress-fill" class="imp-progress-fill"></div></div>
-          <div id="imp-status-sub" style="font-size:11.5px;color:var(--text-muted)"></div>
+        <div class="imp-footer">
+          <div class="imp-footer-left">
+            ${!importPreviewData ? `<button id="imp-btn-preview" class="btn-secondary">${isCsv ? "Analyze CSV" : "Load &amp; Preview"}</button>` : ""}
+            ${importPreviewData ? `<button id="imp-btn-create" class="${readyToContinue ? "btn-secondary" : "btn-primary"}" ${importInFlight ? "disabled" : ""}>${playlistSaved ? "Create Another Playlist" : (isLargeLibrary ? `Start Batch 1 (${firstWaveCount}) & Queue Rest` : "Create Playlist on YouTube")}</button>` : ""}
+          </div>
+          <div class="imp-footer-right">
+            <button id="imp-btn-continue" class="${readyToContinue ? "btn-primary" : "btn-secondary"}">${readyToContinue ? "Continue to FREQ →" : "Close"}</button>
+          </div>
         </div>
-
-        ${previewHtml}
       `;
 
-      const closeImp = () => {
-        card.style.maxWidth = "";
-        backdrop.classList.add("hidden");
-      };
       $("imp-close-x").onclick = closeImp;
+      $("imp-btn-continue").onclick = closeImp;
 
       card.querySelectorAll("[data-imp-src]").forEach((btn) => {
         btn.onclick = () => {
           activeSource = btn.dataset.impSrc;
           importPreviewData = null;
           loadedFileNames = [];
+          tasteSeeded = false;
+          playlistSaved = false;
+          priorityFocus = "";
           renderModalBody();
         };
       });
+
+      card.querySelectorAll("[data-prio-artist]").forEach((btn) => {
+        btn.onclick = () => {
+          const name = btn.dataset.prioArtist;
+          const parts = priorityFocus.split(",").map((s) => s.trim()).filter(Boolean);
+          const idx = parts.findIndex((p) => p.toLowerCase() === name.toLowerCase());
+          if (idx >= 0) {
+            parts.splice(idx, 1);
+          } else {
+            parts.push(name);
+          }
+          priorityFocus = parts.join(", ");
+          renderModalBody();
+        };
+      });
+
+      const prioInput = $("imp-prio-input");
+      if (prioInput) {
+        prioInput.addEventListener("change", () => {
+          priorityFocus = prioInput.value.trim();
+          renderModalBody();
+        });
+      }
+
+      const limitSel = $("imp-pl-limit");
+      if (limitSel) {
+        limitSel.onchange = () => {
+          batchSize = Number(limitSel.value) || 50;
+          renderModalBody();
+        };
+      }
 
       const runPreview = async (rawOverride = null) => {
         const inputVal = $("imp-input")?.value?.trim() || "";
         const modeVal = $("imp-lfm-mode")?.value || "top_overall";
         const rawVal = rawOverride !== null ? rawOverride : ($("imp-raw")?.value || "");
         if (!inputVal && !rawVal.trim()) {
-          showToast(isCsv ? "Select one or more .csv files or paste track data first." : "Enter a playlist URL, Last.fm username, or paste/upload a CSV first.", true);
+          showToast(isCsv ? "Select one or more .csv files or paste track data first." : "Enter a playlist URL, Last.fm username, or upload a CSV first.", true);
           return;
         }
         const previewBtn = $("imp-btn-preview");
@@ -1619,12 +1747,15 @@
             mode: modeVal,
             rawText: rawVal
           });
+          tasteSeeded = false;
+          playlistSaved = false;
+          priorityFocus = "";
           renderModalBody();
         } catch (err) {
           showToast(String(err), true);
           if (previewBtn) {
             previewBtn.disabled = false;
-            previewBtn.textContent = isCsv ? "Analyze CSV & Preview" : "Load & Preview Tracks";
+            previewBtn.textContent = isCsv ? "Analyze CSV" : "Load & Preview";
           }
         }
       };
@@ -1646,7 +1777,8 @@
         };
       }
 
-      $("imp-btn-preview").onclick = () => runPreview();
+      const prevBtn = $("imp-btn-preview");
+      if (prevBtn) prevBtn.onclick = () => runPreview();
 
       const seedBtn = $("imp-btn-seed-taste");
       if (seedBtn && importPreviewData?.top_artists?.length) {
@@ -1655,7 +1787,8 @@
           seedBtn.textContent = "Seeding Taste...";
           try {
             await invoke("apply_imported_taste", { topArtists: importPreviewData.top_artists });
-            seedBtn.textContent = "Taste Seeded!";
+            tasteSeeded = true;
+            renderModalBody();
           } catch (err) {
             showToast(String(err), true);
             seedBtn.disabled = false;
@@ -1672,10 +1805,13 @@
             openAccountModal();
             return;
           }
+          const livePrio = $("imp-prio-input")?.value?.trim() ?? priorityFocus;
+          priorityFocus = livePrio;
           const plTitle = $("imp-pl-title")?.value?.trim() || importPreviewData.suggested_title;
           const plPrivacy = $("imp-pl-privacy")?.value || "private";
           const alsoSeed = !!$("imp-chk-seed")?.checked;
-          if (alsoSeed && importPreviewData.top_artists?.length) {
+          if (alsoSeed && !tasteSeeded && importPreviewData.top_artists?.length) {
+            tasteSeeded = true;
             Promise.resolve(invoke("apply_imported_taste", { topArtists: importPreviewData.top_artists })).catch(() => {});
           }
           importInFlight = true;
@@ -1686,7 +1822,9 @@
             await invoke("execute_playlist_import", {
               playlistTitle: plTitle,
               privacy: plPrivacy,
-              tracks: importPreviewData.tracks
+              tracks: importPreviewData.tracks,
+              priorityFocus: priorityFocus,
+              batchSize: batchSize
             });
           } catch (err) {
             importInFlight = false;
@@ -2053,11 +2191,20 @@
         if (msg) msg.textContent = p.error ? `Error: ${p.error}` : p.message;
         const pct = p.total > 0 ? Math.min(100, Math.round((p.current / p.total) * 100)) : (p.done ? 100 : 10);
         if (fill) fill.style.width = `${pct}%`;
-        if (sub) sub.textContent = `Matched: ${p.matched} • Unmatched: ${p.failed}`;
+        if (sub) sub.textContent = `Added: ${p.matched} • Unmatched: ${p.failed}${p.queued_remaining > 0 ? ` • Silent Queue: ${p.queued_remaining} remaining` : ""}`;
         if (p.done) {
           importInFlight = false;
           const btn = $("imp-btn-create");
           if (btn) btn.disabled = false;
+          if (p.playlist_id && !p.error) {
+            newlyCreatedPlaylistIds.add(p.playlist_id);
+            const cont = $("imp-btn-continue");
+            if (cont) {
+              cont.className = "btn-primary";
+              cont.textContent = "Continue to FREQ →";
+            }
+            renderAll();
+          }
         }
       });
     }

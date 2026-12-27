@@ -4,6 +4,18 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.32] — 2026-12-26
+### Smart Batched Discography Importer & Priority Artist/Genre Focus
+* **Transparent YouTube Batching Alert:** When importing large libraries, FREQ clearly lets you know that YouTube enforces daily playlist limits (not FREQ), imports your first wave immediately, and **silently batches the remaining songs in the background over time**.
+* **Start With Your Favorite Artist or Genre:** Click any of your detected top favorite artists—or type a preferred artist or genre—to move those songs straight to the front of the first import batch so what matters most to you lands in your playlist first.
+* **Persistent Background Import Queue:** Remaining tracks are saved safely across app restarts and trickle into your YouTube playlist automatically, with live progress and **Run Next Batch Now** / **Cancel** controls in **Settings → Playlist Import & Transfer**.
+
+## [v0.4.31] — 2026-12-26
+### Compact Importer UI, New-Playlist Glow & Zero-Quota Track Matching
+* **Viewport-Fitted Importer & Continue Button:** Redesigned the Playlist Importer window to fit comfortably inside the app viewport with a fixed header, smooth internal scrolling, and a dedicated **Continue to FREQ** confirmation button once your favorite artists are seeded or your playlist is created.
+* **Subtle New-Playlist Glow:** Newly created playlists now appear in your sidebar and **Your Playlists** shelf with a soft, pulsing ambient glow until you open them—highlighting what's fresh without cluttered badges.
+* **Zero-Quota YouTube Track Matching:** Upgraded playlist importing to match songs against your local library and YouTube's public search first—cutting YouTube Data API search quota usage to **zero** during imports so you don't burn through daily search limits.
+
 ## [v0.4.30] — 2026-12-26
 ### Launcher Fix & CSV Taste-Analyzer Playlist Importer
 * **Fixed Onboarding Launcher Flow:** Resolved the bug where clicking a platform on the startup launcher stacked the cards into a single column and prevented entering the app. Clicking **YouTube Music** now cleanly advances to the **Import Your Playlists?** step and lets you continue straight into FREQ.

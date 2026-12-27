@@ -1080,10 +1080,14 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
 .modal-card {
   width: 500px;
   max-width: 92vw;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: #14161f;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 14px;
-  padding: 22px;
+  padding: 20px 22px;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
 }
 .modal-section {
@@ -2382,4 +2386,112 @@ body[data-theme="FreqStudio"] .scrub-fill {
   font-size: 12.5px;
   color: var(--text-muted);
   margin: 6px 0 10px;
+}
+
+/* ================= COMPACT IMPORTER SCROLL & STICKY FOOTER ================= */
+.imp-scroll-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+  margin-top: 8px;
+}
+.imp-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.imp-footer-left, .imp-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.imp-dropzone.compact {
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.imp-dropzone.compact p {
+  font-size: 12px;
+  margin: 4px 0 8px;
+}
+
+/* ================= SOFT AMBIENT GLOW FOR NEWLY CREATED PLAYLISTS ================= */
+.pl-row.pl-new-glow {
+  position: relative;
+  background: rgba(229, 57, 69, 0.13);
+  border: 1px solid rgba(229, 57, 69, 0.42);
+  box-shadow: 0 0 18px -4px rgba(229, 57, 69, 0.55);
+  animation: plSoftGlow 2.6s ease-in-out infinite;
+}
+.pl-row.pl-new-glow .pl-title {
+  color: #ffffff;
+  font-weight: 600;
+}
+.card.pl-new-glow {
+  border-color: rgba(229, 57, 69, 0.52) !important;
+  box-shadow: 0 0 24px -4px rgba(229, 57, 69, 0.5) !important;
+  animation: plSoftGlow 2.6s ease-in-out infinite;
+}
+@keyframes plSoftGlow {
+  0%, 100% {
+    box-shadow: 0 0 12px -4px rgba(229, 57, 69, 0.35);
+    border-color: rgba(229, 57, 69, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 24px -2px rgba(229, 57, 69, 0.72);
+    border-color: rgba(229, 57, 69, 0.68);
+  }
+}
+
+/* ================= LARGE LIBRARY BATCHING NOTICE & PRIORITY PICKER ================= */
+.imp-batch-alert {
+  margin: 10px 0;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f3e8d2;
+}
+.imp-batch-alert strong {
+  color: #fbbf24;
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12.5px;
+}
+.imp-artist-chip.clickable {
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.imp-artist-chip.clickable:hover {
+  background: rgba(229, 57, 69, 0.24);
+  border-color: rgba(229, 57, 69, 0.6);
+  transform: translateY(-1px);
+}
+.imp-artist-chip.selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.imp-artist-chip.selected span {
+  color: rgba(255, 255, 255, 0.85);
+}
+.imp-preview-row.prioritized {
+  background: rgba(229, 57, 69, 0.12) !important;
+  border-left: 2px solid var(--accent);
+}
+.batch-queue-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(229, 57, 69, 0.08);
+  border: 1px solid rgba(229, 57, 69, 0.28);
 }

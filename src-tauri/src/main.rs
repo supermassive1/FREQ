@@ -30,6 +30,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use storage::{
+    PendingPlaylistBatch, PendingPlaylistTrack,
     CachedCommunityPlaylist, FreqProfileStore, ScrobbleEntry, StageEffect, ThemeMode, TrackItem,
     UiSkin,
 };
@@ -216,6 +217,7 @@ pub struct AppSnapshot {
     pub taste_seeds: Vec<String>,
     pub taste_onboarding_done: bool,
     pub playlist_import_onboarding_done: bool,
+    pub pending_import_batches: Vec<PendingPlaylistBatch>,
     pub recent_searches: Vec<String>,
     pub update_info: Option<updater::UpdateInfo>,
     pub release_notes: ReleaseNotesPayload,
@@ -1057,6 +1059,7 @@ impl BackendState {
             taste_seeds: self.store.taste_seeds.clone(),
             taste_onboarding_done: self.store.taste_onboarding_done,
             playlist_import_onboarding_done: self.store.playlist_import_onboarding_done,
+            pending_import_batches: self.store.pending_import_batches.clone(),
             recent_searches: self.store.search_history.iter().rev().take(10).map(|s| s.query.clone()).collect(),
             update_info: self.update_info.clone(),
             release_notes: build_release_notes_payload(
@@ -1791,6 +1794,8 @@ fn execute_playlist_import(
     playlist_title: String,
     privacy: String,
     tracks: Vec<importer::ImportedTrack>,
+    priority_focus: String,
+    batch_size: usize,
 ) -> Result<(), String> {
     if tracks.is_empty() {
         return Err("No tracks to import.".to_string());
@@ -1802,6 +1807,8 @@ fn execute_playlist_import(
     } else {
         playlist_title.trim().to_string()
     };
+    let focus_clean = priority_focus.trim().to_string();
+    let wave_limit = batch_size.clamp(15, 100);
 
     let _ = thread::Builder::new()
         .name("playlist-importer".to_string())
@@ -1809,6 +1816,18 @@ fn execute_playlist_import(
             let emit_prog = |ev: importer::ImportProgressEvent| {
                 let _ = app_bg.emit("import-progress", ev);
             };
+
+            let ordered = importer::prioritize_tracks(tracks, &focus_clean);
+            let total_all = ordered.len();
+            let first_wave_len = total_all.min(wave_limit);
+            let first_wave: Vec<importer::ImportedTrack> = ordered[..first_wave_len].to_vec();
+            let mut deferred: Vec<PendingPlaylistTrack> = ordered[first_wave_len..]
+                .iter()
+                .map(|t| PendingPlaylistTrack {
+                    artist: t.artist.clone(),
+                    title: t.title.clone(),
+                })
+                .collect();
 
             let token = {
                 let mut guard = match shared.lock() {
@@ -1824,9 +1843,10 @@ fn execute_playlist_import(
                         emit_prog(importer::ImportProgressEvent {
                             phase: "error".to_string(),
                             current: 0,
-                            total: tracks.len(),
+                            total: first_wave.len(),
                             matched: 0,
                             failed: 0,
+                            queued_remaining: deferred.len(),
                             message: "Please connect your YouTube Google account first.".to_string(),
                             playlist_title: title_clean.clone(),
                             playlist_id: String::new(),
@@ -1838,12 +1858,45 @@ fn execute_playlist_import(
                 }
             };
 
-            let total = tracks.len();
-            let mut matched_ids: Vec<String> = Vec::new();
+            let local_vid_map: HashMap<String, String> = {
+                let mut map = HashMap::new();
+                if let Ok(guard) = shared.lock() {
+                    for t in guard
+                        .liked_tracks
+                        .iter()
+                        .chain(guard.playlist_tracks.iter())
+                        .chain(guard.tracks.iter())
+                    {
+                        if !t.video_id.trim().is_empty() {
+                            let k = format!(
+                                "{}::{}",
+                                t.artist.trim().to_lowercase(),
+                                t.title.trim().to_lowercase()
+                            );
+                            map.entry(k).or_insert_with(|| t.video_id.trim().to_string());
+                        }
+                    }
+                    for s in &guard.store.scrobbles {
+                        if !s.video_id.trim().is_empty() {
+                            let k = format!(
+                                "{}::{}",
+                                s.artist.trim().to_lowercase(),
+                                s.title.trim().to_lowercase()
+                            );
+                            map.entry(k).or_insert_with(|| s.video_id.trim().to_string());
+                        }
+                    }
+                }
+                map
+            };
+
+            let wave_total = first_wave.len();
+            let mut matched_pairs: Vec<(String, importer::ImportedTrack)> = Vec::new();
             let mut seen_ids: HashSet<String> = HashSet::new();
             let mut failed = 0usize;
+            let mut api_fallback_used = 0usize;
 
-            for (idx, tr) in tracks.iter().enumerate() {
+            for (idx, tr) in first_wave.iter().enumerate() {
                 let label = if tr.artist.is_empty() {
                     tr.title.clone()
                 } else {
@@ -1852,41 +1905,59 @@ fn execute_playlist_import(
                 emit_prog(importer::ImportProgressEvent {
                     phase: "matching".to_string(),
                     current: idx + 1,
-                    total,
-                    matched: matched_ids.len(),
+                    total: wave_total,
+                    matched: matched_pairs.len(),
                     failed,
-                    message: format!("Searching YouTube ({}/{total}): {label}", idx + 1),
+                    queued_remaining: deferred.len(),
+                    message: format!("Matching batch 1 ({}/{wave_total}): {label}", idx + 1),
                     playlist_title: title_clean.clone(),
                     playlist_id: String::new(),
                     done: false,
                     error: None,
                 });
 
-                match api::resolve_video_id_recursive(&token, &tr.artist, &tr.title, 0) {
-                    Ok((vid, _)) if !vid.is_empty() => {
-                        if seen_ids.insert(vid.clone()) {
-                            matched_ids.push(vid);
-                        }
+                let local_key = format!(
+                    "{}::{}",
+                    tr.artist.trim().to_lowercase(),
+                    tr.title.trim().to_lowercase()
+                );
+                let resolved_vid = if let Some(vid) = local_vid_map.get(&local_key) {
+                    Some(vid.clone())
+                } else if let Some(vid) = api::resolve_video_id_zero_quota(&tr.artist, &tr.title) {
+                    Some(vid)
+                } else if api_fallback_used < 10 {
+                    api_fallback_used += 1;
+                    api::resolve_video_id_recursive(&token, &tr.artist, &tr.title, 0)
+                        .ok()
+                        .map(|(v, _)| v)
+                        .filter(|v| !v.is_empty())
+                } else {
+                    None
+                };
+
+                if let Some(vid) = resolved_vid {
+                    if seen_ids.insert(vid.clone()) {
+                        matched_pairs.push((vid, tr.clone()));
                     }
-                    _ => {
-                        failed += 1;
-                    }
+                } else {
+                    failed += 1;
                 }
-                thread::sleep(Duration::from_millis(80));
+                thread::sleep(Duration::from_millis(60));
             }
 
-            if matched_ids.is_empty() {
+            if matched_pairs.is_empty() {
                 emit_prog(importer::ImportProgressEvent {
                     phase: "error".to_string(),
-                    current: total,
-                    total,
+                    current: wave_total,
+                    total: wave_total,
                     matched: 0,
                     failed,
-                    message: "Could not match any tracks on YouTube.".to_string(),
+                    queued_remaining: deferred.len(),
+                    message: "Could not match any tracks in this batch on YouTube.".to_string(),
                     playlist_title: title_clean.clone(),
                     playlist_id: String::new(),
                     done: true,
-                    error: Some("No matching YouTube videos found (or YouTube API quota reached).".to_string()),
+                    error: Some("No matching YouTube videos found.".to_string()),
                 });
                 return;
             }
@@ -1894,9 +1965,10 @@ fn execute_playlist_import(
             emit_prog(importer::ImportProgressEvent {
                 phase: "creating".to_string(),
                 current: 0,
-                total: matched_ids.len(),
-                matched: matched_ids.len(),
+                total: matched_pairs.len(),
+                matched: matched_pairs.len(),
                 failed,
+                queued_remaining: deferred.len(),
                 message: format!("Creating YouTube playlist \"{title_clean}\"..."),
                 playlist_title: title_clean.clone(),
                 playlist_id: String::new(),
@@ -1915,10 +1987,11 @@ fn execute_playlist_import(
                     emit_prog(importer::ImportProgressEvent {
                         phase: "error".to_string(),
                         current: 0,
-                        total: matched_ids.len(),
-                        matched: matched_ids.len(),
+                        total: matched_pairs.len(),
+                        matched: matched_pairs.len(),
                         failed,
-                        message: "Failed to create playlist on YouTube.".to_string(),
+                        queued_remaining: deferred.len(),
+                        message: "YouTube daily playlist limit reached — try again after midnight PT.".to_string(),
                         playlist_title: title_clean.clone(),
                         playlist_id: String::new(),
                         done: true,
@@ -1929,26 +2002,73 @@ fn execute_playlist_import(
             };
 
             let mut added = 0usize;
-            for (idx, vid) in matched_ids.iter().enumerate() {
+            let mut hit_quota = false;
+            let mut leftover_from_wave: Vec<PendingPlaylistTrack> = Vec::new();
+
+            for (idx, (vid, tr)) in matched_pairs.iter().enumerate() {
+                if hit_quota {
+                    leftover_from_wave.push(PendingPlaylistTrack {
+                        artist: tr.artist.clone(),
+                        title: tr.title.clone(),
+                    });
+                    continue;
+                }
                 emit_prog(importer::ImportProgressEvent {
                     phase: "saving".to_string(),
                     current: idx + 1,
-                    total: matched_ids.len(),
+                    total: matched_pairs.len(),
                     matched: added,
                     failed,
-                    message: format!("Adding track {}/{} to YouTube playlist...", idx + 1, matched_ids.len()),
+                    queued_remaining: deferred.len(),
+                    message: format!("Adding track {}/{} to YouTube playlist...", idx + 1, matched_pairs.len()),
                     playlist_title: title_clean.clone(),
                     playlist_id: playlist_id.clone(),
                     done: false,
                     error: None,
                 });
-                if api::add_video_to_youtube_playlist(&token, &playlist_id, vid).is_ok() {
-                    added += 1;
+                match api::add_video_to_youtube_playlist(&token, &playlist_id, vid) {
+                    Ok(()) => {
+                        added += 1;
+                    }
+                    Err(e) => {
+                        let low = e.to_lowercase();
+                        if low.contains("quota") || low.contains("403") || low.contains("limit") {
+                            hit_quota = true;
+                            leftover_from_wave.push(PendingPlaylistTrack {
+                                artist: tr.artist.clone(),
+                                title: tr.title.clone(),
+                            });
+                        } else {
+                            failed += 1;
+                        }
+                    }
                 }
-                thread::sleep(Duration::from_millis(120));
+                thread::sleep(Duration::from_millis(110));
             }
 
-            // Refresh user playlists & mark import onboarding complete
+            if !leftover_from_wave.is_empty() {
+                leftover_from_wave.extend(deferred);
+                deferred = leftover_from_wave;
+            }
+
+            let queued_remaining = deferred.len();
+            if queued_remaining > 0 {
+                let backoff_secs = if hit_quota { 6 * 3600 } else { 3600 };
+                let batch = PendingPlaylistBatch {
+                    playlist_id: playlist_id.clone(),
+                    playlist_title: title_clean.clone(),
+                    priority_focus: focus_clean.clone(),
+                    remaining_tracks: deferred,
+                    total_tracks: total_all,
+                    completed_tracks: added,
+                    next_run_after_unix: now_unix_secs().saturating_add(backoff_secs),
+                };
+                if let Ok(mut guard) = shared.lock() {
+                    guard.store.pending_import_batches.push(batch);
+                    let _ = guard.store.save();
+                }
+            }
+
             if let Ok(new_playlists) = api::fetch_user_playlists(&token) {
                 if let Ok(mut guard) = shared.lock() {
                     guard.playlists = new_playlists;
@@ -1961,18 +2081,24 @@ fn execute_playlist_import(
             }
 
             emit_snapshot(&app_bg, &shared);
-            emit_toast(
-                &app_bg,
-                format!("Saved \"{title_clean}\" ({added} tracks) to your YouTube account!"),
-                false,
-            );
+
+            let done_msg = if queued_remaining > 0 {
+                format!(
+                    "Batch 1 saved ({added} tracks) to \"{title_clean}\"! Remaining {queued_remaining} tracks will batch silently in the background over time."
+                )
+            } else {
+                format!("Done! Saved {added} tracks to \"{title_clean}\" on your YouTube account.")
+            };
+
+            emit_toast(&app_bg, done_msg.clone(), false);
             emit_prog(importer::ImportProgressEvent {
                 phase: "done".to_string(),
                 current: added,
-                total: matched_ids.len(),
+                total: matched_pairs.len(),
                 matched: added,
                 failed,
-                message: format!("Done! Saved {added} tracks to \"{title_clean}\" on your YouTube account."),
+                queued_remaining,
+                message: done_msg,
                 playlist_title: title_clean,
                 playlist_id,
                 done: true,
@@ -1980,6 +2106,146 @@ fn execute_playlist_import(
             });
         });
 
+    Ok(())
+}
+
+fn process_pending_batch_wave(app: &AppHandle, shared: &SharedState, force_now: bool) -> usize {
+    let now = now_unix_secs();
+    let candidate = {
+        let guard = match shared.lock() {
+            Ok(g) => g,
+            Err(_) => return 0,
+        };
+        guard
+            .store
+            .pending_import_batches
+            .iter()
+            .position(|b| !b.remaining_tracks.is_empty() && (force_now || now >= b.next_run_after_unix))
+            .map(|idx| (idx, guard.store.pending_import_batches[idx].clone()))
+    };
+
+    let (batch_idx, mut batch) = match candidate {
+        Some(c) => c,
+        None => return 0,
+    };
+
+    let token = {
+        let mut guard = match shared.lock() {
+            Ok(g) => g,
+            Err(_) => return 0,
+        };
+        match api::ensure_valid_access_token(&mut guard.store.yt_auth) {
+            Ok(t) => {
+                let _ = guard.store.save();
+                t
+            }
+            Err(_) => return 0,
+        }
+    };
+
+    let take_n = batch.remaining_tracks.len().min(25);
+    let wave: Vec<PendingPlaylistTrack> = batch.remaining_tracks.drain(..take_n).collect();
+    let mut added = 0usize;
+    let mut hit_quota = false;
+    let mut put_back: Vec<PendingPlaylistTrack> = Vec::new();
+
+    for tr in wave {
+        if hit_quota {
+            put_back.push(tr);
+            continue;
+        }
+        if let Some(vid) = api::resolve_video_id_zero_quota(&tr.artist, &tr.title) {
+            match api::add_video_to_youtube_playlist(&token, &batch.playlist_id, &vid) {
+                Ok(()) => {
+                    added += 1;
+                    batch.completed_tracks += 1;
+                }
+                Err(e) => {
+                    let low = e.to_lowercase();
+                    if low.contains("quota") || low.contains("403") || low.contains("limit") {
+                        hit_quota = true;
+                        put_back.push(tr);
+                    }
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(120));
+    }
+
+    if !put_back.is_empty() {
+        put_back.extend(batch.remaining_tracks);
+        batch.remaining_tracks = put_back;
+    }
+
+    let finished_title = if batch.remaining_tracks.is_empty() {
+        Some(batch.playlist_title.clone())
+    } else {
+        batch.next_run_after_unix = now_unix_secs().saturating_add(if hit_quota { 6 * 3600 } else { 3600 });
+        None
+    };
+
+    if let Ok(mut guard) = shared.lock() {
+        if batch_idx < guard.store.pending_import_batches.len() {
+            if finished_title.is_some() {
+                guard.store.pending_import_batches.remove(batch_idx);
+            } else {
+                guard.store.pending_import_batches[batch_idx] = batch;
+            }
+            let _ = guard.store.save();
+        }
+    }
+
+    if let Ok(new_playlists) = api::fetch_user_playlists(&token) {
+        if let Ok(mut guard) = shared.lock() {
+            guard.playlists = new_playlists;
+        }
+    }
+    emit_snapshot(app, shared);
+
+    if let Some(title) = finished_title {
+        emit_toast(
+            app,
+            format!("Finished silent background import for \"{title}\"!"),
+            false,
+        );
+    } else if force_now && added > 0 {
+        emit_toast(
+            app,
+            format!("Added {added} more tracks from your background import queue."),
+            false,
+        );
+    }
+    added
+}
+
+#[tauri::command]
+fn run_pending_batches_now(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let shared = state.inner().clone();
+    let app_bg = app.clone();
+    let _ = thread::Builder::new()
+        .name("batch-import-manual".to_string())
+        .spawn(move || {
+            let added = process_pending_batch_wave(&app_bg, &shared, true);
+            if added == 0 {
+                emit_toast(
+                    &app_bg,
+                    "Background queue checked (YouTube quota may be cooling down — will retry automatically).",
+                    false,
+                );
+            }
+        });
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_pending_batches(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.pending_import_batches.clear();
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(&app, "Cleared pending background import queue.", false);
     Ok(())
 }
 
@@ -2555,6 +2821,18 @@ fn main() {
                     }
                 });
 
+            let app_for_batch = app.handle().clone();
+            let state_for_batch = Arc::clone(&state_for_events);
+            let _ = thread::Builder::new()
+                .name("batch-import-worker".to_string())
+                .spawn(move || {
+                    thread::sleep(Duration::from_secs(20));
+                    loop {
+                        let _ = process_pending_batch_wave(&app_for_batch, &state_for_batch, false);
+                        thread::sleep(Duration::from_secs(900));
+                    }
+                });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2592,7 +2870,9 @@ fn main() {
             dismiss_import_onboarding,
             preview_playlist_import,
             execute_playlist_import,
-            apply_imported_taste
+            apply_imported_taste,
+            run_pending_batches_now,
+            clear_pending_batches
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");
