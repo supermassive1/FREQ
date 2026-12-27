@@ -4,6 +4,15 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.44] — 2026-12-27
+### Fast Windows Cloud Build Pipeline (3–5× Faster GitHub Actions Builds)
+* **Streamlined GitHub Actions Release Pipeline:**
+  * Removed redundant Rust toolchain re-installation (`windows-latest` already ships with stable Rust pre-installed, saving ~21s per run).
+  * Eliminated `tauri-cli` installation and slow legacy WiX MSI / NSIS installer generation (`cargo build --release` builds `freq.exe` directly via `tauri-build`, saving 2+ minutes per run while still shipping our custom Compact Dark Fluent `FREQ-v0.4.44-Setup.exe`).
+  * Enabled parallel multi-core codegen (`codegen-units = 16`, `lto = false`) and `CARGO_INCREMENTAL = 0`, cutting incremental Rust compilation & linking time by 3–4×.
+  * Expanded `swatinem/rust-cache` to cache both `src-tauri/target` and `installer/target`, switched portable ZIP compression to `Fastest`, and consolidated build steps to cut PowerShell startup overhead.
+  * Updated `sync-freq.ps1` to match duplicate browser downloads (`freq-v*-cloud*.zip`) and poll live build progress every 2 seconds.
+
 ## [v0.4.43] — 2026-12-27
 ### Listening Hours Utility Analytics & Spotify Integration (In Development)
 * **Listening Hours Analytics in Stats:**

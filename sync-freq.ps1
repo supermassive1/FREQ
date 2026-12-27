@@ -52,9 +52,9 @@ public static class FreqWinPos {
     }
 } catch {}
 
-# Step 1: Locate newest freq-v*-cloud.zip in Downloads
-Write-Host "[1/4] Scanning $downloadsDir for freq-v*-cloud.zip..." -ForegroundColor Cyan
-$zip = Get-ChildItem -Path $downloadsDir -Filter "freq-v*-cloud.zip" |
+# Step 1: Locate newest freq-v*-cloud*.zip in Downloads
+Write-Host "[1/4] Scanning $downloadsDir for freq-v*-cloud*.zip..." -ForegroundColor Cyan
+$zip = Get-ChildItem -Path $downloadsDir -Filter "freq-v*-cloud*.zip" |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1
 
@@ -351,7 +351,7 @@ while (`$runStatus -ne "completed") {
         }
     }
 
-    if (`$runStatus -ne "completed") { Start-Sleep -Seconds 3 }
+    if (`$runStatus -ne "completed") { Start-Sleep -Seconds 2 }
 }
 
 Write-Host ""

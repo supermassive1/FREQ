@@ -17,23 +17,40 @@ concurrency:
 jobs:
   build-windows:
     runs-on: windows-latest
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: "always"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Read version from Cargo.toml & extract release notes
-        id: meta
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri -> target
+            installer -> target
+          shared-key: "freq-windows-fast-v1"
+          cache-on-failure: true
+
+      - name: Build FREQ, Dark Fluent Setup.exe & Portable ZIP
+        id: build
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+          rustc --version
+          cargo --version
+
           $toml = Get-Content src-tauri/Cargo.toml -Raw
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.43"
+            $ver = "0.4.44"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
 
+          # Extract release notes for this version from CHANGELOG.md
           $notesLines = @("Release FREQ v$ver")
           if (Test-Path "CHANGELOG.md") {
             $allLines = Get-Content "CHANGELOG.md"
@@ -47,9 +64,7 @@ jobs:
                 continue
               }
               if ($capturing) {
-                if ($line.StartsWith("## [v")) {
-                  break
-                }
+                if ($line.StartsWith("## [v")) { break }
                 $extracted += $line
               }
             }
@@ -61,53 +76,35 @@ jobs:
           }
           Set-Content -Path "release-notes.md" -Value ($notesLines -join [Environment]::NewLine) -Encoding UTF8
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+          # 1. Compile FREQ native Tauri v2 Windows binary directly (skips slow tauri-cli, WiX MSI & NSIS)
+          Write-Host "Building freq.exe (release)..."
+          cargo build --release --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "src-tauri -> target"
-          shared-key: "freq-windows"
-          cache-on-failure: true
-
-      - name: Install Tauri CLI v2
-        shell: pwsh
-        run: cargo install tauri-cli --version "^2" --locked
-
-      - name: Build FREQ (Tauri v2 release + MSI/NSIS installers)
-        working-directory: src-tauri
-        run: cargo tauri build
-
-      - name: Build Compact Dark Fluent Setup Installer (FREQ-Setup.exe)
-        id: fluent_setup
-        shell: pwsh
-        run: |
+          # 2. Compile Compact Dark Fluent Setup Installer embedding freq.exe + icon.ico
+          Write-Host "Building FREQ-v$ver-Setup.exe..."
           cargo build --release --manifest-path installer/Cargo.toml
-          $setupName = "FREQ-v${{ steps.meta.outputs.version }}-Setup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $setupName = "FREQ-v$ver-Setup.exe"
           Copy-Item "installer/target/release/freq-setup.exe" -Destination $setupName -Force
           echo "setup_exe=$setupName" >> $env:GITHUB_OUTPUT
 
-      - name: Package portable Windows ZIP
-        id: pkg
-        shell: pwsh
-        run: |
-          $zipName = "FREQ-v${{ steps.meta.outputs.version }}-windows-x64.zip"
+          # 3. Package Portable Windows ZIP with Fastest compression
+          $zipName = "FREQ-v$ver-windows-x64.zip"
           $filesToZip = @("src-tauri/target/release/freq.exe")
           if (Test-Path "CHANGELOG.md") { $filesToZip += "CHANGELOG.md" }
-          Compress-Archive -Path $filesToZip -DestinationPath $zipName -Force
+          Compress-Archive -Path $filesToZip -DestinationPath $zipName -CompressionLevel Fastest -Force
           echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
 
-      - name: Publish GitHub Release (Fluent Setup.exe, Portable ZIP, MSI, NSIS & Auto-Updater Binary)
+      - name: Publish GitHub Release (Fluent Setup.exe, freq.exe & Portable ZIP)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: FREQ ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ steps.build.outputs.tag }}
+          name: FREQ ${{ steps.build.outputs.tag }}
           body_path: release-notes.md
           files: |
-            ${{ steps.fluent_setup.outputs.setup_exe }}
+            ${{ steps.build.outputs.setup_exe }}
             src-tauri/target/release/freq.exe
-            ${{ steps.pkg.outputs.zip_name }}
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/nsis/*.exe
+            ${{ steps.build.outputs.zip_name }}
           make_latest: true

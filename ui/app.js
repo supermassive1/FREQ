@@ -4871,7 +4871,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.43")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.44")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -5023,7 +5023,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.43",
+            version: state.version || "0.4.44",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "WinterSnow",
@@ -5056,7 +5056,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.43"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.44"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
