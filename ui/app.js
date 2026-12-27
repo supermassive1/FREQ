@@ -1399,7 +1399,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.58";
+    const curVer = state.version || "0.4.59";
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -6915,7 +6915,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.58")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.59")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -7067,7 +7067,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.58",
+            version: state.version || "0.4.59",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -7100,7 +7100,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.58"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.59"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };

@@ -110,11 +110,18 @@ pub struct YouTubeAuthState {
     pub yt_session_connected: bool,
 }
 
+fn env_or_empty(key: &str) -> String {
+    std::env::var(key)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default()
+}
+
 impl Default for YouTubeAuthState {
     fn default() -> Self {
         Self {
-            client_id: "28170379305-09pns4ofmp9sorve4nfhtqtb3a7jaa7m.apps.googleusercontent.com".to_string(),
-            client_secret: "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".to_string(),
+            client_id: env_or_empty("FREQ_YT_CLIENT_ID"),
+            client_secret: env_or_empty("FREQ_YT_CLIENT_SECRET"),
             access_token: String::new(),
             refresh_token: String::new(),
             expires_at_unix: 0,
@@ -491,17 +498,17 @@ impl FreqProfileStore {
     }
 
     pub fn load() -> Self {
-        let mut store = Self::store_path()
+        let mut store: Self = Self::store_path()
             .ok()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
         if store.yt_auth.client_id.trim().is_empty() {
-            store.yt_auth.client_id = "28170379305-09pns4ofmp9sorve4nfhtqtb3a7jaa7m.apps.googleusercontent.com".to_string();
+            store.yt_auth.client_id = env_or_empty("FREQ_YT_CLIENT_ID");
         }
         if store.yt_auth.client_secret.trim().is_empty() {
-            store.yt_auth.client_secret = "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".to_string();
+            store.yt_auth.client_secret = env_or_empty("FREQ_YT_CLIENT_SECRET");
         }
 
         // Clean any legacy "YouTube Music" / placeholder genres from saved scrobbles & taste seeds

@@ -4,6 +4,12 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.59] — 2026-12-27
+### Security Hardening: Removed Plaintext OAuth Credentials from Source
+* **OAuth Key Rotation & Environment-Variable Loading (`storage.rs`):**
+  * Removed hardcoded plaintext YouTube OAuth `client_id` and `client_secret` defaults from `src-tauri/src/storage.rs`.
+  * Credentials now fall back strictly to environment variables (`FREQ_YT_CLIENT_ID` / `FREQ_YT_CLIENT_SECRET`) or user-provided values stored locally on disk, ensuring zero secrets appear in source code or release archives.
+
 ## [v0.4.58] — 2026-12-27
 ### SHA-256 Release Verification, SECURITY.md & SignPath Foundation Readiness
 * **Automatic SHA-256 Verification in the Desktop Updater:**
