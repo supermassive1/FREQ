@@ -532,18 +532,65 @@ pub fn run_oauth_loopback_flow(client_id: String, client_secret: String, read_on
 
     open_external_url(&auth_url)?;
 
-    let mut auth_code: Option<String> = None;
+    let mut connected_tokens: Option<(String, String, u64)> = None;
+    let mut exchange_error: Option<String> = None;
+
     for request in server.incoming_requests() {
         let url_str = request.url().to_string();
         if url_str.starts_with("/callback") {
             let returned_state = extract_query_param(&url_str, "state");
-            if returned_state.as_deref() == Some(csrf_state.as_str()) {
-                auth_code = extract_query_param(&url_str, "code");
-            }
-            let body = if auth_code.is_some() {
-                "<html><body style='background:#08090d;color:#fff;font-family:sans-serif;padding:40px'><h2>FREQ Connected to YouTube Music</h2><p>You can close this browser tab and return to FREQ.</p></body></html>"
+            let auth_code = if returned_state.as_deref() == Some(csrf_state.as_str()) {
+                extract_query_param(&url_str, "code")
             } else {
-                "<html><body style='background:#08090d;color:#fff;font-family:sans-serif;padding:40px'><h2>FREQ Sign-In Incomplete</h2><p>No authorization code was received.</p></body></html>"
+                None
+            };
+
+            if let Some(code) = auth_code {
+                let agent = http_agent();
+                let mut params: Vec<(&str, &str)> = vec![
+                    ("code", code.as_str()),
+                    ("client_id", client_id.as_str()),
+                    ("redirect_uri", redirect_uri.as_str()),
+                    ("grant_type", "authorization_code"),
+                ];
+                if !client_secret.trim().is_empty() {
+                    params.push(("client_secret", client_secret.as_str()));
+                }
+
+                match agent
+                    .post("https://oauth2.googleapis.com/token")
+                    .send_form(&params)
+                    .map_err(|e| format_ureq_err("Google token endpoint error", e))
+                    .and_then(|resp| {
+                        resp.into_json::<TokenResponse>()
+                            .map_err(|e| format!("Invalid token JSON: {e}"))
+                    }) {
+                    Ok(parsed) if !parsed.access_token.trim().is_empty() => {
+                        connected_tokens = Some((
+                            parsed.access_token,
+                            parsed.refresh_token.unwrap_or_default(),
+                            parsed.expires_in.unwrap_or(3600),
+                        ));
+                    }
+                    Ok(_) => {
+                        exchange_error = Some("Google sign-in returned an empty access token".to_string());
+                    }
+                    Err(err) => {
+                        exchange_error = Some(err);
+                    }
+                }
+            } else {
+                exchange_error = Some("Google sign-in did not return an authorization code".to_string());
+            }
+
+            // Strictly serve the 3D concrete & subwoofer page ONLY once the account is connected.
+            const OAUTH_SUCCESS_HTML: &str = include_str!("oauth_callback.html");
+            const OAUTH_ERROR_HTML: &str = "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div><h2 style='margin:0 0 10px;font-size:22px'>FREQ Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:14px'>Your account was not connected. You can close this browser tab and try again from FREQ.</p></div></body></html>";
+
+            let body = if connected_tokens.is_some() {
+                OAUTH_SUCCESS_HTML
+            } else {
+                OAUTH_ERROR_HTML
             };
             let resp = tiny_http::Response::from_string(body)
                 .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap());
@@ -552,31 +599,16 @@ pub fn run_oauth_loopback_flow(client_id: String, client_secret: String, read_on
         }
     }
 
-    let code = auth_code.ok_or_else(|| "Google sign-in did not return an authorization code".to_string())?;
+    let (access_token, refresh_token, expires_in) = match connected_tokens {
+        Some(t) => t,
+        None => {
+            return Err(exchange_error.unwrap_or_else(|| {
+                "Google sign-in did not complete".to_string()
+            }));
+        }
+    };
 
     let agent = http_agent();
-    let mut params: Vec<(&str, &str)> = vec![
-        ("code", code.as_str()),
-        ("client_id", client_id.as_str()),
-        ("redirect_uri", redirect_uri.as_str()),
-        ("grant_type", "authorization_code"),
-    ];
-    if !client_secret.trim().is_empty() {
-        params.push(("client_secret", client_secret.as_str()));
-    }
-
-    let token_resp = agent
-        .post("https://oauth2.googleapis.com/token")
-        .send_form(&params)
-        .map_err(|e| format_ureq_err("Google token endpoint error", e))?;
-
-    let parsed: TokenResponse = token_resp
-        .into_json()
-        .map_err(|e| format!("Invalid token JSON: {e}"))?;
-    let access_token = parsed.access_token;
-    let refresh_token = parsed.refresh_token.unwrap_or_default();
-    let expires_in = parsed.expires_in.unwrap_or(3600);
-
     let mut account_label = "Connected YouTube Account".to_string();
     if let Ok(pl_resp) = agent
         .get("https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=1")

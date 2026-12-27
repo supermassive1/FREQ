@@ -4,6 +4,14 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.40] — 2026-12-26
+### Interactive 3D OAuth Confirmation Transition & Subwoofer Q Easter Egg
+* **Grungy 3D Concrete Slam, Sinkhole Collapse & Power-Strip Blackout OAuth Page:**
+  * Replaced the plain local `127.0.0.1/callback` confirmation screen with a dark, dimly lit 3D cinema scene locked to a side perspective (no OrbitControls overhead, lower RAM/CPU usage), strictly gated to appear **only after** Google OAuth token exchange confirms your YouTube Music account is connected.
+  * High-resolution forged-steel **`F` `R` `E` `Q`** monoliths slam vertically onto weathered concrete, topple backward, and crack the ground rapidly as the recessed **`Q`** subwoofer pumps—buckling 24 interlocking 3D concrete slabs before the floor shears away into a dark sinkhole.
+  * As **`Q`** plunges into the pit, its trailing power cord snaps taut over the crater rim, whipping its 3-prong plug up into the air to click cleanly into an industrial **power strip** at the edge of the hole with an electrical spark before cutting the entire scene to black and pausing GPU rendering.
+  * Automatically disposes all WebGL geometries, PBR textures, offscreen canvases, AudioContext handles, and WebGL context (`WEBGL_lose_context`) on page close/unload so zero resources linger.
+
 ## [v0.4.39] — 2026-12-26
 ### Performance Overhaul & Custom Branded Windows EXE / MSI Installer
 * **Custom Branded Windows Setup Installer (EXE & MSI):**
