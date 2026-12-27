@@ -205,6 +205,8 @@ pub struct FreqProfileStore {
     pub taste_onboarding_done: bool,
     #[serde(default)]
     pub last_seen_version: String,
+    #[serde(default)]
+    pub playlist_import_onboarding_done: bool,
 }
 
 impl Default for FreqProfileStore {
@@ -238,6 +240,7 @@ impl Default for FreqProfileStore {
             cached_buffet: CachedBuffet::default(),
             taste_onboarding_done: false,
             last_seen_version: String::new(),
+            playlist_import_onboarding_done: false,
         }
     }
 }

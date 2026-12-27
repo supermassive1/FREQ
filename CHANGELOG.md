@@ -4,6 +4,12 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.28] — 2026-12-26
+### Free Playlist Importer (Spotify, Apple Music & Last.fm)
+* **Onboarding Playlist Import Prompt:** New users are now asked right in the startup launcher whether they want to import existing playlists from **Spotify**, **Apple Music**, or **Last.fm** (with a one-click **Yes** or **No, Skip** choice).
+* **Import Anytime from Settings:** Established users can launch the **Playlist Importer** anytime under **Settings → Playlist Import & Transfer**.
+* **Direct YouTube Account Saving:** FREQ reads public Spotify/Apple Music playlist links, Last.fm profiles (Top Tracks, Loved, or Recent), or exported CSV/text tracklists, matches each song on YouTube, and creates the new playlist directly in your connected YouTube Google account—completely free.
+
 ## [v0.4.27] — 2026-12-26
 ### Branded Platform Launcher & New Geometric "F" App Icon
 * **Branded Startup Launcher:** Redesigned the initial platform selection screen using the geometric **FREQ** wordmark, dark studio surfaces, crisp platform cards, and a cleaner footer toggle.

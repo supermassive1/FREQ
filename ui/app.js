@@ -22,6 +22,8 @@
   let nowPlayingGlow = false;
   let isDraggingVolume = false;
   let releaseNotesShown = false;
+  let importPreviewData = null;
+  let importInFlight = false;
   let commentsCache = {};
   let searchTimer = null;
   let lastSearchResult = null;
@@ -199,6 +201,10 @@
         const remember = !!$("chk-remember-platform")?.checked;
         if (pid === "YouTubeMusic") {
           invoke("update_settings", { patch: { remember_platform: remember } });
+          if (!state.playlist_import_onboarding_done) {
+            renderLauncherImportPrompt();
+            return;
+          }
           closeLauncher();
           if (state.signed_in) {
             invoke("bootstrap_profile");
@@ -210,6 +216,48 @@
         }
       });
     });
+  }
+
+  function renderLauncherImportPrompt() {
+    const grid = $("launcher-grid");
+    if (!grid) return;
+    grid.style.gridTemplateColumns = "1fr";
+    grid.innerHTML = `
+      <div class="launcher-import-step">
+        <h2>Import Your Playlists?</h2>
+        <p>Moving from another music app? FREQ can match your songs on YouTube and save your playlists directly to your connected YouTube Google account for free.</p>
+        <div class="import-source-pills">
+          <span class="import-source-pill"><span class="import-source-dot" style="background:#1db954"></span>Spotify</span>
+          <span class="import-source-pill"><span class="import-source-dot" style="background:#fa243c"></span>Apple Music</span>
+          <span class="import-source-pill"><span class="import-source-dot" style="background:#d51007"></span>Last.fm</span>
+        </div>
+        <div class="launcher-import-actions">
+          <button id="btn-onboard-import-yes" class="btn-primary">Yes, Import Playlists</button>
+          <button id="btn-onboard-import-no" class="btn-secondary">No, Skip for Now</button>
+        </div>
+      </div>
+    `;
+    $("btn-onboard-import-yes").onclick = () => {
+      grid.style.gridTemplateColumns = "";
+      closeLauncher();
+      if (state.signed_in) {
+        invoke("bootstrap_profile");
+        openPlaylistImportModal("Spotify");
+      } else {
+        showToast("Connect your YouTube Google account first, then your Playlist Importer will be ready in Settings.", false);
+        openAccountModal();
+      }
+    };
+    $("btn-onboard-import-no").onclick = () => {
+      grid.style.gridTemplateColumns = "";
+      invoke("dismiss_import_onboarding");
+      closeLauncher();
+      if (state.signed_in) {
+        invoke("bootstrap_profile");
+      } else {
+        openAccountModal();
+      }
+    };
   }
 
   function renderTopAndSidebar() {
@@ -1013,6 +1061,18 @@
         </div>
 
         <div class="panel-box">
+          <h3 style="margin-bottom:8px">Playlist Import &amp; Transfer</h3>
+          <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">
+            Import playlists from Spotify, Apple Music, or your Last.fm profile and save them directly to your connected YouTube Google account.
+          </p>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <button id="settings-import-spotify" class="btn-secondary">Import from Spotify</button>
+            <button id="settings-import-apple" class="btn-secondary">Import from Apple Music</button>
+            <button id="settings-import-lastfm" class="btn-secondary">Import from Last.fm</button>
+          </div>
+        </div>
+
+        <div class="panel-box">
           <h3 style="margin-bottom:8px">Diagnostics &amp; Logs</h3>
           <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:14px">
             Toggle verbose player &amp; engine logging or open the logs folder in File Explorer.
@@ -1037,6 +1097,9 @@
       $("lbl-fs").textContent = `${e.target.value}px`;
       invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
     });
+    $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
+    $("settings-import-apple")?.addEventListener("click", () => openPlaylistImportModal("AppleMusic"));
+    $("settings-import-lastfm")?.addEventListener("click", () => openPlaylistImportModal("LastFm"));
     $("settings-log-toggle")?.addEventListener("click", () => {
       invoke("update_settings", { patch: { debug_logging: !state.debug_logging } });
     });
@@ -1358,6 +1421,198 @@
     document.addEventListener("keydown", onKeyDown);
     $("rn-close-x").onclick = closeFn;
     $("rn-got-it").onclick = closeFn;
+  }
+
+  function openPlaylistImportModal(initialSource = "Spotify") {
+    let activeSource = initialSource || "Spotify";
+    importPreviewData = null;
+
+    const card = $("modal-card");
+    const backdrop = $("modal-backdrop");
+    card.style.maxWidth = "640px";
+
+    const renderModalBody = () => {
+      const isSpotify = activeSource === "Spotify";
+      const isApple = activeSource === "AppleMusic";
+      const isLastfm = activeSource === "LastFm";
+
+      const placeholder = isSpotify
+        ? "https://open.spotify.com/playlist/..."
+        : isApple
+          ? "https://music.apple.com/us/playlist/..."
+          : "Last.fm username or https://www.last.fm/user/...";
+      const fieldLabel = isSpotify
+        ? "Public Spotify Playlist URL"
+        : isApple
+          ? "Public Apple Music Playlist URL"
+          : "Last.fm Username or Profile URL";
+
+      const previewHtml = importPreviewData ? `
+        <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong>${esc(importPreviewData.note)}</strong>
+            <span style="font-size:12px;color:var(--text-muted)">${importPreviewData.tracks.length} tracks ready</span>
+          </div>
+          <div class="imp-preview-list">
+            ${importPreviewData.tracks.map((t, i) => `
+              <div class="imp-preview-row">
+                <span>${i + 1}. <strong>${esc(t.title)}</strong></span>
+                <span style="color:var(--text-muted)">${esc(t.artist)}</span>
+              </div>
+            `).join("")}
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 150px;gap:10px">
+            <div class="imp-field" style="margin-bottom:0">
+              <label for="imp-pl-title">New YouTube Playlist Name</label>
+              <input id="imp-pl-title" class="imp-input" type="text" value="${esc(importPreviewData.suggested_title)}" />
+            </div>
+            <div class="imp-field" style="margin-bottom:0">
+              <label for="imp-pl-privacy">Visibility</label>
+              <select id="imp-pl-privacy" class="imp-select">
+                <option value="private" selected>Private</option>
+                <option value="unlisted">Unlisted</option>
+                <option value="public">Public</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      ` : "";
+
+      card.innerHTML = `
+        <div class="modal-header">
+          <div>
+            <h2 style="margin:0">Import Playlists to YouTube</h2>
+            <p style="font-size:12.5px;color:var(--text-muted);margin-top:4px">Match tracks on YouTube and save directly to your connected Google account.</p>
+          </div>
+          <button class="icon-btn" id="imp-close-x" aria-label="Close">✕</button>
+        </div>
+
+        <div class="imp-tabs">
+          <button class="imp-tab ${isSpotify ? "active" : ""}" data-imp-src="Spotify">Spotify</button>
+          <button class="imp-tab ${isApple ? "active" : ""}" data-imp-src="AppleMusic">Apple Music</button>
+          <button class="imp-tab ${isLastfm ? "active" : ""}" data-imp-src="LastFm">Last.fm</button>
+        </div>
+
+        <div class="imp-field">
+          <label for="imp-input">${fieldLabel}</label>
+          <input id="imp-input" class="imp-input" type="text" placeholder="${placeholder}" />
+        </div>
+
+        ${isLastfm ? `
+          <div class="imp-field">
+            <label for="imp-lfm-mode">Last.fm Track Source</label>
+            <select id="imp-lfm-mode" class="imp-select">
+              <option value="top_overall">Top Tracks (All Time)</option>
+              <option value="top_12month">Top Tracks (Last 12 Months)</option>
+              <option value="top_1month">Top Tracks (Last 30 Days)</option>
+              <option value="top_7day">Top Tracks (Last 7 Days)</option>
+              <option value="loved">Loved Tracks</option>
+              <option value="recent">Recent Tracks</option>
+            </select>
+          </div>
+        ` : `
+          <div class="imp-field">
+            <label for="imp-raw">Optional: Paste CSV (Exportify) or "Artist - Song" lines (or upload a .csv/.txt file)</label>
+            <textarea id="imp-raw" class="imp-textarea" placeholder="Artist - Song Title&#10;Or paste a CSV export here..."></textarea>
+            <input id="imp-file" type="file" accept=".csv,.txt" style="margin-top:6px;font-size:12px;color:var(--text-muted)" />
+          </div>
+        `}
+
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button id="imp-btn-preview" class="btn-secondary">Load &amp; Preview Tracks</button>
+          ${importPreviewData ? `<button id="imp-btn-create" class="btn-primary" ${importInFlight ? "disabled" : ""}>Create Playlist on YouTube</button>` : ""}
+        </div>
+
+        <div id="imp-status-box" class="imp-progress-wrap hidden">
+          <div id="imp-status-msg" style="font-size:12.5px;font-weight:600">Preparing import...</div>
+          <div class="imp-progress-bar"><div id="imp-progress-fill" class="imp-progress-fill"></div></div>
+          <div id="imp-status-sub" style="font-size:11.5px;color:var(--text-muted)"></div>
+        </div>
+
+        ${previewHtml}
+      `;
+
+      const closeImp = () => {
+        card.style.maxWidth = "";
+        backdrop.classList.add("hidden");
+      };
+      $("imp-close-x").onclick = closeImp;
+
+      card.querySelectorAll("[data-imp-src]").forEach((btn) => {
+        btn.onclick = () => {
+          activeSource = btn.dataset.impSrc;
+          importPreviewData = null;
+          renderModalBody();
+        };
+      });
+
+      const fileInput = $("imp-file");
+      if (fileInput) {
+        fileInput.onchange = async (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const text = await f.text();
+          const ta = $("imp-raw");
+          if (ta) ta.value = text;
+        };
+      }
+
+      $("imp-btn-preview").onclick = async () => {
+        const inputVal = $("imp-input")?.value?.trim() || "";
+        const modeVal = $("imp-lfm-mode")?.value || "top_overall";
+        const rawVal = $("imp-raw")?.value || "";
+        if (!inputVal && !rawVal.trim()) {
+          showToast("Enter a playlist URL, Last.fm username, or paste/upload a tracklist first.", true);
+          return;
+        }
+        $("imp-btn-preview").disabled = true;
+        $("imp-btn-preview").textContent = "Loading tracks...";
+        try {
+          importPreviewData = await invoke("preview_playlist_import", {
+            source: activeSource,
+            input: inputVal,
+            mode: modeVal,
+            rawText: rawVal
+          });
+          renderModalBody();
+        } catch (err) {
+          showToast(String(err), true);
+          $("imp-btn-preview").disabled = false;
+          $("imp-btn-preview").textContent = "Load & Preview Tracks";
+        }
+      };
+
+      const createBtn = $("imp-btn-create");
+      if (createBtn && importPreviewData) {
+        createBtn.onclick = async () => {
+          if (!state?.signed_in) {
+            showToast("Connect your YouTube Google account first to save playlists.", true);
+            openAccountModal();
+            return;
+          }
+          const plTitle = $("imp-pl-title")?.value?.trim() || importPreviewData.suggested_title;
+          const plPrivacy = $("imp-pl-privacy")?.value || "private";
+          importInFlight = true;
+          createBtn.disabled = true;
+          const box = $("imp-status-box");
+          if (box) box.classList.remove("hidden");
+          try {
+            await invoke("execute_playlist_import", {
+              playlistTitle: plTitle,
+              privacy: plPrivacy,
+              tracks: importPreviewData.tracks
+            });
+          } catch (err) {
+            importInFlight = false;
+            createBtn.disabled = false;
+            showToast(String(err), true);
+          }
+        };
+      }
+    };
+
+    backdrop.classList.remove("hidden");
+    renderModalBody();
   }
 
   function openAccountModal() {
@@ -1702,6 +1957,23 @@
         if (stageOpen) updateActiveLyric(false);
       });
       await listen("toast", (ev) => showToast(ev.payload.message, ev.payload.is_error));
+      await listen("import-progress", (ev) => {
+        const p = ev.payload;
+        const box = $("imp-status-box");
+        const msg = $("imp-status-msg");
+        const fill = $("imp-progress-fill");
+        const sub = $("imp-status-sub");
+        if (box) box.classList.remove("hidden");
+        if (msg) msg.textContent = p.error ? `Error: ${p.error}` : p.message;
+        const pct = p.total > 0 ? Math.min(100, Math.round((p.current / p.total) * 100)) : (p.done ? 100 : 10);
+        if (fill) fill.style.width = `${pct}%`;
+        if (sub) sub.textContent = `Matched: ${p.matched} • Unmatched: ${p.failed}`;
+        if (p.done) {
+          importInFlight = false;
+          const btn = $("imp-btn-create");
+          if (btn) btn.disabled = false;
+        }
+      });
     }
 
     $("btn-update-relaunch").onclick = () => invoke("install_update");

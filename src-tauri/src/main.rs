@@ -3,6 +3,7 @@
 mod api;
 mod logger;
 mod lyrics;
+mod importer;
 mod media_keys;
 mod platform;
 mod player;
@@ -213,6 +214,7 @@ pub struct AppSnapshot {
     pub has_github_token: bool,
     pub taste_seeds: Vec<String>,
     pub taste_onboarding_done: bool,
+    pub playlist_import_onboarding_done: bool,
     pub recent_searches: Vec<String>,
     pub update_info: Option<updater::UpdateInfo>,
     pub release_notes: ReleaseNotesPayload,
@@ -1053,6 +1055,7 @@ impl BackendState {
             has_github_token: !self.store.github_token.trim().is_empty(),
             taste_seeds: self.store.taste_seeds.clone(),
             taste_onboarding_done: self.store.taste_onboarding_done,
+            playlist_import_onboarding_done: self.store.playlist_import_onboarding_done,
             recent_searches: self.store.search_history.iter().rev().take(10).map(|s| s.query.clone()).collect(),
             update_info: self.update_info.clone(),
             release_notes: build_release_notes_payload(
@@ -1712,6 +1715,226 @@ fn toggle_mute_internal(app: AppHandle, state: SharedState) {
 }
 
 #[tauri::command]
+fn dismiss_import_onboarding(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.playlist_import_onboarding_done = true;
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+fn preview_playlist_import(
+    source: String,
+    input: String,
+    mode: String,
+    raw_text: String,
+) -> Result<importer::ImportPreview, String> {
+    importer::preview_import(&source, &input, &mode, &raw_text)
+}
+
+#[tauri::command]
+fn execute_playlist_import(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playlist_title: String,
+    privacy: String,
+    tracks: Vec<importer::ImportedTrack>,
+) -> Result<(), String> {
+    if tracks.is_empty() {
+        return Err("No tracks to import.".to_string());
+    }
+    let shared = state.inner().clone();
+    let app_bg = app.clone();
+    let title_clean = if playlist_title.trim().is_empty() {
+        "FREQ Imported Playlist".to_string()
+    } else {
+        playlist_title.trim().to_string()
+    };
+
+    let _ = thread::Builder::new()
+        .name("playlist-importer".to_string())
+        .spawn(move || {
+            let emit_prog = |ev: importer::ImportProgressEvent| {
+                let _ = app_bg.emit("import-progress", ev);
+            };
+
+            let token = {
+                let mut guard = match shared.lock() {
+                    Ok(g) => g,
+                    Err(_) => return,
+                };
+                match api::ensure_valid_access_token(&mut guard.store.yt_auth) {
+                    Ok(t) => {
+                        let _ = guard.store.save();
+                        t
+                    }
+                    Err(e) => {
+                        emit_prog(importer::ImportProgressEvent {
+                            phase: "error".to_string(),
+                            current: 0,
+                            total: tracks.len(),
+                            matched: 0,
+                            failed: 0,
+                            message: "Please connect your YouTube Google account first.".to_string(),
+                            playlist_title: title_clean.clone(),
+                            playlist_id: String::new(),
+                            done: true,
+                            error: Some(e),
+                        });
+                        return;
+                    }
+                }
+            };
+
+            let total = tracks.len();
+            let mut matched_ids: Vec<String> = Vec::new();
+            let mut seen_ids: HashSet<String> = HashSet::new();
+            let mut failed = 0usize;
+
+            for (idx, tr) in tracks.iter().enumerate() {
+                let label = if tr.artist.is_empty() {
+                    tr.title.clone()
+                } else {
+                    format!("{} — {}", tr.artist, tr.title)
+                };
+                emit_prog(importer::ImportProgressEvent {
+                    phase: "matching".to_string(),
+                    current: idx + 1,
+                    total,
+                    matched: matched_ids.len(),
+                    failed,
+                    message: format!("Searching YouTube ({}/{total}): {label}", idx + 1),
+                    playlist_title: title_clean.clone(),
+                    playlist_id: String::new(),
+                    done: false,
+                    error: None,
+                });
+
+                match api::resolve_video_id_recursive(&token, &tr.artist, &tr.title, 0) {
+                    Ok((vid, _)) if !vid.is_empty() => {
+                        if seen_ids.insert(vid.clone()) {
+                            matched_ids.push(vid);
+                        }
+                    }
+                    _ => {
+                        failed += 1;
+                    }
+                }
+                thread::sleep(Duration::from_millis(80));
+            }
+
+            if matched_ids.is_empty() {
+                emit_prog(importer::ImportProgressEvent {
+                    phase: "error".to_string(),
+                    current: total,
+                    total,
+                    matched: 0,
+                    failed,
+                    message: "Could not match any tracks on YouTube.".to_string(),
+                    playlist_title: title_clean.clone(),
+                    playlist_id: String::new(),
+                    done: true,
+                    error: Some("No matching YouTube videos found (or YouTube API quota reached).".to_string()),
+                });
+                return;
+            }
+
+            emit_prog(importer::ImportProgressEvent {
+                phase: "creating".to_string(),
+                current: 0,
+                total: matched_ids.len(),
+                matched: matched_ids.len(),
+                failed,
+                message: format!("Creating YouTube playlist \"{title_clean}\"..."),
+                playlist_title: title_clean.clone(),
+                playlist_id: String::new(),
+                done: false,
+                error: None,
+            });
+
+            let playlist_id = match api::create_youtube_playlist(
+                &token,
+                &title_clean,
+                "Imported with FREQ Desktop Music Player",
+                &privacy,
+            ) {
+                Ok(id) => id,
+                Err(e) => {
+                    emit_prog(importer::ImportProgressEvent {
+                        phase: "error".to_string(),
+                        current: 0,
+                        total: matched_ids.len(),
+                        matched: matched_ids.len(),
+                        failed,
+                        message: "Failed to create playlist on YouTube.".to_string(),
+                        playlist_title: title_clean.clone(),
+                        playlist_id: String::new(),
+                        done: true,
+                        error: Some(e),
+                    });
+                    return;
+                }
+            };
+
+            let mut added = 0usize;
+            for (idx, vid) in matched_ids.iter().enumerate() {
+                emit_prog(importer::ImportProgressEvent {
+                    phase: "saving".to_string(),
+                    current: idx + 1,
+                    total: matched_ids.len(),
+                    matched: added,
+                    failed,
+                    message: format!("Adding track {}/{} to YouTube playlist...", idx + 1, matched_ids.len()),
+                    playlist_title: title_clean.clone(),
+                    playlist_id: playlist_id.clone(),
+                    done: false,
+                    error: None,
+                });
+                if api::add_video_to_youtube_playlist(&token, &playlist_id, vid).is_ok() {
+                    added += 1;
+                }
+                thread::sleep(Duration::from_millis(120));
+            }
+
+            // Refresh user playlists & mark import onboarding complete
+            if let Ok(new_playlists) = api::fetch_user_playlists(&token) {
+                if let Ok(mut guard) = shared.lock() {
+                    guard.playlists = new_playlists;
+                    guard.store.playlist_import_onboarding_done = true;
+                    let _ = guard.store.save();
+                }
+            } else if let Ok(mut guard) = shared.lock() {
+                guard.store.playlist_import_onboarding_done = true;
+                let _ = guard.store.save();
+            }
+
+            emit_snapshot(&app_bg, &shared);
+            emit_toast(
+                &app_bg,
+                format!("Saved \"{title_clean}\" ({added} tracks) to your YouTube account!"),
+                false,
+            );
+            emit_prog(importer::ImportProgressEvent {
+                phase: "done".to_string(),
+                current: added,
+                total: matched_ids.len(),
+                matched: added,
+                failed,
+                message: format!("Done! Saved {added} tracks to \"{title_clean}\" on your YouTube account."),
+                playlist_title: title_clean,
+                playlist_id,
+                done: true,
+                error: None,
+            });
+        });
+
+    Ok(())
+}
+
+#[tauri::command]
 fn toggle_mute(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
     toggle_mute_internal(app, state.inner().clone());
     Ok(())
@@ -2316,7 +2539,10 @@ fn main() {
             get_track_comments,
             save_taste_seeds,
             dismiss_release_notes,
-            toggle_mute
+            toggle_mute,
+            dismiss_import_onboarding,
+            preview_playlist_import,
+            execute_playlist_import
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");

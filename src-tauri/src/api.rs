@@ -394,6 +394,47 @@ pub fn ensure_valid_access_token(auth: &mut YouTubeAuthState) -> Result<String, 
     Ok(auth.access_token.clone())
 }
 
+pub fn create_youtube_playlist(
+    access_token: &str,
+    title: &str,
+    description: &str,
+    privacy_status: &str,
+) -> Result<String, String> {
+    let clean_title = if title.trim().is_empty() {
+        "FREQ Imported Playlist"
+    } else {
+        title.trim()
+    };
+    let privacy = match privacy_status.trim().to_lowercase().as_str() {
+        "public" => "public",
+        "unlisted" => "unlisted",
+        _ => "private",
+    };
+    let payload = serde_json::json!({
+        "snippet": {
+            "title": clean_title,
+            "description": description
+        },
+        "status": {
+            "privacyStatus": privacy
+        }
+    });
+    let resp = http_agent()
+        .post("https://www.googleapis.com/youtube/v3/playlists?part=snippet,status")
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .send_json(payload)
+        .map_err(|e| format_ureq_err("YouTube create playlist failed", e))?;
+
+    let val: Value = resp
+        .into_json()
+        .map_err(|e| format!("Invalid create playlist response JSON: {e}"))?;
+    val.get("id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "YouTube did not return a playlist ID.".to_string())
+}
+
 pub fn add_video_to_youtube_playlist(
     access_token: &str,
     playlist_id: &str,
