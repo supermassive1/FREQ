@@ -1399,7 +1399,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.59";
+    const curVer = state.version || "0.4.60";
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -1425,42 +1425,39 @@
       return;
     }
 
-    let statusStrong = `FREQ v${curVer}`;
-    let detailText = "Desktop Launcher Hub";
+    let statusStrong = "Updates";
+    let detailText = "Check for new releases";
     if (checking) {
       statusStrong = "Checking for updates...";
-      detailText = "Contacting GitHub Releases";
+      detailText = "";
     } else if (errMsg) {
       statusStrong = "Update issue";
       detailText = errMsg;
     } else if (hasUpdate) {
-      statusStrong = `Update available · v${info.latest_version}`;
-      detailText = info.has_sha256sums
-        ? `Current v${curVer} · SHA-256 verified update`
-        : `Current v${curVer} · Direct app update`;
+      statusStrong = `v${info.latest_version} available`;
+      detailText = info.has_sha256sums ? "SHA-256 verified" : "Ready to install";
     } else if (info) {
-      statusStrong = `Up to date · v${curVer}`;
-      detailText = "Latest GitHub release installed";
+      statusStrong = "Up to date";
+      detailText = "Latest release installed";
     }
 
     bar.innerHTML = `
       <div class="launcher-update-row">
-        <div class="launcher-update-meta" title="${esc(detailText)}">
+        <div class="launcher-update-meta" title="${esc(detailText || statusStrong)}">
           <span class="launcher-update-status-strong">${esc(statusStrong)}</span>
-          <span class="launcher-update-sep" aria-hidden="true">·</span>
-          <span class="launcher-update-detail">${esc(detailText)}</span>
+          ${detailText ? `<span class="launcher-update-sep" aria-hidden="true">·</span><span class="launcher-update-detail">${esc(detailText)}</span>` : ""}
         </div>
         <div class="launcher-update-actions">
-          <button type="button" id="btn-launcher-check-updates" class="launcher-update-btn" ${checking ? "disabled" : ""}>
-            ${refreshIcon}
-            <span>${checking ? "Checking..." : "Check for Updates"}</span>
-          </button>
           ${hasUpdate ? `
             <button type="button" id="btn-launcher-install-update" class="launcher-update-btn primary" ${checking ? "disabled" : ""}>
               ${downloadIcon}
               <span>${errMsg ? `Retry v${esc(info.latest_version)}` : `Update to v${esc(info.latest_version)}`}</span>
             </button>
           ` : ""}
+          <button type="button" id="btn-launcher-check-updates" class="launcher-update-btn" ${checking ? "disabled" : ""}>
+            ${refreshIcon}
+            <span>${checking ? "Checking..." : "Check for Updates"}</span>
+          </button>
         </div>
       </div>
     `;
@@ -1541,8 +1538,8 @@
     if (launcherSub) {
       const prefName = getPreferredUserName();
       launcherSub.textContent = prefName
-        ? `Welcome back, ${prefName} — select your streaming platform to begin listening`
-        : "Select your streaming platform to begin listening";
+        ? `Welcome back, ${prefName}`
+        : "Choose a platform";
     }
     const chk = $("chk-remember-platform");
     if (chk) chk.checked = !!state.remember_platform;
@@ -1554,50 +1551,47 @@
     const gridReset = $("launcher-grid");
     if (gridReset) gridReset.style.gridTemplateColumns = "";
 
+    const ytUser = getPreferredUserName();
     const platforms = [
       {
         id: "YouTubeMusic",
         name: "YouTube Music",
-        desc: state.signed_in
-          ? `Signed in as ${getPreferredUserName() || "YouTube Account"} — Click to launch`
-          : "Sign in with Google OAuth & YouTube Premium audio session",
+        stateLabel: state.signed_in ? "Ready" : "Active",
+        stateClass: "live",
+        detail: state.signed_in ? (ytUser || "Signed in") : "Sign in or browse",
         accent: "#ff0033",
         status: "active",
-        badgeText: state.signed_in ? "Ready" : "Active",
-        badgeClass: "live",
-        icon: `<svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><polygon points="9,6 19,12 9,18"/></svg>`
+        icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><polygon points="9,6 19,12 9,18"/></svg>`
       },
       {
         id: "Spotify",
         name: "Spotify",
-        desc: state.spotify_signed_in
-          ? `Signed in as ${state.spotify_account || "Spotify Account"} — Click to launch in Spotify skin`
-          : "Sign in with your Spotify email & 2FA code — defaults to the Spotify skin",
+        stateLabel: state.spotify_signed_in ? "Connected" : "Beta",
+        stateClass: state.spotify_signed_in ? "live" : "dev",
+        detail: state.spotify_signed_in ? (state.spotify_account || "Signed in") : "Email sign-in",
         accent: "#1db954",
         status: "active",
-        badgeText: state.spotify_signed_in ? "Connected" : "In Development",
-        badgeClass: state.spotify_signed_in ? "live" : "dev",
-        icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/><path d="M6.5 13.5c3.5-1.1 8.2-.9 11.5.8"/><path d="M8 17.2c2.6-.7 6.1-.6 8.5.6"/></svg>`
+        icon: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/><path d="M6.5 13.5c3.5-1.1 8.2-.9 11.5.8"/><path d="M8 17.2c2.6-.7 6.1-.6 8.5.6"/></svg>`
       },
       {
         id: "AppleMusic",
         name: "Apple Music",
-        desc: "MusicKit library sync, playlists & lossless audio",
+        stateLabel: "Coming soon",
+        stateClass: "soon",
+        detail: "",
         accent: "#fa243c",
         status: "soon",
-        badgeText: "Coming Soon",
-        badgeClass: "soon",
-        icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>`
+        icon: `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>`
       },
       {
         id: "AmazonMusic",
         name: "Amazon Music",
-        desc: "Amazon Music HD catalog & personal library",
+        stateLabel: "Coming soon",
+        stateClass: "soon",
+        detail: "",
         accent: "#00a8e1",
         status: "soon",
-        badgeText: "Coming Soon",
-        badgeClass: "soon",
-        icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 16c4.5 3 11.5 3 16 0"/><path d="M17 14.5l3 1.5-1.5 3"/><path d="M9 12V7l6-1.5V11"/></svg>`
+        icon: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 16c4.5 3 11.5 3 16 0"/><path d="M17 14.5l3 1.5-1.5 3"/><path d="M9 12V7l6-1.5V11"/></svg>`
       }
     ];
 
@@ -1608,16 +1602,20 @@
         : p.status === "dev"
           ? "in-dev-platform"
           : "coming-soon";
+      const chevron = p.status !== "soon"
+        ? `<span class="platform-arrow" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>`
+        : "";
       return `
       <button class="platform-card ${cardCls}" style="--plat-accent:${p.accent}" data-launch-plat="${p.id}">
         <div class="platform-icon">${p.icon}</div>
         <div class="platform-body">
-          <div class="platform-name">
-            <span>${esc(p.name)}</span>
-            <span class="platform-badge ${p.badgeClass}">${esc(p.badgeText)}</span>
+          <div class="platform-name">${esc(p.name)}</div>
+          <div class="platform-desc">
+            <span class="platform-state ${p.stateClass}">${esc(p.stateLabel)}</span>
+            ${p.detail ? `<span class="platform-state-sep" aria-hidden="true">·</span><span>${esc(p.detail)}</span>` : ""}
           </div>
-          <div class="platform-desc">${esc(p.desc)}</div>
         </div>
+        ${chevron}
       </button>
     `;
     }).join("");
@@ -2016,7 +2014,9 @@
     const badge = opts.badge ? `<span class="card-badge">${esc(opts.badge)}</span>` : "";
     const collage = !circular && Array.isArray(item.collage) && item.collage.length >= 4
       ? `<div class="card-collage">${item.collage.slice(0, 4).map((u) => `<img src="${esc(u)}" alt="" loading="lazy" />`).join("")}</div>`
-      : null;
+      : !circular && Array.isArray(item.collage) && item.collage.length >= 2
+        ? `<div class="card-collage split-2">${item.collage.slice(0, 2).map((u) => `<img src="${esc(u)}" alt="" loading="lazy" />`).join("")}</div>`
+        : null;
     const mixStrip = !circular && item.mixTag
       ? `<div class="card-mix-strip"><span class="card-mix-label">${esc(item.mixTag)}</span></div>`
       : "";
@@ -2158,32 +2158,148 @@
     const target = cleanArtist(artistName || "").toLowerCase();
     if (!target) return [];
     const out = [];
+    const seen = new Set();
+    const pushG = (raw) => {
+      const s = String(raw || "").trim();
+      if (!s || /^youtube music$|^music$|^unknown$/i.test(s)) return;
+      const k = s.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push(s);
+      }
+    };
     for (const s of (state?.scrobbles || [])) {
       if (cleanArtist(s?.artist || "").toLowerCase() === target && Array.isArray(s.genres)) {
-        for (const g of s.genres) out.push(String(g || ""));
+        for (const g of s.genres) pushG(g);
       }
+    }
+    for (const a of (state?.subscribed_artists || [])) {
+      if (cleanArtist(a?.name || "").toLowerCase() === target && a?.genre) pushG(a.genre);
+    }
+    for (const r of (state?.fresh_releases || [])) {
+      if (cleanArtist(r?.artist || "").toLowerCase() === target && r?.genre) pushG(r.genre);
     }
     return out;
   }
 
+  function resolveArtistGenresRecursive(artistName, maxDepth = 2) {
+    const seed = cleanArtist(artistName || "").toLowerCase();
+    if (!seed) return [];
+    const direct = artistGenresFromHistory(artistName);
+    if (direct.length) return direct;
+
+    // Walk similar_to_shelves recursively up to maxDepth to inherit verified scene peer genres
+    const simShelves = (state?.home && state.home.similar_to_shelves) || [];
+    const visited = new Set([seed]);
+    let frontier = new Set([seed]);
+    const gathered = [];
+    const seenG = new Set();
+    for (let depth = 0; depth < maxDepth && frontier.size; depth++) {
+      const next = new Set();
+      for (const shelf of simShelves) {
+        const headingClean = cleanArtist(String(shelf.heading || "").replace(/^similar to\s+/i, "")).toLowerCase();
+        const items = shelf.items || [];
+        const peerKeys = items.map((it) => cleanArtist(it.title || "").toLowerCase()).filter(Boolean);
+        const shelfMatchesFrontier = (headingClean && frontier.has(headingClean)) || peerKeys.some((pk) => frontier.has(pk));
+        if (!shelfMatchesFrontier) continue;
+
+        const candidates = [headingClean, ...peerKeys].filter(Boolean);
+        for (const cand of candidates) {
+          if (visited.has(cand)) continue;
+          visited.add(cand);
+          next.add(cand);
+          for (const g of artistGenresFromHistory(cand)) {
+            const gk = g.toLowerCase();
+            if (!seenG.has(gk)) {
+              seenG.add(gk);
+              gathered.push(g);
+            }
+          }
+        }
+      }
+      frontier = next;
+    }
+    return gathered;
+  }
+
+  function genreTagMatchesStrictJS(tag, needleLow, activeFamily) {
+    const g = String(tag || "").trim().toLowerCase();
+    if (!g || !needleLow) return false;
+    if (activeFamily) {
+      const gf = genreFamilyForLabel(g);
+      if (gf && gf !== activeFamily) return false;
+    }
+    if (g === needleLow) return true;
+    if (` ${g} `.includes(` ${needleLow} `)) return true;
+    const gTokens = g.split(/[^a-z0-9]+/).filter(Boolean);
+    const tTokens = needleLow.split(/[^a-z0-9]+/).filter(Boolean);
+    if (tTokens.length && gTokens.length >= tTokens.length) {
+      for (let i = 0; i <= gTokens.length - tTokens.length; i++) {
+        let allEq = true;
+        for (let j = 0; j < tTokens.length; j++) {
+          if (gTokens[i + j] !== tTokens[j]) { allEq = false; break; }
+        }
+        if (allEq) return true;
+      }
+    }
+    return false;
+  }
+
   function itemMatchesExploreGenre(metaParts, artistName, activeGenre, activeFamily) {
     if (!activeGenre || activeGenre === "All") return true;
-    const rawNeedle = activeGenre.toLowerCase();
+    const rawNeedle = activeGenre.trim().toLowerCase().replace(/\s+(genre\s+mix|mix|radio|essentials)$/i, "");
     const parts = (metaParts || []).map((p) => String(p || "").trim()).filter(Boolean);
-    if (artistName) {
-      parts.push(artistName);
-      for (const hg of artistGenresFromHistory(artistName)) parts.push(hg);
+    const artistKnown = artistName ? resolveArtistGenresRecursive(artistName, 2) : [];
+
+    // Hard family-conflict block: if we know the artist's real genres and they conflict with activeFamily
+    // (e.g. a Hip-Hop artist when viewing Death Metal / Metalcore / Punk / Alternative), reject immediately!
+    if (activeFamily && artistKnown.length) {
+      const exactArtistMatch = artistKnown.some((g) => genreTagMatchesStrictJS(g, rawNeedle, activeFamily));
+      if (!exactArtistMatch) {
+        let hasTargetFam = false;
+        let hasOtherFam = false;
+        let primaryFam = null;
+        for (const g of artistKnown) {
+          const gf = genreFamilyForLabel(g);
+          if (!gf) continue;
+          if (!primaryFam) primaryFam = gf;
+          if (gf === activeFamily) hasTargetFam = true;
+          else hasOtherFam = true;
+        }
+        if (primaryFam && primaryFam !== activeFamily && (primaryFam === "hiphop" || primaryFam === "podcast" || activeFamily === "hiphop" || activeFamily === "podcast")) {
+          return false;
+        }
+        if (hasOtherFam && !hasTargetFam) return false;
+      }
     }
+
+    const combined = [...artistKnown, ...parts];
+    if (artistName) combined.push(artistName);
+
+    // 1. Exact/subgenre strict match (blocks "Hardcore Hip Hop" from matching "Hardcore")
+    if (combined.some((p) => genreTagMatchesStrictJS(p, rawNeedle, activeFamily))) {
+      return true;
+    }
+
     if (!activeFamily) {
-      return parts.some((p) => p.toLowerCase().includes(rawNeedle));
+      return combined.some((p) => p.toLowerCase().includes(rawNeedle));
     }
+
+    // 2. Family match with conflict guard across all detected families
     const detected = new Set();
-    for (const p of parts) {
+    for (const p of combined) {
       const fam = genreFamilyForLabel(p);
       if (fam) detected.add(fam);
     }
-    if (detected.has(activeFamily)) return true;
-    return false;
+    if (!detected.has(activeFamily)) return false;
+    // Block cross-family titles (e.g. a Hip-Hop track whose title mentions "Rock" or "Pop")
+    if (activeFamily !== "hiphop" && detected.has("hiphop") && !artistKnown.some((g) => genreFamilyForLabel(g) === activeFamily)) {
+      return false;
+    }
+    if (activeFamily !== "podcast" && detected.has("podcast")) {
+      return false;
+    }
+    return true;
   }
 
   async function loadExploreGenreTracks(genreLabel, forceRefresh = false) {
@@ -2301,12 +2417,12 @@
   function renderArtistSpotCard(a) {
     const { genre, context } = resolveSpotlightContext(a.name, a.genre, a.context_note, false);
     return `
-      <div class="explore-spot-card" data-ch-id="${esc(a.channel_id)}" data-ch-name="${esc(a.name)}">
+      <div class="explore-spot-card" data-ch-id="${esc(a.channel_id)}" data-ch-name="${esc(a.name)}" data-ch-thumb="${esc(a.thumbnail_url || "")}" data-ch-genre="${esc(genre || "")}" title="Open ${esc(a.name)} channel">
         <div class="explore-spot-art is-circle">
           ${artHtml(a.thumbnail_url, a.name, true)}
           <div class="explore-spot-play" aria-hidden="true">
             <div class="explore-spot-play-circle">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="8,5 19,12 8,19"></polygon></svg>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><polyline points="12 5 19 12 12 19"></polyline></svg>
             </div>
           </div>
         </div>
@@ -3156,7 +3272,10 @@
     });
     main.querySelectorAll("[data-ch-id]").forEach((el) => {
       el.addEventListener("click", () => {
-        invoke("play_channel", { channelId: el.dataset.chId, channelName: el.dataset.chName });
+        openChannelView(el.dataset.chId, el.dataset.chName, "library", {
+          thumb: el.dataset.chThumb || "",
+          genre: el.dataset.chGenre || ""
+        });
       });
     });
     main.querySelectorAll("[data-artist-info]").forEach((el) => {
@@ -3219,6 +3338,42 @@
 
     if (!cached) {
       fetchCollectionTracks(key, async () => await invoke("browse_playlist_tracks", { playlistId: pid }));
+    }
+  }
+
+  function openChannelView(channelId, channelName, returnTab = "explore", meta = {}) {
+    const cid = String(channelId || "").trim();
+    const cname = String(channelName || "YouTube Channel").trim();
+    if (!cid) {
+      openArtistInfo(cname, { tab: returnTab, reopenStage: false });
+      return;
+    }
+    const matchedSub = (state?.subscribed_artists || []).find((a) => a.channel_id === cid);
+    const thumb = meta.thumb || matchedSub?.thumbnail_url || "";
+    const genre = meta.genre || matchedSub?.genre || "";
+    const key = `ch:${cid}`;
+    const cached = collectionCache[key];
+    collectionView = {
+      key,
+      kind: "channel",
+      id: cid,
+      title: cname,
+      kicker: genre ? `YOUTUBE CHANNEL · ${genre.toUpperCase()}` : "YOUTUBE CHANNEL",
+      subtitle: "Channel uploads & releases — playback stays untouched until you press Play",
+      cover_url: thumb,
+      query: "",
+      returnTab,
+      tracks: cached ? [...cached] : [],
+      loading: !cached,
+      error: null
+    };
+    activeTab = "collection";
+    renderAll();
+    const mv = $("main-view");
+    if (mv) mv.scrollTop = 0;
+
+    if (!cached) {
+      fetchCollectionTracks(key, async () => await invoke("browse_channel_tracks", { channelId: cid, channelName: cname }));
     }
   }
 
@@ -3352,8 +3507,10 @@
             <h1 class="collection-hero-title">${esc(cv.title)}</h1>
             <div class="collection-hero-sub">${esc(metaParts.join(" · "))}</div>
             <div class="collection-hero-actions">
-              <button type="button" class="${isSpCol ? "btn-spotify" : "btn-primary"}" id="btn-col-play" ${cv.loading || !tracks.length ? "disabled" : ""}>Play</button>
+              <button type="button" class="${isSpCol ? "btn-spotify" : "btn-primary"}" id="btn-col-play" ${cv.loading || !tracks.length ? "disabled" : ""}>${cv.kind === "channel" ? "Play Channel" : "Play"}</button>
               <button type="button" class="btn-secondary" id="btn-col-shuffle" ${cv.loading || !tracks.length ? "disabled" : ""}>Shuffle</button>
+              ${cv.kind === "channel" ? `<button type="button" class="btn-secondary" id="btn-col-artist-info">Artist Info</button>` : ""}
+              ${cv.kind === "channel" && cv.id ? `<button type="button" class="btn-secondary" id="btn-col-open-yt">Open on YouTube ↗</button>` : ""}
               ${cv.kind === "playlist" && (state.playlists || []).some((p) => p.id === cv.id) ? `<button type="button" class="btn-secondary" id="btn-col-rename">Rename</button>` : ""}
               ${cv.kind === "sp_playlist" ? `<button type="button" class="btn-secondary" id="btn-col-sp-delete">Remove Playlist</button>` : ""}
               ${cv.kind === "genre" || cv.kind === "suggested" ? `<button type="button" class="btn-secondary" id="btn-col-refresh" ${cv.loading ? "disabled" : ""}>Refresh Mix</button>` : ""}
@@ -3443,6 +3600,12 @@
     });
     $("btn-col-refresh")?.addEventListener("click", () => {
       openGenreView(cv.title, cv.query, cv.returnTab, cv.kicker, cv.kind, true);
+    });
+    $("btn-col-artist-info")?.addEventListener("click", () => {
+      openArtistInfo(cv.title, { tab: "collection", reopenStage: false });
+    });
+    $("btn-col-open-yt")?.addEventListener("click", () => {
+      invoke("open_youtube_channel", { channelId: cv.id }).catch((e) => showToast(String(e), true));
     });
 
     main.querySelectorAll("[data-col-play-idx]").forEach((row) => {
@@ -3640,8 +3803,9 @@
         discTracks.push(t);
       };
       for (const t of (exploreGenreTracksCache[genreKey] || [])) {
-        const tFam = genreFamilyForLabel(`${t.genre || ""} ${t.artist || ""} ${t.title || ""}`);
-        if (!activeFamily || !tFam || tFam === activeFamily) pushUnique(t);
+        if (itemMatchesExploreGenre([t.genre, t.title, t.album], t.artist, exploreGenreFilter, activeFamily)) {
+          pushUnique(t);
+        }
       }
       for (const t of (h.discovered_for_you || [])) {
         if (itemMatchesExploreGenre([t.genre, t.title, t.album], t.artist, exploreGenreFilter, activeFamily)) {
@@ -3770,29 +3934,8 @@
       `;
     };
 
-    if (isFiltered) {
-      html += renderDiscoveredSection();
-    }
-
-    if (!isFiltered || visibleArtists.length) {
-      html += `
-        <section class="shelf">
-          <div class="shelf-header">
-            <div>
-              <div class="shelf-kicker">SUBSCRIBED CHANNELS${isFiltered ? ` · ${esc(exploreGenreFilter.toUpperCase())}` : ""}</div>
-              <h2 class="shelf-title sm">Your YouTube Artists</h2>
-            </div>
-            <div class="explore-header-actions">
-              ${allArtists.length ? `<span class="explore-count-meta">Showing ${visibleArtists.length} of ${allArtists.length}</span>` : ""}
-              ${allArtists.length > 5 ? `<button class="more-btn" id="btn-exp-toggle-artists">${exploreShowAllArtists ? "Show top 5" : `Show all (${allArtists.length})`}</button>` : ""}
-            </div>
-          </div>
-          ${visibleArtists.length
-            ? `<div class="explore-spotlight-grid">${visibleArtists.map((a) => renderArtistSpotCard(a)).join("")}</div>`
-            : `<div class="explore-empty-note">Connect your account and click Refresh Feed to load your subscribed YouTube artists.</div>`}
-        </section>
-      `;
-    }
+    // Lead Explore with genuine discovery shelves first
+    html += renderDiscoveredSection();
 
     if (!isFiltered || visibleReleases.length) {
       html += `
@@ -3814,19 +3957,10 @@
       `;
     }
 
-    if (!isFiltered) {
-      html += renderDiscoveredSection();
-    }
-
-    // Genre Mixes
+    // Genre Mixes (artwork strictly matched to each mix's verified genre artists)
     html += renderDynShelf("GENRE MIXES", isFiltered ? `${exploreGenreFilter} Mixes` : "Mixed for You", filteredMixed, false);
 
-    // More from Current / Recent Artists
-    for (const grp of filteredRecentShelves) {
-      html += renderDynShelf(grp.kicker, grp.heading, grp.items, grp.circular);
-    }
-
-    // Affiliated & Listener-Matched Artists
+    // Affiliated & Listener-Matched Artists (true artist discovery)
     for (const grp of filteredSimilarShelves) {
       html += renderDynShelf(grp.kicker, grp.heading, grp.items, true);
     }
@@ -3843,7 +3977,7 @@
           </div>
           ${renderCarouselRow(
             filteredCommunityLive.map((pl) => renderCard(
-              { thumb: pl.thumbnail_url, title: pl.title, sub: `${pl.channel} • Seeded by ${pl.seed_label}` },
+              { thumb: pl.thumbnail_url, title: pl.title, sub: pl.channel || "Community Playlist" },
               { attrs: `data-open-pl="${esc(pl.id)}" data-open-pl-title="${esc(pl.title)}"` }
             )).join(""),
             "Community Playlists"
@@ -3854,6 +3988,32 @@
 
     // Featured & Trending Community Playlists
     html += renderDynShelf("CURATORS & LISTENER PICKS", "Featured & Trending Community Playlists", filteredCurated, false);
+
+    // More from Current / Recent Artists
+    for (const grp of filteredRecentShelves) {
+      html += renderDynShelf(grp.kicker, grp.heading, grp.items, grp.circular);
+    }
+
+    // Your YouTube Artists (subscribed channels — tucked lower down & opens their Channel page on click)
+    if (!isFiltered || visibleArtists.length) {
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">SUBSCRIBED CHANNELS${isFiltered ? ` · ${esc(exploreGenreFilter.toUpperCase())}` : ""}</div>
+              <h2 class="shelf-title sm">Your YouTube Artists</h2>
+            </div>
+            <div class="explore-header-actions">
+              ${allArtists.length ? `<span class="explore-count-meta">Showing ${visibleArtists.length} of ${allArtists.length}</span>` : ""}
+              ${allArtists.length > 5 ? `<button class="more-btn" id="btn-exp-toggle-artists">${exploreShowAllArtists ? "Show top 5" : `Show all (${allArtists.length})`}</button>` : ""}
+            </div>
+          </div>
+          ${visibleArtists.length
+            ? `<div class="explore-spotlight-grid">${visibleArtists.map((a) => renderArtistSpotCard(a)).join("")}</div>`
+            : `<div class="explore-empty-note">Connect your account and click Refresh Feed to load your subscribed YouTube artists.</div>`}
+        </section>
+      `;
+    }
 
     // Rotation & Staples
     html += renderDynShelf("ROTATION & STAPLES", "Daily Discover & All Time Essentials", filteredDaily, false);
@@ -3927,7 +4087,12 @@
       });
     });
     main.querySelectorAll("[data-ch-id]").forEach((el) => {
-      el.addEventListener("click", () => invoke("play_channel", { channelId: el.dataset.chId, channelName: el.dataset.chName }));
+      el.addEventListener("click", () => {
+        openChannelView(el.dataset.chId, el.dataset.chName, "explore", {
+          thumb: el.dataset.chThumb || "",
+          genre: el.dataset.chGenre || ""
+        });
+      });
     });
     main.querySelectorAll("[data-open-pl]").forEach((el) => {
       el.addEventListener("click", () => {
@@ -6223,28 +6388,50 @@
 
   function openAccountModal() {
     const card = $("modal-card");
+    card.style.maxWidth = "560px";
     card.innerHTML = `
       <h2 style="font-size:18px;margin-bottom:6px">Connect Music Platforms</h2>
-      <p style="font-size:12.5px;color:var(--text-muted)">Connect your YouTube Music account once—audio streams invisibly in the background.</p>
+      <p style="font-size:12.5px;color:var(--text-muted);line-height:1.45">Sign-in is completely optional—FREQ searches, discovers, and plays music without an account. Sign in only if you want to sync or update your playlists in real time.</p>
 
       <div class="modal-section">
-        <div style="display:flex;justify-content:space-between;margin-bottom:6px">
-          <strong>1. YouTube Music Library (Google OAuth)</strong>
-          <span style="color:${state.signed_in ? "var(--green)" : "var(--text-muted)"};font-weight:600">${state.signed_in ? "Connected" : "Not connected"}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <strong>1. YouTube Music Playlists (Google OAuth)</strong>
+          <span style="color:${state.signed_in ? "var(--green)" : "var(--text-muted)"};font-weight:600">${state.signed_in ? "Connected" : "Optional"}</span>
         </div>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Syncs your playlists, liked music, subscribed artists, and Home shelves. Google groups playlist &amp; like editing under its generic "Manage your YouTube account" wording—FREQ never posts comments or deletes videos.</p>
-        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:8px;cursor:pointer;line-height:1.4">
-          <input type="checkbox" id="m-oauth-readonly" style="margin-top:2px" />
-          <span><strong>Read-Only Mode</strong> <span style="color:var(--text-muted)">(View-only access — syncs your library without write permissions; disables creating/renaming playlists or liking tracks from FREQ)</span></span>
-        </label>
-        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:12px;cursor:pointer;line-height:1.4">
-          <input type="checkbox" id="m-oauth-email" style="margin-top:2px" ${state.email_scope_consented ? "checked" : ""} />
-          <span><strong>Show my Google email in Help → Account Info (Optional Consent)</strong> <span style="color:var(--text-muted)">— Off by default. Requests read-only Google email scope and stores it strictly locally on your device.</span></span>
-        </label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button id="m-oauth" class="btn-primary">${state.signed_in ? "Reconnect Google OAuth" : "Sign in with Google"}</button>
+
+        <div style="background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12px;line-height:1.5;color:var(--text-muted)">
+          <div style="color:var(--text);font-weight:600;margin-bottom:4px">Before Google asks for permission — what FREQ actually needs:</div>
+          <ul style="margin:0;padding-left:16px;display:flex;flex-direction:column;gap:4px">
+            <li><strong style="color:var(--text)">Playlists only:</strong> Used strictly to read your YouTube Music playlists &amp; Liked Music, and (if enabled below) add/remove songs or create/rename playlists in real time.</li>
+            <li><strong style="color:var(--text)">No personal info collected:</strong> FREQ never reads contacts, comments, or uploads and never sends data to a developer server. Your email address is optional and stored strictly locally on your device.</li>
+            <li><strong style="color:var(--text)">Why Google says &ldquo;Manage your YouTube account&rdquo;:</strong> Google does not offer a narrower &ldquo;playlists-only&rdquo; write permission, so playlist editing falls under that label—FREQ never touches comments, videos, or channel settings.</li>
+          </ul>
+        </div>
+
+        ${state.yt_oauth_configured === false
+          ? `<p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Google OAuth credentials are not bundled in this build—signing in automatically opens the direct YouTube Music browser session instead.</p>`
+          : `<div style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
+              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);cursor:pointer;line-height:1.4">
+                <input type="radio" name="m-oauth-mode" id="m-oauth-rw" value="rw" checked style="margin-top:2px" />
+                <span><strong>Read &amp; Edit Playlists (Real-Time Sync)</strong> <span style="color:var(--text-muted)">— Syncs your library and lets you create/rename playlists, add songs, and like tracks.</span></span>
+              </label>
+              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);cursor:pointer;line-height:1.4">
+                <input type="radio" name="m-oauth-mode" id="m-oauth-readonly" value="ro" style="margin-top:2px" />
+                <span><strong>Read-Only Playlists (View &amp; Play Only)</strong> <span style="color:var(--text-muted)">— Requests view-only YouTube permission; no playlist edits or likes written back.</span></span>
+              </label>
+            </div>
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:12px;cursor:pointer;line-height:1.4">
+              <input type="checkbox" id="m-oauth-email" style="margin-top:2px" ${state.email_scope_consented ? "checked" : ""} />
+              <span><strong>Include my Google email address (Optional Consent)</strong> <span style="color:var(--text-muted)">— Off by default. Used only to display your signed-in email locally in Help → Account Info; never shared.</span></span>
+            </label>`}
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <button id="m-oauth" class="btn-primary">${state.yt_oauth_configured === false
+            ? "Sign in via YouTube Music Browser"
+            : (state.signed_in ? "Reconnect Google OAuth" : "Continue to Google Sign-In")}</button>
           ${state.signed_in ? `<button id="m-signout" class="btn-secondary">Sign Out</button>` : ""}
         </div>
+        ${state.yt_oauth_configured !== false ? `<p style="font-size:11px;color:var(--text-muted);margin:8px 0 0">If Google OAuth is unavailable or declined, FREQ automatically falls back to YouTube Music browser session sign-in.</p>` : ""}
       </div>
 
       <div class="modal-section">
@@ -6915,7 +7102,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.59")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.60")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -7067,7 +7254,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.59",
+            version: state.version || "0.4.60",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -7100,7 +7287,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.59"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.60"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -8036,9 +8223,8 @@
         }, 650);
       }
 
-      // Check GitHub Releases for updates on startup and every 30 minutes
+      // Check GitHub Releases for updates once on initial load (subsequent checks are manual only)
       setTimeout(() => invoke("check_for_updates", { manual: false }), 2500);
-      setInterval(() => invoke("check_for_updates", { manual: false }), 30 * 60 * 1000);
     }
   }
 

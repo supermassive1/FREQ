@@ -85,12 +85,14 @@
 
   // Lyrics Stage musical cast & smooth carousel snow-tracking state
   let isStageMode = false;
+  let isLauncherMode = false;
   let stageArtPerch = null;
   let fastScanUntil = 0;
   let snowCouple = { blend: 0, noteTimer: 0.7, spawnedPuff: false };
   let bunnyFamily = { blend: 0, noteTimer: 0.5, burrowX: 0, puffsDone: [false, false, false, false] };
   let blackBird = null;
   let nextStageBirdNoteAt = 0;
+  let launcherFreq = null;
 
   let moonProgress = 0.16; // Starts gently rising on the left-upper sky
   let lastMoonX = 0.2;
@@ -110,6 +112,7 @@
   let mouseVx = 0;
   let targetParallaxX = 0;
   let parallaxX = 0;
+  let hoveredCardEl = null;
 
   function getMoonPhaseInfo(date = new Date()) {
     const synodic = 29.530588853;
@@ -337,24 +340,33 @@
       return;
     }
 
-    // Organic per-card snow profile: distinct snow depths, wind-sculpted slopes, and natural mounds
-    const depthMult = 0.36 + Math.random() * 1.18; // ranges from light frost dusting to cozy pillowy drift
-    const peakCenter = 0.22 + Math.random() * 0.56; // off-center wind-blown peak
-    const skewSlope = (Math.random() - 0.5) * 0.55;
-    const freq1 = 3.2 + Math.random() * 3.6;
-    const freq2 = 7.4 + Math.random() * 5.2;
-    const hasDip = Math.random() < 0.45;
-    const dipPos = 0.28 + Math.random() * 0.44;
+    // Organic sculpted snow profile: multi-mound roofline drifts on wide panels, wind-carved asymmetric pillows on cards
+    const isWide = n > 65;
+    const depthMult = isWide ? (0.86 + Math.random() * 0.28) : (0.72 + Math.random() * 0.56);
+    const peak1 = isWide ? (0.16 + Math.random() * 0.16) : (0.20 + Math.random() * 0.60);
+    const peak2 = isWide ? (0.46 + Math.random() * 0.14) : (peak1 > 0.5 ? 0.18 + Math.random() * 0.2 : 0.68 + Math.random() * 0.18);
+    const peak3 = 0.76 + Math.random() * 0.14;
+    const skewSlope = (Math.random() - 0.5) * 0.36;
+    const freq1 = 4.2 + Math.random() * 3.4;
+    const freq2 = 9.2 + Math.random() * 5.0;
+    const dipPos = isWide ? (0.34 + Math.random() * 0.08) : (0.28 + Math.random() * 0.44);
+    const dipPos2 = 0.64 + Math.random() * 0.08;
     for (let i = 0; i < n; i++) {
       const t = i / Math.max(1, n - 1);
-      const edgeFade = Math.pow(Math.sin(t * Math.PI), 0.32 + Math.random() * 0.08);
-      const distPeak = Math.abs(t - peakCenter);
-      const mound = 0.65 + 0.58 * Math.exp(-(distPeak * distPeak) / 0.14);
+      const edgeFade = Math.pow(Math.sin(t * Math.PI), isWide ? 0.42 : 0.46);
+      const m1 = Math.exp(-Math.pow(t - peak1, 2) / (isWide ? 0.022 : 0.085));
+      const m2 = Math.exp(-Math.pow(t - peak2, 2) / (isWide ? 0.028 : 0.075));
+      const m3 = isWide ? Math.exp(-Math.pow(t - peak3, 2) / 0.024) : 0;
+      const mound = isWide
+        ? (0.48 + 0.68 * m1 + 0.56 * m2 + 0.64 * m3)
+        : (0.46 + 0.78 * m1 + 0.34 * m2);
       const tilt = 1 + (t - 0.5) * skewSlope;
-      const wave = 0.72 + 0.24 * Math.sin(t * freq1 + p1) + 0.14 * Math.cos(t * freq2 + p2);
-      const dip = hasDip ? 1 - 0.34 * Math.exp(-Math.pow(t - dipPos, 2) / 0.03) : 1;
+      const wave = 0.78 + 0.22 * Math.sin(t * freq1 + p1) + 0.12 * Math.cos(t * freq2 + p2);
+      const dip = isWide
+        ? (1 - 0.38 * Math.exp(-Math.pow(t - dipPos, 2) / 0.014) - 0.34 * Math.exp(-Math.pow(t - dipPos2, 2) / 0.015))
+        : (1 - 0.28 * Math.exp(-Math.pow(t - dipPos, 2) / 0.028));
       const val = baseH * depthMult * mound * tilt * wave * dip * edgeFade;
-      bins[i] = Math.min(maxH, Math.max(0.75, val));
+      bins[i] = Math.min(maxH, Math.max(0.85, val));
     }
   }
 
@@ -468,6 +480,11 @@
     stageArtPerch = null;
     const launcherEl = document.getElementById("launcher-screen");
     const launcherVisible = !!(launcherEl && !launcherEl.classList.contains("hidden"));
+    const nextLauncherMode = launcherVisible && !stageVisible;
+    if (nextLauncherMode && !isLauncherMode) {
+      launcherFreq = null; // Start a fresh snow-sculpting session each time Launcher Hub opens
+    }
+    isLauncherMode = nextLauncherMode;
 
     const mainEl = document.querySelector(".main-view");
     const mainRect = mainEl ? mainEl.getBoundingClientRect() : null;
@@ -573,8 +590,8 @@
 
     const selectors = launcherVisible
       ? [
-          { sel: ".launcher-inner", maxH: 15, radius: 18, seed: 4.8 },
-          { sel: ".platform-card", maxH: 11, radius: 12, seed: 3.2, organic: true }
+          { sel: ".launcher-inner", maxH: 21, radius: 20, seed: 7.4, organic: true, inset: 10 },
+          { sel: ".platform-card", maxH: 14.5, radius: 13, seed: 5.0, organic: true, inset: 7 }
         ]
       : stageVisible
         ? [
@@ -603,8 +620,9 @@
         if (r.width < 44 || r.height < 18) continue;
         if (r.bottom < 0 || r.top > vh - 4 || r.right < 0 || r.left > vw) continue;
 
-        let clipLeft = r.left + 3;
-        let clipRight = r.right - 3;
+        const inset = cfg.inset || 3;
+        let clipLeft = r.left + inset;
+        let clipRight = r.right - inset;
         let fadeAlpha = 1;
 
         if (cfg.inMain && mainRect) {
@@ -776,13 +794,13 @@
 
   function depositSnow(bins, binIdx, amount, maxH) {
     const n = bins.length;
-    const spread = 4;
+    const spread = 3;
     for (let d = -spread; d <= spread; d++) {
       const idx = binIdx + d;
       if (idx < 0 || idx >= n) continue;
-      const w = Math.exp(-(d * d) / 5.5);
+      const w = Math.exp(-(d * d) / 3.8);
       const edgeT = idx / Math.max(1, n - 1);
-      const edgeCap = maxH * Math.pow(Math.sin(edgeT * Math.PI), 0.24);
+      const edgeCap = maxH * Math.pow(Math.sin(edgeT * Math.PI), 0.32);
       bins[idx] = Math.min(edgeCap, bins[idx] + amount * w);
     }
   }
@@ -909,7 +927,8 @@
     const n = bins.length;
     if (n < 3) return;
 
-    const smoothRate = Math.min(0.28, dt * 1.45);
+    // Gentle relaxation preserves sculpted mounds & freshly landed bumps instead of ironing them flat
+    const smoothRate = isGround ? Math.min(0.22, dt * 1.05) : Math.min(0.065, dt * 0.28);
     for (let i = 1; i < n - 1; i++) {
       const avg = (bins[i - 1] + bins[i] + bins[i + 1]) / 3;
       bins[i] += (avg - bins[i]) * smoothRate;
@@ -960,43 +979,45 @@
           }
         }
       }
-      bins[0] *= 0.91;
-      bins[n - 1] *= 0.91;
+      bins[0] *= 0.88;
+      bins[n - 1] *= 0.88;
     } else {
       bins[0] *= 0.94;
       bins[n - 1] *= 0.94;
     }
 
     const gustStrength = Math.abs(windX);
-    if (gustStrength > 0.24) {
+    if (gustStrength > 0.22) {
       const dir = windX >= 0 ? 1 : -1;
-      const shift = Math.min(0.24, (gustStrength - 0.2) * dt * (isGround ? 0.85 : 1.35));
+      const shift = Math.min(0.24, (gustStrength - 0.18) * dt * (isGround ? 0.85 : 1.25));
       if (dir > 0) {
         for (let i = n - 2; i >= 1; i--) {
-          const moved = bins[i] * shift * 0.3;
+          const moved = bins[i] * shift * 0.28;
           bins[i] -= moved;
-          bins[i + 1] = Math.min(maxH, bins[i + 1] + moved * (isGround ? 0.95 : 0.86));
+          bins[i + 1] = Math.min(maxH, bins[i + 1] + moved * (isGround ? 0.95 : 0.88));
         }
       } else {
         for (let i = 1; i < n - 1; i++) {
-          const moved = bins[i] * shift * 0.3;
+          const moved = bins[i] * shift * 0.28;
           bins[i] -= moved;
-          bins[i - 1] = Math.min(maxH, bins[i - 1] + moved * (isGround ? 0.95 : 0.86));
+          bins[i - 1] = Math.min(maxH, bins[i - 1] + moved * (isGround ? 0.95 : 0.88));
         }
       }
 
-      if (windParticles.length < 95 && Math.random() < gustStrength * dt * 3.4) {
+      // Wind-blown spindrift wisps skimming off snow crests across ledges & roofs
+      const wispRate = isGround ? 3.4 : 4.6;
+      if (windParticles.length < 120 && Math.random() < gustStrength * dt * wispRate) {
         const pick = 2 + Math.floor(Math.random() * Math.max(1, n - 4));
-        if (bins[pick] > 3.2) {
-          bins[pick] = Math.max(1.2, bins[pick] - 0.42);
+        if (bins[pick] > (isGround ? 3.2 : 2.6)) {
+          bins[pick] = Math.max(1.2, bins[pick] - 0.34);
           windParticles.push({
             x: leftX + pick * BIN_PX,
             y: topY - bins[pick] - 1,
-            vx: windX * (48 + Math.random() * 42),
-            vy: -14 - Math.random() * 18,
-            size: 1.5 + Math.random() * 1.3,
-            life: 0.75 + Math.random() * 0.7,
-            maxLife: 1.5
+            vx: windX * (46 + Math.random() * 44),
+            vy: -12 - Math.random() * 18,
+            size: 1.4 + Math.random() * 1.4,
+            life: 0.72 + Math.random() * 0.72,
+            maxLife: 1.48
           });
         }
       }
@@ -1004,25 +1025,25 @@
 
     // Playful mouse snow-sculpting: sweeping cursor pushes & kicks snow piles higher!
     const speedX = Math.abs(mouseVx);
-    if (speedX > 1.8 && mouseY >= topY - maxH - 22 && mouseY <= topY + 12) {
+    if (speedX > 1.2 && mouseY >= topY - maxH - 24 && mouseY <= topY + 14) {
       if (mouseX >= leftX && mouseX <= leftX + n * BIN_PX) {
         const idx = Math.floor((mouseX - leftX) / BIN_PX);
         const pushDir = Math.sign(mouseVx) || 1;
-        const radius = isGround ? 4 : 2;
-        const power = Math.min(2.4, 0.75 + speedX * 0.05);
+        const radius = isGround ? 4 : 3;
+        const power = Math.min(2.6, 0.85 + speedX * 0.055);
         for (let d = -radius; d <= radius; d++) {
           const k = idx + d;
-          if (k > 1 && k < n - 2 && bins[k] > 1.8) {
-            const carved = Math.min(bins[k] - 1.2, (isGround ? 1.55 : 0.95) * power * Math.exp(-(d * d) / 5));
-            if (carved > 0.1) {
+          if (k > 1 && k < n - 2 && bins[k] > 1.6) {
+            const carved = Math.min(bins[k] - 1.1, (isGround ? 1.55 : 1.1) * power * Math.exp(-(d * d) / 5));
+            if (carved > 0.08) {
               bins[k] -= carved;
               // Pile part of the brushed snow into a mound slightly ahead of the cursor!
               const target = k + pushDir * (isGround ? 4 : 2);
               if (target > 1 && target < n - 2) {
-                bins[target] = Math.min(maxH, bins[target] + carved * 0.85);
+                bins[target] = Math.min(maxH, bins[target] + carved * 0.88);
               }
-              if (Math.random() < 0.65) {
-                spawnPowderPuff(leftX + k * BIN_PX, topY - bins[k], pushDir, isGround ? 2 : 1, isGround ? 1.15 : 0.85);
+              if (Math.random() < 0.72) {
+                spawnPowderPuff(leftX + k * BIN_PX, topY - bins[k], pushDir, isGround ? 2 : 1, isGround ? 1.15 : 0.92);
               }
             }
           }
@@ -1031,15 +1052,23 @@
     }
   }
 
-  function drawDrift(leftX, topY, width, bins, maxH = 18, alpha = 1) {
+  function drawDrift(leftX, topY, width, bins, maxH = 18, alpha = 1, isGround = false) {
     const n = bins.length;
     if (n < 3 || alpha <= 0.02) return;
     const step = width / (n - 1);
 
     ctx.save();
     if (alpha < 0.99) ctx.globalAlpha = alpha;
+
+    // Soft cast shadow beneath UI snowdrifts so snow sits physically on top of the glass rim
+    if (!isGround) {
+      ctx.shadowColor = "rgba(6, 14, 30, 0.36)";
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetY = 2.2;
+    }
+
     ctx.beginPath();
-    ctx.moveTo(leftX, topY + 1.5);
+    ctx.moveTo(leftX, topY + (isGround ? 1.5 : 0.6));
     for (let i = 0; i < n; i++) {
       const px = leftX + i * step;
       const py = topY - bins[i];
@@ -1053,26 +1082,85 @@
         ctx.quadraticCurveTo(prevX, prevY, midX, midY);
       }
     }
-    ctx.lineTo(leftX + width, topY + 1.5);
+
+    if (isGround) {
+      ctx.lineTo(leftX + width, topY + 1.5);
+    } else {
+      // Sculpted overhanging snow belly draping naturally over the top bezel (no flat horizontal line!)
+      const drapeScale = Math.min(1, maxH / 16);
+      const bottomYAt = (idx) => {
+        const t = idx / Math.max(1, n - 1);
+        const edge = Math.sin(t * Math.PI);
+        const h = bins[idx];
+        const lobe = 0.5 + 0.5 * Math.sin(idx * 0.72 + width * 0.03);
+        const drape = (0.7 + Math.min(3.4, h * 0.24) * (0.62 + 0.38 * lobe)) * drapeScale * Math.pow(edge, 0.38);
+        return topY + drape;
+      };
+      ctx.lineTo(leftX + width, topY + 0.6);
+      for (let i = n - 1; i >= 0; i--) {
+        const px = leftX + i * step;
+        const py = bottomYAt(i);
+        if (i === n - 1) {
+          ctx.lineTo(px, py);
+        } else {
+          const prevX = leftX + (i + 1) * step;
+          const prevY = bottomYAt(i + 1);
+          const midX = (prevX + px) * 0.5;
+          const midY = (prevY + py) * 0.5;
+          ctx.quadraticCurveTo(prevX, prevY, midX, midY);
+        }
+      }
+    }
     ctx.closePath();
 
-    const grad = ctx.createLinearGradient(0, topY - maxH, 0, topY + 2);
-    grad.addColorStop(0, "rgba(252, 254, 255, 0.97)");
-    grad.addColorStop(0.62, "rgba(230, 240, 251, 0.94)");
-    grad.addColorStop(1, "rgba(188, 208, 232, 0.86)");
+    const grad = ctx.createLinearGradient(0, topY - maxH, 0, topY + (isGround ? 2 : 4.5));
+    grad.addColorStop(0, "rgba(253, 255, 255, 0.98)");
+    grad.addColorStop(0.55, "rgba(226, 239, 252, 0.95)");
+    grad.addColorStop(1, "rgba(176, 200, 228, 0.88)");
     ctx.fillStyle = grad;
     ctx.fill();
 
+    ctx.shadowColor = "transparent";
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+
+    // Smooth moonlit top rim highlight matching the quadratic crest
     ctx.beginPath();
     for (let i = 0; i < n; i++) {
       const px = leftX + i * step;
       const py = topY - bins[i];
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+      if (i === 0) {
+        ctx.moveTo(px, py);
+      } else {
+        const prevX = leftX + (i - 1) * step;
+        const prevY = topY - bins[i - 1];
+        const midX = (prevX + px) * 0.5;
+        const midY = (prevY + py) * 0.5;
+        ctx.quadraticCurveTo(prevX, prevY, midX, midY);
+      }
     }
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.82)";
-    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+    ctx.lineWidth = isGround ? 1.1 : 1.25;
     ctx.stroke();
+
+    // Subtle twinkling moonlight frost glints along sculpted snow crests
+    if (!isGround && n >= 10) {
+      const stride = Math.max(5, Math.floor(n / 8));
+      for (let i = 3; i < n - 3; i += stride) {
+        if (bins[i] < 2.6) continue;
+        const twinkle = Math.sin(simTime * (1.8 + (i % 5) * 0.45) + i * 2.13 + width * 0.11);
+        if (twinkle > 0.68) {
+          const gAlpha = ((twinkle - 0.68) / 0.32) * 0.85 * alpha;
+          const sx = leftX + i * step;
+          const sy = topY - bins[i] * 0.68;
+          ctx.fillStyle = `rgba(255, 255, 255, ${gAlpha.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.15, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
     ctx.restore();
   }
 
@@ -2121,16 +2209,17 @@
 
         // Very rare organic wholesome Owl & Bunny Hangout check (~14% chance when bunny is strolling safely)
         const canHangout =
-          forcedCabinTrigger ||
-          (owlVisitCount >= 1 &&
-            simTime >= owlHangoutCooldown &&
-            barLedge &&
-            bunny &&
-            (bunny.state === "hop" || bunny.state === "pause") &&
-            bunny.x > barLedge.left + 90 &&
-            bunny.x < barLedge.right - 90 &&
-            (!snowman || Math.abs(bunny.x - snowman.x) > 70) &&
-            Math.random() < 0.14);
+          !isLauncherMode &&
+          (forcedCabinTrigger ||
+            (owlVisitCount >= 1 &&
+              simTime >= owlHangoutCooldown &&
+              barLedge &&
+              bunny &&
+              (bunny.state === "hop" || bunny.state === "pause") &&
+              bunny.x > barLedge.left + 90 &&
+              bunny.x < barLedge.right - 90 &&
+              (!snowman || Math.abs(bunny.x - snowman.x) > 70) &&
+              Math.random() < 0.14));
 
         if (canHangout) {
           const hangoutPerch = forcedCabinTrigger ? null : pickHangoutPerch();
@@ -4031,6 +4120,1126 @@
     return pick;
   }
 
+  // Launcher-Hub-Only Cooperative Snow Sculpting: Snowman & Snow Bunny roll snowballs together
+  // along the bottom snowbank to slowly build a bold 3D snow "F R E Q", then the Snowman drops
+  // a retro boombox whose bass beat hilariously poofs the letters into drifting snow dust!
+  const FREQ_LETTER_PUFFS = [
+    // F (14 packed snowballs, ordered bottom-to-top so it physically builds upward)
+    [
+      [0.20, 0.06, 6.0], [0.20, 0.21, 5.7], [0.20, 0.36, 5.7], [0.20, 0.51, 5.8],
+      [0.42, 0.52, 5.4], [0.62, 0.52, 5.2], [0.76, 0.52, 4.9],
+      [0.20, 0.66, 5.7], [0.20, 0.80, 5.7], [0.20, 0.94, 5.9],
+      [0.40, 0.94, 5.6], [0.59, 0.94, 5.5], [0.76, 0.94, 5.4], [0.90, 0.94, 5.1]
+    ],
+    // R (16 packed snowballs, bottom-to-top)
+    [
+      [0.20, 0.06, 6.0], [0.86, 0.06, 5.7], [0.20, 0.21, 5.7], [0.74, 0.22, 5.5],
+      [0.20, 0.36, 5.7], [0.62, 0.37, 5.4], [0.20, 0.51, 5.8], [0.44, 0.52, 5.4],
+      [0.66, 0.54, 5.4], [0.82, 0.66, 5.3], [0.20, 0.66, 5.7], [0.82, 0.80, 5.3],
+      [0.20, 0.80, 5.7], [0.68, 0.92, 5.4], [0.20, 0.94, 5.9], [0.46, 0.94, 5.6]
+    ],
+    // E (16 packed snowballs, bottom-to-top)
+    [
+      [0.20, 0.06, 6.0], [0.42, 0.06, 5.6], [0.64, 0.06, 5.5], [0.86, 0.06, 5.3],
+      [0.20, 0.21, 5.7], [0.20, 0.36, 5.7], [0.20, 0.51, 5.8], [0.44, 0.51, 5.4],
+      [0.66, 0.51, 5.2], [0.20, 0.66, 5.7], [0.20, 0.80, 5.7], [0.20, 0.94, 5.9],
+      [0.42, 0.94, 5.6], [0.64, 0.94, 5.5], [0.86, 0.94, 5.3]
+    ],
+    // Q (16 packed snowballs, bottom-to-top including protruding tail)
+    [
+      [0.94, 0.03, 5.2], [0.76, 0.13, 5.5], [0.50, 0.06, 5.9], [0.28, 0.12, 5.6],
+      [0.84, 0.26, 5.4], [0.15, 0.28, 5.6], [0.88, 0.44, 5.5], [0.12, 0.46, 5.6],
+      [0.88, 0.62, 5.5], [0.14, 0.64, 5.6], [0.80, 0.78, 5.4], [0.22, 0.80, 5.5],
+      [0.66, 0.90, 5.5], [0.36, 0.91, 5.5], [0.51, 0.94, 5.7]
+    ]
+  ];
+
+  function createLauncherFreqState(barLedge) {
+    const cx = barLedge.left + barLedge.width * 0.5;
+    return {
+      phase: "building", // building -> admire -> boombox_pull -> boombox_place -> groove -> turn_up -> bass_drop -> aftermath -> boombox_stash
+      phaseTimer: 0,
+      activeIdx: 0,
+      letters: FREQ_LETTER_PUFFS.map((puffs) => ({
+        builtCount: 0,
+        puffTimers: new Float32Array(puffs.length), // 0..1 pop-in scale per packed snowball
+        poofed: false,
+        pop: 0
+      })),
+      flyingBalls: [],
+      dustParticles: [],
+      shockwaves: [],
+      boombox: {
+        visible: false,
+        mode: "held", // held | placed
+        x: cx + 120,
+        y: barLedge.top,
+        scale: 0,
+        bassPhase: 0,
+        volume: 0.42,
+        droppedAt: 0,
+        noteTimer: 0.3
+      },
+      man: {
+        x: Math.min(barLedge.right - 46, cx + 142),
+        dir: -1,
+        state: "gather",
+        timer: 0.45,
+        targetX: Math.min(barLedge.right - 46, cx + 148),
+        walkPhase: 0,
+        ballR: 2.6,
+        ballRot: 0,
+        carrying: false,
+        hatPopY: 0,
+        hatPopVy: 0,
+        surprisedTimer: 0
+      },
+      bun: {
+        x: Math.max(barLedge.left + 46, cx - 142),
+        dir: 1,
+        state: "gather",
+        timer: 0.32,
+        targetX: Math.max(barLedge.left + 46, cx - 148),
+        hopPhase: 0,
+        jumpY: 0,
+        ballR: 2.2,
+        ballRot: 0,
+        carrying: false,
+        surprisedTimer: 0
+      }
+    };
+  }
+
+  function drawBuilderSnowman(mx, groundY, opts) {
+    const { dir, tilt, bob, armsMode, scale = 1, hatPopY = 0, surprised = false } = opts;
+    ctx.save();
+    ctx.translate(mx, groundY - bob);
+    ctx.rotate(tilt);
+    ctx.scale(scale, scale);
+
+    // Ground shadow
+    ctx.fillStyle = "rgba(86, 114, 152, 0.3)";
+    ctx.beginPath();
+    ctx.ellipse(0, 1 + bob, Math.max(8, 12.8 - bob * 0.4), 2.9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const drawBall = (cy, r) => {
+      const g = ctx.createRadialGradient(-r * 0.32, cy - r * 0.32, r * 0.12, 0, cy, r);
+      g.addColorStop(0, "#ffffff");
+      g.addColorStop(0.72, "#eaf2fc");
+      g.addColorStop(1, "#c2d6ee");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    drawBall(-8.5, 11.2);
+
+    // Expressive twig arms (rolling snowballs, patting, holding boombox, cheering, or startled!)
+    ctx.strokeStyle = "#6b4730";
+    ctx.lineWidth = 1.65;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    if (armsMode === "push") {
+      const reach = dir * 17.5;
+      const pushPump = Math.sin(simTime * 10) * 1.4;
+      ctx.moveTo(dir * 6.5, -20.5);
+      ctx.lineTo(reach, -13.0 + pushPump);
+      ctx.moveTo(dir * 4.5, -17.5);
+      ctx.lineTo(reach - dir * 1.5, -10.0 - pushPump * 0.7);
+      ctx.moveTo(-dir * 7.2, -20.5);
+      ctx.lineTo(-dir * 13.5, -24.5);
+    } else if (armsMode === "pack") {
+      const pat = Math.sin(simTime * 17) * 3.6;
+      ctx.moveTo(dir * 6.5, -20.5);
+      ctx.lineTo(dir * 18.0, -21 + pat);
+      ctx.moveTo(-dir * 7.2, -20.5);
+      ctx.lineTo(-dir * 14.5, -25.5 - pat * 0.4);
+    } else if (armsMode === "hold_boombox") {
+      ctx.moveTo(-7.2, -20.5);
+      ctx.lineTo(-10.5, -36.5);
+      ctx.moveTo(7.2, -20.5);
+      ctx.lineTo(10.5, -36.5);
+    } else if (armsMode === "place_boombox") {
+      ctx.moveTo(dir * 6.5, -20.5);
+      ctx.lineTo(dir * 18.5, -12.5);
+      ctx.moveTo(-dir * 7.2, -20.5);
+      ctx.lineTo(-dir * 12.5, -24.5);
+    } else if (armsMode === "groove") {
+      // Rhythmic happy dancing arms grooving to the jukebox beat
+      const beat = Math.sin(simTime * 7.4);
+      ctx.moveTo(-7.2, -20.2);
+      ctx.lineTo(-15.8, -26.5 + beat * 4.5);
+      ctx.moveTo(-12.6, -24.2 + beat * 3.0);
+      ctx.lineTo(-17.4, -29.2 + beat * 4.5);
+      ctx.moveTo(7.2, -20.2);
+      ctx.lineTo(15.8, -26.5 - beat * 4.5);
+      ctx.moveTo(12.6, -24.2 - beat * 3.0);
+      ctx.lineTo(17.4, -29.2 - beat * 4.5);
+    } else if (armsMode === "turn_up") {
+      // Reaching twig arm right onto the boombox dial & twisting the volume up!
+      const twist = Math.sin(simTime * 20) * 1.9;
+      ctx.moveTo(dir * 6.8, -20.2);
+      ctx.lineTo(dir * 19.6, -12.2 + twist * 0.45);
+      ctx.moveTo(dir * 17.0, -13.6 + twist * 0.3);
+      ctx.lineTo(dir * 20.6, -10.0 + twist);
+      ctx.moveTo(-dir * 7.2, -20.5);
+      ctx.lineTo(-dir * 13.8, -26.5);
+    } else if (armsMode === "surprised") {
+      ctx.moveTo(-7.5, -20);
+      ctx.lineTo(-17.0, -33.5);
+      ctx.moveTo(-13.8, -29.2);
+      ctx.lineTo(-19.0, -35.0);
+      ctx.moveTo(7.5, -20);
+      ctx.lineTo(17.0, -33.5);
+      ctx.moveTo(13.8, -29.2);
+      ctx.lineTo(19.0, -35.0);
+    } else if (armsMode === "cheer") {
+      const wave = Math.sin(simTime * 8.2) * 3.4;
+      ctx.moveTo(-7.5, -20);
+      ctx.lineTo(-16.8, -31.5 + wave);
+      ctx.moveTo(-13.4, -27.8 + wave * 0.6);
+      ctx.lineTo(-18.2, -33.5 + wave);
+      ctx.moveTo(7.5, -20);
+      ctx.lineTo(16.8, -31.5 - wave);
+      ctx.moveTo(13.4, -27.8 - wave * 0.6);
+      ctx.lineTo(18.2, -33.5 - wave);
+    } else {
+      ctx.moveTo(-7.5, -20);
+      ctx.lineTo(-16.2, -25.5);
+      ctx.moveTo(7.5, -20);
+      ctx.lineTo(16.2, -25.5);
+    }
+    ctx.stroke();
+
+    drawBall(-21, 8.6);
+    drawBall(-32, 6.5);
+
+    // Cozy fluttering crimson scarf
+    const scarfWave = Math.sin(simTime * 5.2 + windX * 2) * 2.1;
+    ctx.fillStyle = "#e11d48";
+    ctx.beginPath();
+    ctx.roundRect(-6.8, -27.2, 13.6, 3.6, 1.8);
+    ctx.fill();
+    ctx.strokeStyle = "#f43f5e";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(-dir * 3.8, -25.5);
+    ctx.quadraticCurveTo(-dir * 9.2, -22 + scarfWave, -dir * 11.2, -16.2 + scarfWave * 0.7);
+    ctx.stroke();
+
+    // Coal buttons & face looking toward work direction (separate paths so Canvas never bridges arcs!)
+    const faceShift = dir * 1.3;
+    const eyeR = surprised ? 1.3 : 1.05;
+    ctx.fillStyle = "#1a202e";
+    for (const [cx, cy, cr] of [
+      [faceShift * 0.5, -21.2, 1.3],
+      [faceShift * 0.5, -16.6, 1.3],
+      [-2.0 + faceShift, -33.5, eyeR],
+      [2.0 + faceShift, -33.5, eyeR]
+    ]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (surprised) {
+      // Comedic surprised "o" mouth when the bass poofs F R E Q into dust!
+      ctx.strokeStyle = "#1a202e";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(faceShift, -29.5, 1.45, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      for (let m = -2; m <= 2; m++) {
+        ctx.beginPath();
+        ctx.arc(faceShift + m * 1.35, -29.5 - m * m * 0.12, 0.56, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Carrot nose pointing in facing direction
+    ctx.fillStyle = "#f97316";
+    ctx.beginPath();
+    ctx.moveTo(faceShift, -32.2);
+    ctx.lineTo(faceShift + dir * 6.4, -31.0);
+    ctx.lineTo(faceShift, -30.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Classic top hat with crimson band (pops upward slightly when startled!)
+    ctx.save();
+    ctx.translate(0, -38 - hatPopY);
+    ctx.rotate(-dir * 0.08 + (armsMode === "cheer" ? Math.sin(simTime * 8.2) * 0.08 : 0) + hatPopY * 0.025);
+    ctx.fillStyle = "#181e2c";
+    ctx.fillRect(-8, -1, 16, 2.3);
+    ctx.fillRect(-5.2, -9.2, 10.4, 8.6);
+    ctx.fillStyle = "#e11d48";
+    ctx.fillRect(-5.2, -3.1, 10.4, 2.1);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function drawRetroBoombox(bx, by, scale, bassPulse = 0, powered = false, volumeLevel = 0.42, turningUp = false) {
+    if (scale <= 0.02) return;
+    ctx.save();
+    const vol = Math.max(0, Math.min(1, volumeLevel));
+    const overdrive = powered ? Math.max(0, (vol - 0.65) / 0.35) : 0;
+    const jitterX = overdrive > 0 ? Math.sin(simTime * 62) * overdrive * 1.35 * scale : 0;
+    ctx.translate(bx + jitterX, by);
+    const bounceY = bassPulse * -(1.5 + vol * 1.4);
+    const squashX = 1 + bassPulse * (0.045 + vol * 0.055);
+    const squashY = 1 - bassPulse * (0.035 + vol * 0.045);
+    ctx.translate(0, bounceY);
+    ctx.scale(scale * squashX, scale * squashY);
+
+    // Subtle ground contact shadow
+    ctx.fillStyle = "rgba(10, 18, 34, 0.38)";
+    ctx.beginPath();
+    ctx.ellipse(0, 1.4 - bounceY, 15.5, 2.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Carry handle arch
+    ctx.strokeStyle = "#cbd5e1";
+    ctx.lineWidth = 2.1;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-10.5, -14.5);
+    ctx.lineTo(-9.2, -19.2);
+    ctx.lineTo(9.2, -19.2);
+    ctx.lineTo(10.5, -14.5);
+    ctx.stroke();
+
+    // Brushed charcoal chassis with metallic top bezel
+    const bodyGrad = ctx.createLinearGradient(0, -15, 0, 0);
+    bodyGrad.addColorStop(0, "#334155");
+    bodyGrad.addColorStop(0.28, "#1e293b");
+    bodyGrad.addColorStop(1, "#0f172a");
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.roundRect(-15, -15, 30, 15.5, 2.6);
+    ctx.fill();
+
+    // Silver trim outline & top stripe
+    ctx.strokeStyle = overdrive > 0.35 ? "rgba(251, 113, 133, 0.85)" : "rgba(226, 232, 240, 0.55)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "rgba(226, 232, 240, 0.22)";
+    ctx.fillRect(-13.5, -14, 27, 2.2);
+
+    // Rotary volume dial on upper-right bezel (visibly rotates as Snowman cranks it up!)
+    const dialX = 11.4;
+    const dialY = -12.9;
+    ctx.fillStyle = turningUp ? "#fbbf24" : "#cbd5e1";
+    ctx.beginPath();
+    ctx.arc(dialX, dialY, 1.55, 0, Math.PI * 2);
+    ctx.fill();
+    const dialAngle = -Math.PI * 0.8 + vol * Math.PI * 1.45;
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(dialX, dialY);
+    ctx.lineTo(dialX + Math.cos(dialAngle) * 1.35, dialY + Math.sin(dialAngle) * 1.35);
+    ctx.stroke();
+
+    // Twin pulsing woofer speakers (left & right)
+    const wooferR = 4.4 + bassPulse * (0.65 + vol * 0.9);
+    for (const sx of [-9.2, 9.2]) {
+      ctx.fillStyle = "#090d16";
+      ctx.beginPath();
+      ctx.arc(sx, -6.5, 5.0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = powered
+        ? (overdrive > 0.4 ? "rgba(251, 113, 133, 0.85)" : "rgba(125, 211, 252, 0.68)")
+        : "rgba(148, 163, 184, 0.45)";
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(sx, -6.5, wooferR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = powered ? (overdrive > 0.55 ? "#fb7185" : "#38bdf8") : "#475569";
+      ctx.beginPath();
+      ctx.arc(sx, -6.5, 1.45 + bassPulse * (0.35 + vol * 0.45), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Center cassette deck window + glowing LED EQ bars
+    ctx.fillStyle = "#0b1120";
+    ctx.fillRect(-3.6, -10.8, 7.2, 5.2);
+    ctx.fillStyle = powered ? (overdrive > 0.5 ? "#fbbf24" : "#f43f5e") : "#64748b";
+    ctx.fillRect(-2.6, -4.4, 5.2, 1.4);
+
+    if (powered) {
+      const bars = [0.55, 0.95, 0.72, 1.0];
+      for (let i = 0; i < 4; i++) {
+        const bh = Math.max(1.0, Math.min(4.4, (bars[i] * (0.35 + vol * 0.55) + bassPulse * (0.45 + vol * 0.65) + Math.sin(simTime * (13 + vol * 10) + i * 1.7) * 0.22) * 3.4));
+        ctx.fillStyle = overdrive > 0.55 ? (i % 2 === 0 ? "#fbbf24" : "#f43f5e") : (i % 2 === 0 ? "#38bdf8" : "#f43f5e");
+        ctx.fillRect(-2.8 + i * 1.55, -6.0 - bh, 1.1, bh);
+      }
+    }
+
+    // Crisp glowing mini volume gauge arc above the boombox while Snowman cranks it up!
+    if (turningUp) {
+      const gx = 0;
+      const gy = -24.5;
+      const gr = 7.4;
+      const startA = Math.PI * 1.08;
+      const endA = Math.PI * 1.92;
+      const curA = startA + (endA - startA) * vol;
+
+      ctx.strokeStyle = "rgba(15, 23, 42, 0.65)";
+      ctx.lineWidth = 3.1;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(gx, gy, gr, startA, endA);
+      ctx.stroke();
+
+      const arcColor = vol > 0.82 ? "#f43f5e" : (vol > 0.62 ? "#fbbf24" : "#38bdf8");
+      ctx.strokeStyle = arcColor;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.arc(gx, gy, gr, startA, curA);
+      ctx.stroke();
+
+      // Glowing dial tip
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(gx + Math.cos(curA) * gr, gy + Math.sin(curA) * gr, 1.45, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function drawRollingSnowball(bx, by, r, rot) {
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate(rot);
+    const g = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.12, 0, 0, r);
+    g.addColorStop(0, "#ffffff");
+    g.addColorStop(0.7, "#e5f0fc");
+    g.addColorStop(1, "#b4cde8");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(164, 194, 228, 0.55)";
+    ctx.beginPath();
+    ctx.arc(r * 0.36, r * 0.12, Math.max(0.8, r * 0.18), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-r * 0.24, r * 0.34, Math.max(0.7, r * 0.14), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function poofLetterIntoDust(lf, li, barLedge, startX, letterW, letterH, gap, scale) {
+    const L = lf.letters[li];
+    if (L.poofed) return;
+    L.poofed = true;
+    const lx = startX + li * (letterW + gap);
+    const baseY = getSnowYAt(barLedge, lx + letterW * 0.5) + 1.5;
+    const puffs = FREQ_LETTER_PUFFS[li];
+
+    // Billowing white snow-cloud burst right over the disintegrating letter
+    spawnOwlSnowCloud(lx + letterW * 0.5, baseY - letterH * 0.45, windX >= 0 ? 0.45 : -0.45, barLedge, 1.05 * scale);
+
+    // Every packed snowball explodes into swirling, drifting snow-dust particles!
+    for (let pi = 0; pi < puffs.length; pi++) {
+      const [u, v, rad] = puffs[pi];
+      const px = lx + u * letterW;
+      const py = baseY - v * letterH;
+      const count = 4;
+      for (let k = 0; k < count; k++) {
+        if (lf.dustParticles.length >= 260) break;
+        const ang = -Math.PI * (0.12 + Math.random() * 0.76);
+        const spd = 24 + Math.random() * 68;
+        lf.dustParticles.push({
+          x: px + (Math.random() - 0.5) * rad * scale,
+          y: py + (Math.random() - 0.5) * rad * scale,
+          vx: Math.cos(ang) * spd + windX * 38 + (Math.random() - 0.5) * 32,
+          vy: Math.sin(ang) * spd - 12 - Math.random() * 24,
+          r: (1.5 + Math.random() * 2.8) * scale,
+          life: 1.3 + Math.random() * 1.4,
+          maxLife: 2.7
+        });
+      }
+    }
+    L.builtCount = 0;
+    L.puffTimers.fill(0);
+  }
+
+  function drawSnowFreqSculpture(barLedge, lf, centerX, scale) {
+    const letterW = 34 * scale;
+    const letterH = 44 * scale;
+    const gap = 20 * scale;
+    const totalW = letterW * 4 + gap * 3;
+    const startX = centerX - totalW * 0.5;
+
+    for (let li = 0; li < 4; li++) {
+      const L = lf.letters[li];
+      if (L.poofed || L.builtCount <= 0) continue;
+
+      const lx = startX + li * (letterW + gap);
+      const baseY = getSnowYAt(barLedge, lx + letterW * 0.5) + 1.5;
+      const puffs = FREQ_LETTER_PUFFS[li];
+      const count = Math.min(puffs.length, L.builtCount);
+      const frac = count / puffs.length;
+      const popBoost = 1 + L.pop * 0.09;
+
+      ctx.save();
+      // Soft snowbank shadow under the letter base
+      ctx.fillStyle = `rgba(34, 58, 98, ${(0.36 * Math.min(1, frac * 2.2)).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.ellipse(lx + letterW * 0.5, baseY + 1.4, letterW * 0.56 * Math.min(1, frac * 1.7 + 0.15), 3.6 * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pass 1: Cool glacial contour shadow so each snow letter pops crisply against the winter night
+      for (let pi = 0; pi < count; pi++) {
+        const t = L.puffTimers[pi];
+        if (t <= 0.01) continue;
+        const s = (1 - Math.pow(1 - t, 3)) * popBoost;
+        const [u, v, rad] = puffs[pi];
+        const px = lx + u * letterW;
+        const py = baseY - v * letterH;
+        const r = rad * scale * s;
+
+        ctx.fillStyle = "rgba(122, 158, 202, 0.76)";
+        ctx.beginPath();
+        ctx.arc(px + 0.8 * scale, py + 1.3 * scale, r + 1.1 * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Pass 2: Hand-packed 3D moonlit snowballs forming the bold letter shape
+      for (let pi = 0; pi < count; pi++) {
+        const t = L.puffTimers[pi];
+        if (t <= 0.01) continue;
+        const s = (t < 0.72 ? (t / 0.72) * 1.12 : 1.12 - ((t - 0.72) / 0.28) * 0.12) * popBoost;
+        const [u, v, rad] = puffs[pi];
+        const px = lx + u * letterW;
+        const py = baseY - v * letterH;
+        const r = rad * scale * s;
+
+        const g = ctx.createRadialGradient(px - r * 0.32, py - r * 0.34, r * 0.1, px, py, r);
+        g.addColorStop(0, "#ffffff");
+        g.addColorStop(0.68, "#eaf3fe");
+        g.addColorStop(1, "#bbd3ee");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Pass 3: Subtle twinkling moonlight frost glints on completed snow letters
+      if (count >= puffs.length) {
+        const topPuff = puffs[puffs.length - 1];
+        const twinkle = Math.sin(simTime * (2.2 + li * 0.55) + li * 1.9);
+        if (twinkle > 0.56) {
+          const ga = ((twinkle - 0.56) / 0.44) * 0.92;
+          const sx = lx + topPuff[0] * letterW;
+          const sy = baseY - topPuff[1] * letterH - topPuff[2] * scale * 0.52;
+          ctx.fillStyle = `rgba(255, 255, 255, ${ga.toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.55 * scale, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  function updateAndDrawLauncherFreqBuild(dt, barLedge) {
+    if (!barLedge) return;
+    if (!launcherFreq) {
+      launcherFreq = createLauncherFreqState(barLedge);
+    }
+
+    const lf = launcherFreq;
+    const centerX = barLedge.left + barLedge.width * 0.5;
+    const launcherCard = document.querySelector(".launcher-inner");
+    const cardBottom = launcherCard ? launcherCard.getBoundingClientRect().bottom : vh - 150;
+    const clearance = Math.max(46, barLedge.top - cardBottom);
+    const scale = Math.max(0.76, Math.min(1.04, clearance / 70));
+
+    const letterW = 34 * scale;
+    const letterH = 44 * scale;
+    const gap = 20 * scale;
+    const totalW = letterW * 4 + gap * 3;
+    const startX = centerX - totalW * 0.5;
+    const getLetterCenterX = (idx) => startX + idx * (letterW + gap) + letterW * 0.5;
+
+    const getNextPuffWorld = (idx) => {
+      const puffs = FREQ_LETTER_PUFFS[idx];
+      const L = lf.letters[idx];
+      const pi = Math.min(puffs.length - 1, L.builtCount);
+      const lx = startX + idx * (letterW + gap);
+      const baseY = getSnowYAt(barLedge, lx + letterW * 0.5) + 1.5;
+      const [u, v] = puffs[pi];
+      return { x: lx + u * letterW, y: baseY - v * letterH };
+    };
+
+    // Animate individual packed-snowball pop-in timers
+    for (let li = 0; li < 4; li++) {
+      const L = lf.letters[li];
+      for (let pi = 0; pi < L.builtCount; pi++) {
+        if (L.puffTimers[pi] < 1) {
+          L.puffTimers[pi] = Math.min(1, L.puffTimers[pi] + dt * 4.6);
+        }
+      }
+      if (L.pop > 0) L.pop = Math.max(0, L.pop - dt * 3.0);
+    }
+
+    // Update snowballs arcing from Snowman/Bunny hands directly onto the next unbuilt spot of a letter!
+    for (let i = lf.flyingBalls.length - 1; i >= 0; i--) {
+      const fb = lf.flyingBalls[i];
+      fb.t += dt / fb.dur;
+      if (fb.t >= 1) {
+        const L = lf.letters[fb.letterIdx];
+        if (!L.poofed) {
+          const total = FREQ_LETTER_PUFFS[fb.letterIdx].length;
+          L.builtCount = Math.min(total, L.builtCount + fb.addPuffs);
+          L.pop = 1;
+          spawnPowderPuff(fb.tx, fb.ty, fb.dir * 0.45, 7, 0.72);
+        }
+        lf.flyingBalls.splice(i, 1);
+      }
+    }
+
+    // Advance active letter only when all its packed snowballs have actually landed!
+    if (lf.phase === "building") {
+      while (
+        lf.activeIdx < 4 &&
+        lf.letters[lf.activeIdx].builtCount >= FREQ_LETTER_PUFFS[lf.activeIdx].length
+      ) {
+        lf.activeIdx += 1;
+      }
+      if (lf.activeIdx >= 4 && lf.flyingBalls.length === 0) {
+        lf.phase = "admire";
+        lf.phaseTimer = 0;
+        lf.man.carrying = false;
+        lf.bun.carrying = false;
+        // Celebratory shimmer across the finished snow F R E Q
+        for (let i = 0; i < 4; i++) {
+          const lx = getLetterCenterX(i);
+          spawnPowderPuff(lx, getSnowYAt(barLedge, lx) - 24 * scale, i < 2 ? -0.4 : 0.4, 5, 0.7);
+        }
+      }
+    }
+
+    // Draw the snow F R E Q sculpture
+    drawSnowFreqSculpture(barLedge, lf, centerX, scale);
+
+    // Draw in-flight tossed snowballs arcing onto the exact letter coordinates
+    for (const fb of lf.flyingBalls) {
+      const u = Math.max(0, Math.min(1, fb.t));
+      const x = fb.sx + (fb.tx - fb.sx) * u;
+      const y = fb.sy + (fb.ty - fb.sy) * u - Math.sin(u * Math.PI) * (18 * scale);
+      drawRollingSnowball(x, y, fb.r * (1 - u * 0.15), u * 6);
+    }
+
+    const man = lf.man;
+    const bun = lf.bun;
+    const bb = lf.boombox;
+
+    // Update Snowman surprised top-hat hop physics
+    if (man.hatPopY > 0 || man.hatPopVy !== 0) {
+      man.hatPopVy -= 260 * dt;
+      man.hatPopY += man.hatPopVy * dt;
+      if (man.hatPopY <= 0) {
+        man.hatPopY = 0;
+        man.hatPopVy = 0;
+      }
+    }
+    if (man.surprisedTimer > 0) man.surprisedTimer = Math.max(0, man.surprisedTimer - dt);
+    if (bun.surprisedTimer > 0) bun.surprisedTimer = Math.max(0, bun.surprisedTimer - dt);
+
+    let manArms = "idle";
+    let manTilt = 0;
+    let manBob = 0;
+    let bunJump = 0;
+    let bunRot = 0;
+    let bunEar = Math.sin(simTime * 6.5) * 0.12;
+
+    if (lf.phase === "building") {
+      // --- SNOWMAN: lively gather -> roll -> hoist snowball onto active letter ---
+      const idx = Math.min(3, lf.activeIdx);
+      if (man.state === "gather") {
+        const gatherX = Math.min(barLedge.right - 46, Math.max(centerX + totalW * 0.5 + 48, man.targetX));
+        const dx = gatherX - man.x;
+        if (Math.abs(dx) > 3.5) {
+          man.dir = Math.sign(dx);
+          man.x += man.dir * Math.min(Math.abs(dx), 64 * dt);
+          man.walkPhase += dt * 8.8;
+          manTilt = Math.sin(man.walkPhase) * 0.085;
+          manBob = Math.abs(Math.sin(man.walkPhase)) * 1.8;
+          man.carrying = false;
+        } else {
+          man.dir = -1;
+          man.carrying = true;
+          man.timer -= dt;
+          man.ballR = Math.min(6.4 * scale, man.ballR + dt * 5.6);
+          manArms = "pack";
+          manTilt = -0.06;
+          if (Math.random() < dt * 7) {
+            spawnPowderPuff(man.x - 16 * scale, getSnowYAt(barLedge, man.x - 16 * scale), -0.5, 1, 0.42);
+          }
+          if (man.timer <= 0) {
+            man.state = "roll";
+            man.ballR = 6.2 * scale;
+          }
+        }
+      } else if (man.state === "roll") {
+        const stopX = getLetterCenterX(idx) + 27 * scale;
+        const dx = stopX - man.x;
+        man.dir = dx >= 0 ? 1 : -1;
+        man.carrying = true;
+        manArms = "push";
+        if (Math.abs(dx) > 4.5) {
+          const step = Math.min(Math.abs(dx), 68 * dt);
+          man.x += man.dir * step;
+          man.walkPhase += dt * 9.5;
+          manTilt = man.dir * 0.12 + Math.sin(man.walkPhase) * 0.05;
+          manBob = Math.abs(Math.sin(man.walkPhase)) * 1.6;
+          man.ballR = Math.min(8.6 * scale, man.ballR + dt * 1.4);
+          man.ballRot += (man.dir * step) / Math.max(3, man.ballR);
+          if (Math.random() < dt * 9) {
+            const bx = man.x + man.dir * (14 * scale + man.ballR);
+            spawnPowderPuff(bx, getSnowYAt(barLedge, bx), -man.dir * 0.55, 1, 0.4);
+          }
+        } else {
+          // Hoist & toss the rolled snowball onto the next unbuilt puffs of the letter!
+          man.state = "pack";
+          man.timer = 0.36;
+          man.carrying = false;
+          const target = getNextPuffWorld(idx);
+          const sx = man.x + man.dir * (14 * scale);
+          const sy = getSnowYAt(barLedge, sx) - man.ballR;
+          lf.flyingBalls.push({
+            sx, sy, tx: target.x, ty: target.y,
+            r: Math.min(6.4 * scale, man.ballR * 0.78),
+            t: 0, dur: 0.24, letterIdx: idx, addPuffs: 3, dir: -1
+          });
+        }
+      } else if (man.state === "pack") {
+        man.timer -= dt;
+        man.dir = -1;
+        manArms = "pack";
+        manTilt = -0.07 + Math.sin(simTime * 19) * 0.04;
+        if (man.timer <= 0) {
+          man.state = "gather";
+          man.timer = 0.42 + Math.random() * 0.18;
+          man.targetX = Math.min(barLedge.right - 46, centerX + totalW * 0.5 + 48 + Math.random() * 38);
+          man.ballR = 2.6;
+        }
+      }
+
+      // --- SNOW BUNNY: briskly gathers from left, rolls snowball in, tosses onto letter ---
+      if (bun.state === "gather") {
+        const gatherX = Math.max(barLedge.left + 44, Math.min(centerX - totalW * 0.5 - 46, bun.targetX));
+        const dx = gatherX - bun.x;
+        if (Math.abs(dx) > 4) {
+          bun.dir = Math.sign(dx);
+          bun.x += bun.dir * Math.min(Math.abs(dx), 92 * dt);
+          bun.hopPhase = (bun.hopPhase + dt * 3.5) % 1;
+          bunJump = Math.sin(bun.hopPhase * Math.PI) * 9.5;
+          bunRot = (bun.hopPhase < 0.5 ? -0.14 : 0.1) * (bunJump / 9.5);
+          bun.carrying = false;
+        } else {
+          bun.dir = 1;
+          bun.carrying = true;
+          bun.timer -= dt;
+          bun.ballR = Math.min(5.2 * scale, bun.ballR + dt * 6.0);
+          bunEar = Math.sin(simTime * 16) * 0.24;
+          bunJump = Math.abs(Math.sin(simTime * 12)) * 2.0;
+          if (Math.random() < dt * 7) {
+            spawnPowderPuff(bun.x + 12 * scale, getSnowYAt(barLedge, bun.x + 12 * scale), 0.5, 1, 0.38);
+          }
+          if (bun.timer <= 0) {
+            bun.state = "roll";
+            bun.ballR = 5.0 * scale;
+          }
+        }
+      } else if (bun.state === "roll") {
+        const stopX = getLetterCenterX(idx) - 25 * scale;
+        const dx = stopX - bun.x;
+        bun.dir = dx >= 0 ? 1 : -1;
+        bun.carrying = true;
+        if (Math.abs(dx) > 4.5) {
+          const step = Math.min(Math.abs(dx), 80 * dt);
+          bun.x += bun.dir * step;
+          bun.hopPhase = (bun.hopPhase + dt * 3.7) % 1;
+          bunJump = Math.sin(bun.hopPhase * Math.PI) * 5.0;
+          bunRot = 0.08;
+          bun.ballR = Math.min(6.8 * scale, bun.ballR + dt * 1.25);
+          bun.ballRot += (bun.dir * step) / Math.max(2.5, bun.ballR);
+          if (Math.random() < dt * 9) {
+            const bx = bun.x + bun.dir * (11 * scale + bun.ballR);
+            spawnPowderPuff(bx, getSnowYAt(barLedge, bx), -bun.dir * 0.55, 1, 0.36);
+          }
+        } else {
+          bun.state = "pack";
+          bun.timer = 0.32;
+          bun.carrying = false;
+          const target = getNextPuffWorld(idx);
+          const sx = bun.x + bun.dir * (11 * scale);
+          const sy = getSnowYAt(barLedge, sx) - bun.ballR;
+          lf.flyingBalls.push({
+            sx, sy, tx: target.x, ty: target.y,
+            r: Math.min(5.6 * scale, bun.ballR * 0.8),
+            t: 0, dur: 0.22, letterIdx: idx, addPuffs: 3, dir: 1
+          });
+        }
+      } else if (bun.state === "pack") {
+        bun.timer -= dt;
+        bun.dir = 1;
+        bunJump = Math.abs(Math.sin(simTime * 15)) * 6.0;
+        bunEar = Math.sin(simTime * 18) * 0.28;
+        if (bun.timer <= 0) {
+          bun.state = "gather";
+          bun.timer = 0.32 + Math.random() * 0.16;
+          bun.targetX = Math.max(barLedge.left + 44, centerX - totalW * 0.5 - 46 - Math.random() * 38);
+          bun.ballR = 2.2;
+        }
+      }
+    } else if (lf.phase === "admire") {
+      lf.phaseTimer += dt;
+      const manFlank = Math.min(barLedge.right - 44, centerX + totalW * 0.5 + 38 * scale);
+      const bunFlank = Math.max(barLedge.left + 40, centerX - totalW * 0.5 - 36 * scale);
+      const mdx = manFlank - man.x;
+      if (Math.abs(mdx) > 3) {
+        man.dir = Math.sign(mdx);
+        man.x += man.dir * Math.min(Math.abs(mdx), 62 * dt);
+        man.walkPhase += dt * 8.2;
+        manTilt = Math.sin(man.walkPhase) * 0.08;
+        manBob = Math.abs(Math.sin(man.walkPhase)) * 1.6;
+      } else {
+        man.dir = -1;
+        manArms = "cheer";
+        manBob = Math.abs(Math.sin(simTime * 6.0)) * 2.8;
+        manTilt = Math.sin(simTime * 3.0) * 0.07;
+      }
+      const bdx = bunFlank - bun.x;
+      if (Math.abs(bdx) > 4) {
+        bun.dir = Math.sign(bdx);
+        bun.x += bun.dir * Math.min(Math.abs(bdx), 84 * dt);
+        bun.hopPhase = (bun.hopPhase + dt * 3.3) % 1;
+        bunJump = Math.sin(bun.hopPhase * Math.PI) * 9.5;
+      } else {
+        bun.dir = 1;
+        bunJump = Math.abs(Math.sin(simTime * 6.8)) * 9.5;
+        bunEar = Math.sin(simTime * 14) * 0.28;
+      }
+      if (lf.phaseTimer >= 1.75) {
+        lf.phase = "boombox_pull";
+        lf.phaseTimer = 0;
+        bb.visible = true;
+        bb.mode = "held";
+        bb.scale = 0.05;
+        bb.volume = 0.42;
+        spawnPowderPuff(man.x, getSnowYAt(barLedge, man.x) - 34 * scale, -0.3, 6, 0.7);
+      }
+    } else if (lf.phase === "boombox_pull") {
+      lf.phaseTimer += dt;
+      // Snowman proudly holds the retro boombox aloft & waddles right next to Q
+      const dropStandX = Math.min(barLedge.right - 38, centerX + totalW * 0.5 + 48 * scale);
+      const mdx = dropStandX - man.x;
+      if (Math.abs(mdx) > 3) {
+        man.dir = Math.sign(mdx);
+        man.x += man.dir * Math.min(Math.abs(mdx), 56 * dt);
+        man.walkPhase += dt * 7.8;
+        manTilt = Math.sin(man.walkPhase) * 0.07;
+        manBob = Math.abs(Math.sin(man.walkPhase)) * 1.5;
+      } else {
+        man.dir = -1;
+        manBob = Math.abs(Math.sin(simTime * 4.5)) * 1.5;
+      }
+      manArms = "hold_boombox";
+      bb.visible = true;
+      bb.mode = "held";
+      bb.scale = Math.min(scale * 1.05, bb.scale + dt * 2.8);
+      bb.x = man.x;
+      bb.y = getSnowYAt(barLedge, man.x) - manBob - 41 * scale;
+
+      // Bunny watches eagerly, bouncing slightly in place
+      bun.dir = 1;
+      bunJump = Math.abs(Math.sin(simTime * 5.2)) * 3.8;
+      bunEar = Math.sin(simTime * 11) * 0.22;
+
+      if (lf.phaseTimer >= 1.25) {
+        lf.phase = "boombox_place";
+        lf.phaseTimer = 0;
+      }
+    } else if (lf.phase === "boombox_place") {
+      lf.phaseTimer += dt;
+      const t = Math.min(1, lf.phaseTimer / 0.55);
+      const ease = t * t * (3 - 2 * t);
+      man.dir = -1;
+      manArms = "place_boombox";
+      manTilt = -0.18 * ease;
+
+      const placeX = centerX + totalW * 0.5 + 24 * scale;
+      const placeY = getSnowYAt(barLedge, placeX) + 1;
+      const startY = getSnowYAt(barLedge, man.x) - 41 * scale;
+      bb.x = man.x + (placeX - man.x) * ease;
+      bb.y = startY + (placeY - startY) * ease;
+      bb.scale = scale * 1.05;
+
+      bun.dir = 1;
+      bunEar = 0.22;
+
+      if (t >= 1) {
+        bb.mode = "placed";
+        bb.x = placeX;
+        bb.y = placeY;
+        bb.bassPhase = 0;
+        bb.volume = 0.42;
+        bb.noteTimer = 0.2;
+        // Gentle snow-settle puff — music starts playing nicely at normal volume!
+        spawnPowderPuff(placeX, placeY, -0.4, 5, 0.55);
+        spawnOwlMusicNote(placeX, placeY - 24 * scale);
+        lf.phase = "groove";
+        lf.phaseTimer = 0;
+      }
+    } else if (lf.phase === "groove") {
+      // Brief musical intermission: boombox plays at normal volume while Snowman & Bunny vibe next to intact F R E Q
+      lf.phaseTimer += dt;
+      bb.volume = 0.42;
+      bb.bassPhase += dt * 7.4;
+      bb.noteTimer -= dt;
+      if (bb.noteTimer <= 0) {
+        bb.noteTimer = 0.88;
+        spawnOwlMusicNote(bb.x + (Math.random() - 0.5) * 10, bb.y - 24 * scale);
+      }
+
+      const vibeX = Math.min(barLedge.right - 36, bb.x + 25 * scale);
+      const mdx = vibeX - man.x;
+      if (Math.abs(mdx) > 2.5) {
+        man.x += Math.sign(mdx) * Math.min(Math.abs(mdx), 40 * dt);
+      }
+      man.dir = -1;
+      manArms = "groove";
+      manBob = Math.abs(Math.sin(bb.bassPhase * 0.5)) * 2.8;
+      manTilt = Math.sin(bb.bassPhase * 0.5) * 0.08;
+
+      bun.dir = 1;
+      bunJump = Math.abs(Math.sin(bb.bassPhase * 0.5 + 0.4)) * 7.2;
+      bunRot = Math.sin(bb.bassPhase * 0.5) * 0.09;
+      bunEar = Math.sin(simTime * 11) * 0.24;
+
+      if (lf.phaseTimer >= 3.6) {
+        lf.phase = "turn_up";
+        lf.phaseTimer = 0;
+      }
+    } else if (lf.phase === "turn_up") {
+      // Snowman leans over the boombox and cranks the volume dial all the way up to MAX!
+      lf.phaseTimer += dt;
+      const p = Math.min(1, lf.phaseTimer / 1.4);
+      const ease = p * p * (3 - 2 * p);
+      bb.volume = 0.42 + ease * 0.58;
+      bb.bassPhase += dt * (8.2 + ease * 15);
+      bb.noteTimer -= dt;
+      if (bb.noteTimer <= 0) {
+        bb.noteTimer = Math.max(0.28, 0.72 - ease * 0.44);
+        spawnOwlMusicNote(bb.x + (Math.random() - 0.5) * 12, bb.y - 25 * scale);
+      }
+
+      // Lean right next to the boombox dial and crank it
+      const dialStandX = Math.min(barLedge.right - 36, bb.x + 23 * scale);
+      const mdx = dialStandX - man.x;
+      if (Math.abs(mdx) > 1.5) {
+        man.x += Math.sign(mdx) * Math.min(Math.abs(mdx), 46 * dt);
+      }
+      man.dir = -1;
+      manArms = "turn_up";
+      manTilt = -0.14 - ease * 0.08 + Math.sin(simTime * 22) * 0.025;
+      manBob = Math.abs(Math.sin(bb.bassPhase * 0.5)) * (1.2 + ease * 1.4);
+
+      // Bunny watches eagerly, ears perked as the beat ramps up
+      bun.dir = 1;
+      bunJump = Math.abs(Math.sin(bb.bassPhase * 0.5)) * (3.2 + ease * 4.5);
+      bunEar = 0.2 + Math.sin(simTime * 16) * 0.14;
+
+      if (p >= 1) {
+        // MAX VOLUME HIT — massive bass drop blasts F R E Q into snow dust!
+        spawnPowderPuff(bb.x, bb.y, -0.7, 12, 0.95);
+        lf.shockwaves.push({ x: bb.x, y: bb.y - 8 * scale, r: 8, maxR: totalW + 135 * scale, life: 0.78, maxLife: 0.78 });
+        lf.shockwaves.push({ x: bb.x, y: bb.y - 8 * scale, r: 2, maxR: totalW + 100 * scale, life: 0.62, maxLife: 0.62 });
+        spawnOwlMusicNote(bb.x - 8, bb.y - 26 * scale);
+        spawnOwlMusicNote(bb.x + 4, bb.y - 31 * scale);
+        spawnOwlMusicNote(bb.x + 12, bb.y - 24 * scale);
+        man.hatPopVy = 114; // Startled top hat pop!
+        man.surprisedTimer = 2.1;
+        bun.surprisedTimer = 1.9;
+        lf.phase = "bass_drop";
+        lf.phaseTimer = 0;
+      }
+    } else if (lf.phase === "bass_drop") {
+      lf.phaseTimer += dt;
+      bb.volume = 1.0;
+      bb.bassPhase += dt * 16;
+      man.dir = -1;
+      manArms = "surprised";
+      manTilt = 0.11 * Math.sin(lf.phaseTimer * 18) * Math.max(0, 1 - lf.phaseTimer);
+
+      // Staggered right-to-left bass blast poofs Q -> E -> R -> F into drifting snow dust!
+      const poofSchedule = [
+        { li: 3, at: 0.04 },
+        { li: 2, at: 0.11 },
+        { li: 1, at: 0.18 },
+        { li: 0, at: 0.25 }
+      ];
+      for (const ps of poofSchedule) {
+        if (lf.phaseTimer >= ps.at && !lf.letters[ps.li].poofed) {
+          poofLetterIntoDust(lf, ps.li, barLedge, startX, letterW, letterH, gap, scale);
+        }
+      }
+
+      // Bunny does a hilarious startled hop backward!
+      if (lf.phaseTimer < 0.55) {
+        const u = lf.phaseTimer / 0.55;
+        bun.x = Math.max(barLedge.left + 36, bun.x - 42 * dt);
+        bunJump = Math.sin(u * Math.PI) * 16;
+        bunRot = -0.22 * Math.sin(u * Math.PI);
+        bunEar = 0.38;
+      } else {
+        bun.dir = 1;
+        bunEar = 0.25;
+      }
+
+      if (lf.phaseTimer >= 1.2) {
+        lf.phase = "aftermath";
+        lf.phaseTimer = 0;
+      }
+    } else if (lf.phase === "aftermath") {
+      lf.phaseTimer += dt;
+      bb.volume = Math.max(0.45, bb.volume - dt * 0.35);
+      bb.bassPhase += dt * 9.5;
+      bb.noteTimer -= dt;
+      if (bb.noteTimer <= 0 && lf.phaseTimer < 2.0) {
+        bb.noteTimer = 0.85;
+        spawnOwlMusicNote(bb.x + (Math.random() - 0.5) * 10, bb.y - 24 * scale);
+      }
+      man.dir = -1;
+      manArms = lf.phaseTimer < 0.95 ? "surprised" : "idle";
+      manTilt = lf.phaseTimer > 1.1 ? -0.06 : 0; // Sheepish look at the empty snowbank
+      bun.dir = 1;
+      bunEar = Math.sin(simTime * 5) * 0.1;
+
+      if (lf.phaseTimer >= 2.6) {
+        lf.phase = "boombox_stash";
+        lf.phaseTimer = 0;
+      }
+    } else if (lf.phase === "boombox_stash") {
+      lf.phaseTimer += dt;
+      const t = Math.min(1, lf.phaseTimer / 0.85);
+      man.dir = -1;
+      manArms = t < 0.5 ? "place_boombox" : "hold_boombox";
+      bb.x = bb.x + (man.x - bb.x) * Math.min(1, dt * 8);
+      bb.y = bb.y + (getSnowYAt(barLedge, man.x) - 32 * scale - bb.y) * Math.min(1, dt * 8);
+      bb.scale = scale * 1.05 * Math.max(0, 1 - t);
+      if (t >= 1) {
+        // Fresh reset — Snowman & Bunny happily start rolling snowballs to rebuild F R E Q!
+        const next = createLauncherFreqState(barLedge);
+        next.man.x = man.x;
+        next.bun.x = bun.x;
+        next.dustParticles = lf.dustParticles; // Let any lingering dust finish drifting smoothly
+        launcherFreq = next;
+        return;
+      }
+    }
+
+    // Draw expanding bass shockwave rings
+    for (let i = lf.shockwaves.length - 1; i >= 0; i--) {
+      const sw = lf.shockwaves[i];
+      sw.life -= dt;
+      if (sw.life <= 0) {
+        lf.shockwaves.splice(i, 1);
+        continue;
+      }
+      const p = 1 - sw.life / sw.maxLife;
+      const rad = sw.r + (sw.maxR - sw.r) * (1 - Math.pow(1 - p, 2.2));
+      const alpha = (1 - p) * 0.65;
+      ctx.save();
+      ctx.strokeStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, (1 - p) * 3.2);
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, rad, Math.PI * 0.85, Math.PI * 2.15);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Update & draw swirling snow-dust particles from the poofed F R E Q letters
+    for (let i = lf.dustParticles.length - 1; i >= 0; i--) {
+      const dp = lf.dustParticles[i];
+      dp.life -= dt;
+      if (dp.life <= 0) {
+        lf.dustParticles.splice(i, 1);
+        continue;
+      }
+      dp.vx += (windX * 26 - dp.vx * 0.55) * dt;
+      dp.vy += (14 - dp.vy * 0.4) * dt;
+      dp.x += dp.vx * dt;
+      dp.y += dp.vy * dt;
+      const a = Math.min(0.92, (dp.life / dp.maxLife) * 1.15);
+      ctx.fillStyle = `rgba(244, 250, 255, ${a.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(dp.x, dp.y, dp.r * (0.45 + 0.55 * (dp.life / dp.maxLife)), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Draw Snowman + rolling snowball + retro boombox
+    const manGroundY = getSnowYAt(barLedge, man.x);
+    if (man.carrying && lf.phase === "building") {
+      const ballX = man.x + man.dir * (14.5 * scale + man.ballR);
+      const ballY = getSnowYAt(barLedge, ballX) - man.ballR + 0.8;
+      drawRollingSnowball(ballX, ballY, man.ballR, man.ballRot);
+    }
+    drawBuilderSnowman(man.x, manGroundY, {
+      dir: man.dir,
+      tilt: manTilt,
+      bob: manBob,
+      armsMode: manArms,
+      scale: scale * 0.98,
+      hatPopY: man.hatPopY,
+      surprised: man.surprisedTimer > 0
+    });
+
+    if (bb.visible) {
+      const isPowered =
+        lf.phase === "groove" ||
+        lf.phase === "turn_up" ||
+        lf.phase === "bass_drop" ||
+        lf.phase === "aftermath";
+      const isTurningUp = lf.phase === "turn_up";
+      const rawPulse = isPowered ? Math.max(0, Math.sin(bb.bassPhase)) : 0;
+      const pulse = rawPulse * (0.45 + (bb.volume || 0.42) * 0.75);
+      drawRetroBoombox(bb.x, bb.y, bb.scale, pulse, isPowered, bb.volume || 0.42, isTurningUp);
+    }
+
+    if (snowman) snowman.x = man.x;
+
+    // Draw Snow Bunny + rolling snowball
+    const bunGroundY = getSnowYAt(barLedge, bun.x);
+    if (bun.carrying && lf.phase === "building") {
+      const ballX = bun.x + bun.dir * (11.5 * scale + bun.ballR);
+      const ballY = getSnowYAt(barLedge, ballX) - bun.ballR + 0.6;
+      drawRollingSnowball(ballX, ballY, bun.ballR, bun.ballRot);
+    }
+    drawBunnySprite(bun.x, bunGroundY - bunJump, bun.dir, {
+      jumpOffset: bunJump,
+      bodyRot: bunRot,
+      dizzyStars: false,
+      earWiggle: bunEar,
+      hopPhase: bun.hopPhase,
+      showShadow: true
+    });
+
+    if (bunny) bunny.x = bun.x;
+  }
+
   function updateAndDrawBunny(dt, barLedge) {
     if (!barLedge) {
       bunny = null;
@@ -4978,21 +6187,25 @@
     for (const ledge of ledges) {
       const isGround = ledge.sel === ".transport-bar";
       relaxAndErode(ledge.bins, ledge.maxH, dt, ledge.left, ledge.top, isGround);
-      drawDrift(ledge.left, ledge.top, ledge.width, ledge.bins, ledge.maxH, ledge.fadeAlpha ?? 1);
+      drawDrift(ledge.left, ledge.top, ledge.width, ledge.bins, ledge.maxH, ledge.fadeAlpha ?? 1, isGround);
     }
 
     // Only draw bottom-edge floor drift if there is no transport bar present
     if (!barLedge && floorBins) {
       relaxAndErode(floorBins, 22, dt, 0, vh, true);
-      drawDrift(0, vh, vw, floorBins, 22);
+      drawDrift(0, vh, vw, floorBins, 22, 1, true);
     }
 
     // 3. Search-bar-only growing, wiggling, breaking icicles + shattering shards
     updateAndDrawIcicles(dt, barLedge);
 
-    // 4. Snowman (+ dancing Snow Woman on Lyrics Stage) & Snow Bunny (+ family burrow on Lyrics Stage)
-    updateAndDrawSnowman(dt, barLedge);
-    updateAndDrawBunny(dt, barLedge);
+    // 4. Snowman & Snow Bunny: On Launcher Hub they team up to sculpt snow "F R E Q"; elsewhere standard / Lyrics Stage cast
+    if (isLauncherMode && barLedge) {
+      updateAndDrawLauncherFreqBuild(dt, barLedge);
+    } else {
+      updateAndDrawSnowman(dt, barLedge);
+      updateAndDrawBunny(dt, barLedge);
+    }
 
     // 5. Snowy Owl + Black Bird Lyrics Stage Duet + Music Notes + Owl & Bunny Hangout + billowing snow clouds
     updateAndDrawSnowOwl(dt, barLedge);
@@ -5029,25 +6242,54 @@
             );
             const surfaceY = l.top - l.bins[bIdx];
             if (prevY <= surfaceY + 5 && f.y >= surfaceY) {
-              const boost = l.sel === ".transport-bar" ? 1.45 : 1.0;
-              depositSnow(l.bins, bIdx, (1.0 + f.size * 0.3) * boost, l.maxH);
+              const isLauncherLedge = l.sel === ".launcher-inner" || l.sel === ".platform-card";
+              const boost = l.sel === ".transport-bar" ? 1.45 : (isLauncherLedge ? 1.25 : 1.0);
+              depositSnow(l.bins, bIdx, (1.05 + f.size * 0.34) * boost, l.maxH);
+              if (isLauncherLedge && windParticles.length < 135 && Math.random() < 0.62) {
+                spawnPowderPuff(renderX, surfaceY, windX >= 0 ? 0.5 : -0.5, 2, 0.48);
+              }
               flakes[i] = spawnFlake(false);
               landed = true;
               break;
             }
           }
         }
-      } else if (f.layer === "near" && barLedge) {
-        // Foreground bokeh flakes also land & pile onto the bottom ground snowbank — never crossing the toolbar!
-        const bIdx = Math.min(
-          barLedge.bins.length - 1,
-          Math.max(0, Math.floor(((renderX - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
-        );
-        const surfaceY = barLedge.top - barLedge.bins[bIdx];
-        if (f.y >= surfaceY) {
-          depositSnow(barLedge.bins, bIdx, 1.35 + f.size * 0.25, barLedge.maxH);
-          flakes[i] = spawnFlake(false);
-          landed = true;
+      } else if (f.layer === "near") {
+        // Let lighter foreground flakes also kiss and build up Launcher Hub & platform card snowcaps
+        if (f.size < 4.4) {
+          for (let j = 0; j < ledges.length; j++) {
+            const l = ledges[j];
+            if (l.sel !== ".launcher-inner" && l.sel !== ".platform-card") continue;
+            if (renderX >= l.left && renderX <= l.right) {
+              const bIdx = Math.min(
+                l.bins.length - 1,
+                Math.max(0, Math.floor(((renderX - l.left) / l.width) * (l.bins.length - 1)))
+              );
+              const surfaceY = l.top - l.bins[bIdx];
+              if (prevY <= surfaceY + 6 && f.y >= surfaceY && Math.random() < 0.45) {
+                depositSnow(l.bins, bIdx, 1.4 + f.size * 0.32, l.maxH);
+                if (windParticles.length < 135) {
+                  spawnPowderPuff(renderX, surfaceY, windX >= 0 ? 0.6 : -0.6, 2, 0.56);
+                }
+                flakes[i] = spawnFlake(false);
+                landed = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!landed && barLedge) {
+          // Foreground bokeh flakes also land & pile onto the bottom ground snowbank — never crossing the toolbar!
+          const bIdx = Math.min(
+            barLedge.bins.length - 1,
+            Math.max(0, Math.floor(((renderX - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
+          );
+          const surfaceY = barLedge.top - barLedge.bins[bIdx];
+          if (f.y >= surfaceY) {
+            depositSnow(barLedge.bins, bIdx, 1.35 + f.size * 0.25, barLedge.maxH);
+            flakes[i] = spawnFlake(false);
+            landed = true;
+          }
         }
       }
 
@@ -5233,6 +6475,34 @@
       if (mouseX > -9000) mouseVx = e.clientX - mouseX;
       mouseX = e.clientX;
       mouseY = e.clientY;
+
+      // Interactive powder flurry when hovering a Launcher platform card (tracks its hover lift smoothly!)
+      const cardEl = e.target && typeof e.target.closest === "function" ? e.target.closest(".platform-card") : null;
+      if (cardEl !== hoveredCardEl) {
+        hoveredCardEl = cardEl;
+        fastScanUntil = performance.now() + 260;
+        lastScanTs = 0;
+        if (cardEl) {
+          const r = cardEl.getBoundingClientRect();
+          const entry = ledgeCache.get(cardEl);
+          const dir = Math.sign(mouseVx) || (windX >= 0 ? 1 : -1);
+          if (entry && entry.bins && entry.bins.length > 4) {
+            const bins = entry.bins;
+            const hitFrac = Math.max(0.15, Math.min(0.85, (e.clientX - r.left) / Math.max(1, r.width)));
+            const centerIdx = Math.floor(hitFrac * (bins.length - 1));
+            for (let d = -3; d <= 3; d++) {
+              const k = centerIdx + d;
+              if (k > 0 && k < bins.length - 1) {
+                const shake = Math.exp(-(d * d) / 4.5) * 1.45;
+                bins[k] = Math.max(1.2, bins[k] - shake);
+              }
+            }
+          }
+          const puffX = Math.max(r.left + 16, Math.min(r.right - 16, e.clientX));
+          spawnPowderPuff(puffX, r.top - 2, dir * 0.85, 8, 0.78);
+        }
+      }
+
       const hit = isPointInCabin(e.clientX, e.clientY, e.target);
       if (hit !== cabinHovered) {
         cabinHovered = hit;

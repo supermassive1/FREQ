@@ -1,21 +1,36 @@
 # Privacy Policy
 
-FREQ is a local-first Windows desktop media player. It has no developer-operated tracking servers, analytics, or ads.
+**FREQ** (`https://github.com/supermassive1/FREQ`) is a local-first, open-source Windows desktop music player. Protecting user privacy is a foundational design requirement of this project.
 
-## Data Stored Locally
-Your preferences, playlists, playback history, cached metadata, and optional account tokens are stored strictly on your device in your local application data folder (`freq-profile.json`).
+## Core Privacy Commitments
 
-## Third-Party Services
-To play audio, load lyrics, or display music metadata, FREQ connects directly from your device to third-party services as needed, including:
-- YouTube Music and Spotify (when searching, playing, or signing in)
-- LRCLIB (synced lyrics)
-- MusicBrainz, ListenBrainz, Deezer, and Wikipedia (artist info and discovery)
-- GitHub Releases (update checks)
+- **No Telemetry or Analytics:** FREQ does not collect usage telemetry, behavioral analytics, advertising identifiers, or background crash reports.
+- **No Developer Servers:** FREQ does not operate any backend server that collects, logs, or stores your personal information, listening history, or credentials.
+- **Consent First:** No feature accesses or transmits personal account data without explicit, informed user consent.
 
-Your use of those services is governed by their respective privacy policies.
+## Data Stored Locally on Your Device
 
-## Credentials & Security
-FREQ does not collect, transmit to the developer, or sell your personal credentials or listening history. You can delete your local profile data at any time by removing `freq-profile.json` from your app data directory.
+All application state is stored strictly on your local computer under your Windows user profile (`%APPDATA%\FREQ\FREQ\freq-profile.json`):
 
-## Questions
-Open an issue on [GitHub Issues](https://github.com/supermassive1/FREQ/issues).
+- UI preferences, selected themes, volume, and playback settings
+- Listening history, liked/disliked tracks, search history, and custom playlist folders
+- OAuth access/refresh tokens (only if you explicitly choose to sign in to YouTube Music or Spotify)
+
+You can inspect or permanently delete all locally stored data at any time by signing out in **Settings** or deleting the `%APPDATA%\FREQ\FREQ\` directory.
+
+## Outbound Network Connections
+
+FREQ only communicates with external services required for user-initiated music playback, metadata, updates, or explicitly enabled optional features:
+
+| Service | Purpose | When Contacted |
+| ------- | ------- | -------------- |
+| **YouTube Music / Google OAuth** | Music playback, library access, and playlist sync | Only when using YouTube Music or signing in with explicit user consent |
+| **Spotify Web API / OAuth** | Library sync and playback control | Only when you explicitly choose to connect a Spotify account |
+| **GitHub Releases API** (`api.github.com`) | Checking for new FREQ releases and verifying `SHA256SUMS.txt` | On startup check or when clicking **Check for Updates** |
+| **MusicBrainz & LRCLIB** | Public artist metadata, related-artist graphs, and synced lyrics | During music discovery and lyric display (no personal account data sent) |
+| **Open-Meteo Weather API** | Optional weather atmosphere for Live Themes | **Strictly opt-in.** Only contacted if you manually choose a region in Settings. FREQ never requests GPS location or performs IP-based geolocation. |
+
+## Security & Questions
+
+- To report a privacy or security issue privately, see [`SECURITY.md`](./SECURITY.md).
+- For details on how official Windows releases are built and signed, see [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md).

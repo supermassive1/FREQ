@@ -4,6 +4,20 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.60] — 2026-12-27
+### Resilient YouTube Sign-In: Compile-Time Secret Injection + Automatic Browser Session Fallback
+* **Zero-Secrets-in-Git OAuth Injection (`storage.rs` + `build-windows.yml`):**
+  * Added compile-time `option_env!` resolution for `FREQ_YT_CLIENT_ID` and `FREQ_YT_CLIENT_SECRET` (with runtime environment-variable override) so official CI builds can inject rotated OAuth credentials from GitHub Actions Secrets without ever committing keys to source control.
+  * Automatically refreshes stale empty/signed-out credentials on startup when a newer rotated build is installed.
+* **Plain-English OAuth Permission & Privacy Confirmation:**
+  * Updated the Connect dialog to state clearly before Google's consent screen that sign-in is optional, only playlists & Liked Music are accessed (with an explicit **Read & Edit Playlists** vs. **Read-Only Playlists** choice), zero personal info is collected, and Google email remains strictly opt-in and local-only.
+* **Automatic YouTube Music Browser Session Fallback (`main.rs` + Connect UI):**
+  * Google OAuth remains the primary sign-in path whenever credentials are configured.
+  * If OAuth credentials are absent in a local build or if Google OAuth fails for any reason, FREQ automatically opens the direct YouTube Music browser session sign-in window instead—so fresh installs never hit a dead end.
+* **Refined Launcher Hub Layout & Typography (`index.html`, `styles.css`, `app.js`):**
+  * Removed the square `F` badge from the Launcher Hub header, widened letter-spacing on `FREQ LAUNCHER` and `FREQ`, and stacked the version readout cleanly beneath the title.
+  * Replaced the full-width update banner with a centered, higher-presence update control strip, and decluttered the four platform cards into concise two-line cards with unboxed status metadata.
+
 ## [v0.4.59] — 2026-12-27
 ### Security Hardening: Removed Plaintext OAuth Credentials from Source
 * **OAuth Key Rotation & Environment-Variable Loading (`storage.rs`):**

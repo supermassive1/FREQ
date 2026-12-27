@@ -110,18 +110,33 @@ pub struct YouTubeAuthState {
     pub yt_session_connected: bool,
 }
 
-fn env_or_empty(key: &str) -> String {
-    std::env::var(key)
-        .ok()
-        .map(|v| v.trim().to_string())
+fn resolve_oauth_cred(runtime_key: &str, compile_time: Option<&'static str>) -> String {
+    if let Ok(v) = std::env::var(runtime_key) {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    compile_time
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .unwrap_or_default()
+        .to_string()
+}
+
+pub fn default_yt_client_id() -> String {
+    resolve_oauth_cred("FREQ_YT_CLIENT_ID", option_env!("FREQ_YT_CLIENT_ID"))
+}
+
+pub fn default_yt_client_secret() -> String {
+    resolve_oauth_cred("FREQ_YT_CLIENT_SECRET", option_env!("FREQ_YT_CLIENT_SECRET"))
 }
 
 impl Default for YouTubeAuthState {
     fn default() -> Self {
         Self {
-            client_id: env_or_empty("FREQ_YT_CLIENT_ID"),
-            client_secret: env_or_empty("FREQ_YT_CLIENT_SECRET"),
+            client_id: default_yt_client_id(),
+            client_secret: default_yt_client_secret(),
             access_token: String::new(),
             refresh_token: String::new(),
             expires_at_unix: 0,
@@ -504,11 +519,40 @@ impl FreqProfileStore {
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
-        if store.yt_auth.client_id.trim().is_empty() {
-            store.yt_auth.client_id = env_or_empty("FREQ_YT_CLIENT_ID");
-        }
-        if store.yt_auth.client_secret.trim().is_empty() {
-            store.yt_auth.client_secret = env_or_empty("FREQ_YT_CLIENT_SECRET");
+        let resolved_cid = default_yt_client_id();
+        let resolved_csec = default_yt_client_secret();
+        let has_active_tokens = !store.yt_auth.refresh_token.trim().is_empty()
+            || !store.yt_auth.access_token.trim().is_empty();
+        let mut oauth_migrated = false;
+
+        if !resolved_cid.is_empty() {
+            let stored_cid = store.yt_auth.client_id.trim().to_string();
+            let stored_csec = store.yt_auth.client_secret.trim().to_string();
+            if stored_cid.is_empty() || !has_active_tokens {
+                if stored_cid != resolved_cid || stored_csec != resolved_csec {
+                    store.yt_auth.client_id = resolved_cid;
+                    store.yt_auth.client_secret = resolved_csec;
+                    oauth_migrated = true;
+                }
+            } else if stored_cid == resolved_cid {
+                // Same OAuth Client ID with a rotated secret: adopt the fresh secret seamlessly.
+                if !resolved_csec.is_empty() && stored_csec != resolved_csec {
+                    store.yt_auth.client_secret = resolved_csec;
+                    oauth_migrated = true;
+                }
+            } else {
+                // Build switched to a new OAuth Client ID: old refresh_token is bound to the
+                // retired client and would fail with 401 invalid_client. Migrate cleanly.
+                store.yt_auth.client_id = resolved_cid;
+                store.yt_auth.client_secret = resolved_csec;
+                store.yt_auth.access_token.clear();
+                store.yt_auth.refresh_token.clear();
+                store.yt_auth.expires_at_unix = 0;
+                oauth_migrated = true;
+            }
+        } else if !resolved_csec.is_empty() && store.yt_auth.client_secret.trim().is_empty() {
+            store.yt_auth.client_secret = resolved_csec;
+            oauth_migrated = true;
         }
 
         // Clean any legacy "YouTube Music" / placeholder genres from saved scrobbles & taste seeds
@@ -526,7 +570,7 @@ impl FreqProfileStore {
             cleaned_any = true;
         }
         store.rebuild_genre_counts();
-        if cleaned_any {
+        if cleaned_any || oauth_migrated {
             let _ = store.save();
         }
 

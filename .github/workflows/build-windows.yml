@@ -22,26 +22,22 @@ concurrency:
 
 jobs:
   build-windows:
-    runs-on: windows-latest
+    runs-on: [self-hosted, windows, x64]
     env:
-      CARGO_INCREMENTAL: "0"
+      CARGO_INCREMENTAL: "1"
       CARGO_TERM_COLOR: "always"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            src-tauri -> target
-            installer -> target
-          shared-key: "freq-windows-fast-v1"
-          cache-on-failure: true
+          clean: false
 
       - name: Build FREQ release binary (freq.exe)
         id: build
         shell: pwsh
+        env:
+          FREQ_YT_CLIENT_ID: ${{ secrets.FREQ_YT_CLIENT_ID }}
+          FREQ_YT_CLIENT_SECRET: ${{ secrets.FREQ_YT_CLIENT_SECRET }}
         run: |
           $ErrorActionPreference = "Stop"
           rustc --version
@@ -50,7 +46,7 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.59"
+            $ver = "0.4.60"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
@@ -81,7 +77,6 @@ jobs:
           }
           Set-Content -Path "release-notes.md" -Value ($notesLines -join [Environment]::NewLine) -Encoding UTF8
 
-          # Compile FREQ native Tauri v2 binary directly (skips tauri-cli, WiX MSI & NSIS bundling)
           cargo build --release --manifest-path src-tauri/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -102,12 +97,9 @@ jobs:
           $zipName = "FREQ-v$ver-windows-x64.zip"
           $filesToZip = @("src-tauri/target/release/freq.exe")
           if (Test-Path "CHANGELOG.md") { $filesToZip += "CHANGELOG.md" }
-          if (Test-Path "LICENSE") { $filesToZip += "LICENSE" }
-          if (Test-Path "SECURITY.md") { $filesToZip += "SECURITY.md" }
           Compress-Archive -Path $filesToZip -DestinationPath $zipName -CompressionLevel Fastest -Force
           echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
 
-          # Generate SHA-256 checksums for all release binaries
           $assets = @("src-tauri/target/release/freq.exe", $setupName, $zipName)
           $hashLines = foreach ($a in $assets) {
             $h = (Get-FileHash -Path $a -Algorithm SHA256).Hash.ToLowerInvariant()

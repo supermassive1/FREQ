@@ -831,8 +831,8 @@ img.yt-letterbox-crop {
   height: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  padding: 14px;
+  justify-content: center;
+  padding: 16px 14px 36px;
   background: linear-gradient(135deg, #252b45, #141726);
 }
 .media-card.circular .card-fallback {
@@ -1894,32 +1894,37 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   position: relative;
   z-index: 2;
   width: 100%;
-  max-width: 860px;
+  max-width: 632px;
   text-align: center;
-  padding: 36px 34px 30px;
-  border-radius: 22px;
+  padding: 34px 34px 28px;
+  border-radius: 20px;
   background: rgba(18, 19, 23, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(18px);
 }
 .launcher-header {
-  margin-bottom: 22px;
+  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .launcher-kicker {
   font-family: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.24em;
+  padding-left: 0.24em;
   text-transform: uppercase;
-  color: #e53945;
-  margin-bottom: 12px;
+  color: rgba(229, 57, 69, 0.88);
+  margin-bottom: 10px;
 }
 .launcher-brand {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 14px;
-  margin-bottom: 12px;
+  gap: 6px;
+  margin-bottom: 10px;
 }
 .brand-dot.lg {
   width: 46px;
@@ -1934,68 +1939,85 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   font-family: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
   font-size: 42px;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.14em;
+  padding-left: 0.14em;
   color: #eeede8;
   line-height: 1;
 }
 .launcher-ver {
-  font-size: 12px;
-  color: #a1a5ad;
-  font-weight: 600;
-  letter-spacing: 0.03em;
+  font-size: 11.5px;
+  color: rgba(169, 176, 190, 0.82);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  padding-left: 0.1em;
   font-variant-numeric: tabular-nums;
-  margin-left: -2px;
+  margin-left: 0;
 }
 .launcher-sub {
-  font-size: 14.5px;
-  color: #989b9f;
+  font-size: 13px;
+  color: #9ba2b0;
+  margin: 0;
 }
 
-/* Inline Launcher Hub Update Status & Check Bar */
+/* Inline Launcher Hub Update Status & Check Bar (Centered & Compact) */
 .launcher-update-bar {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 10px;
-  padding: 12px 16px;
-  margin-bottom: 20px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 24px;
+  padding: 9px 10px 9px 18px;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid rgba(255, 255, 255, 0.085);
-  text-align: left;
-  transition: border-color 0.18s ease, background 0.18s ease;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+  text-align: center;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
 }
 .launcher-update-bar.has-update {
-  background: rgba(56, 189, 248, 0.08);
-  border-color: rgba(56, 189, 248, 0.34);
+  background: rgba(56, 189, 248, 0.10);
+  border-color: rgba(56, 189, 248, 0.40);
+  box-shadow: 0 10px 30px rgba(14, 116, 144, 0.22);
 }
 .launcher-update-bar.is-downloading {
-  background: rgba(56, 189, 248, 0.09);
-  border-color: rgba(56, 189, 248, 0.42);
+  width: 100%;
+  max-width: 560px;
+  padding: 12px 18px;
+  background: rgba(56, 189, 248, 0.10);
+  border-color: rgba(56, 189, 248, 0.44);
+  text-align: left;
 }
 .launcher-update-bar.has-error {
-  background: rgba(239, 68, 68, 0.08);
-  border-color: rgba(248, 113, 113, 0.36);
+  background: rgba(239, 68, 68, 0.09);
+  border-color: rgba(248, 113, 113, 0.38);
 }
 .launcher-update-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+  justify-content: center;
+  gap: 16px;
   flex-wrap: wrap;
 }
+.launcher-update-bar.is-downloading .launcher-update-row {
+  width: 100%;
+  justify-content: space-between;
+}
 .launcher-update-meta {
-  display: flex;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-width: 0;
-  flex: 1 1 260px;
+  flex: 0 1 auto;
   font-size: 13px;
-  color: #d4d8e0;
+  color: #dce1ea;
   font-variant-numeric: tabular-nums;
 }
 .launcher-update-status-strong {
   font-weight: 600;
-  color: #f4f6fa;
+  color: #f6f8fc;
 }
 .launcher-update-bar.has-update .launcher-update-status-strong,
 .launcher-update-bar.is-downloading .launcher-update-status-strong {
@@ -2009,13 +2031,14 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   user-select: none;
 }
 .launcher-update-detail {
-  color: #9ba3b0;
+  color: #a4adbc;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 280px;
 }
 .launcher-update-actions {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
@@ -2026,21 +2049,21 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   justify-content: center;
   gap: 7px;
   height: 32px;
-  padding: 0 13px;
+  padding: 0 14px;
   border-radius: 8px;
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(255, 255, 255, 0.06);
-  color: #edf0f5;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.085);
+  color: #f1f5f9;
   transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
 }
 .launcher-update-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 .launcher-update-btn:disabled {
   opacity: 0.56;
@@ -2088,10 +2111,10 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
 .launcher-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 26px;
+  gap: 12px;
+  margin-bottom: 22px;
 }
-@media (max-width: 680px) {
+@media (max-width: 620px) {
   .launcher-grid { grid-template-columns: 1fr; }
 }
 
@@ -2099,9 +2122,9 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 18px;
-  padding: 20px 22px;
-  border-radius: 14px;
+  gap: 13px;
+  padding: 13px 15px;
+  border-radius: 13px;
   background: #14161a;
   border: 1px solid rgba(255, 255, 255, 0.085);
   text-align: left;
@@ -2119,17 +2142,17 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   border-color: rgba(29, 185, 84, 0.28);
 }
 .platform-card.coming-soon {
-  opacity: 0.62;
+  opacity: 0.56;
   cursor: pointer;
 }
 .platform-card.coming-soon:hover {
-  opacity: 0.82;
+  opacity: 0.78;
   background: rgba(255, 255, 255, 0.06);
 }
 .platform-icon {
-  width: 54px;
-  height: 54px;
-  border-radius: 14px;
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2143,17 +2166,54 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   min-width: 0;
 }
 .platform-name {
-  font-size: 18px;
+  font-size: 15.5px;
   font-weight: 700;
   color: #fff;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  line-height: 1.2;
 }
 .platform-desc {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--text-muted);
-  margin-top: 4px;
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.platform-arrow {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+.platform-card.active-platform:hover .platform-arrow,
+.platform-card.in-dev-platform:hover .platform-arrow {
+  color: rgba(255, 255, 255, 0.85);
+  transform: translateX(2px);
+}
+.platform-state {
+  font-weight: 600;
+}
+.platform-state.live {
+  color: #4ade80;
+}
+.platform-state.dev {
+  color: #fbbf24;
+}
+.platform-state.soon {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.platform-state-sep {
+  opacity: 0.4;
+  user-select: none;
 }
 .platform-badge {
   font-size: 10px;
@@ -2546,6 +2606,10 @@ body[data-theme="AppleMusic"] .np-mini-btn:hover {
   grid-template-rows: repeat(2, 1fr);
   gap: 1px;
   background: #0d1017;
+}
+.card-collage.split-2 {
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: 1fr;
 }
 .card-collage img {
   width: 100%;
@@ -3513,9 +3577,9 @@ body[data-theme="WinterSnow"] .launcher-title {
   text-shadow: 0 2px 18px rgba(125, 211, 252, 0.22);
 }
 body[data-theme="WinterSnow"] .launcher-ver {
-  color: #bae6fd;
-  background: rgba(125, 211, 252, 0.12);
-  border-color: rgba(125, 211, 252, 0.24);
+  color: rgba(186, 230, 253, 0.78);
+  background: transparent;
+  border: none;
 }
 body[data-theme="WinterSnow"] .launcher-sub {
   color: #a9bedb;
@@ -3534,8 +3598,9 @@ body[data-theme="WinterSnow"] .launcher-import-step {
   border-color: rgba(186, 224, 255, 0.18);
 }
 body[data-theme="WinterSnow"] .launcher-update-bar {
-  background: rgba(14, 24, 44, 0.72);
-  border-color: rgba(186, 224, 255, 0.18);
+  background: rgba(18, 30, 54, 0.84);
+  border-color: rgba(186, 224, 255, 0.24);
+  box-shadow: 0 10px 28px rgba(4, 12, 28, 0.42);
 }
 
 body[data-theme="WinterSnow"] .app-shell {
@@ -3716,9 +3781,9 @@ body[data-theme="IslandLife"] .launcher-title {
   text-shadow: 0 2px 12px rgba(4, 18, 34, 0.45);
 }
 body[data-theme="IslandLife"] .launcher-ver {
-  color: #bae6fd;
-  background: rgba(56, 189, 248, 0.16);
-  border-color: rgba(125, 211, 252, 0.30);
+  color: rgba(186, 230, 253, 0.82);
+  background: transparent;
+  border: none;
 }
 body[data-theme="IslandLife"] .launcher-sub {
   color: #c5e2f8;
@@ -3738,8 +3803,9 @@ body[data-theme="IslandLife"] .launcher-import-step {
   border-color: rgba(186, 230, 253, 0.20);
 }
 body[data-theme="IslandLife"] .launcher-update-bar {
-  background: rgba(15, 38, 62, 0.72);
-  border-color: rgba(186, 230, 253, 0.22);
+  background: rgba(16, 42, 68, 0.82);
+  border-color: rgba(186, 230, 253, 0.28);
+  box-shadow: 0 10px 28px rgba(4, 18, 34, 0.34);
 }
 
 /* Night-Friendly Coastal Dusk Sky-Blue Frame (Calm on the eyes day & night) */

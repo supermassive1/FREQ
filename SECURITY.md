@@ -68,3 +68,5 @@ Confirm that the resulting 64-character SHA-256 hash matches the corresponding e
 - **No Telemetry or Tracking:** FREQ does not collect usage telemetry, analytics, or personal identifying data.
 - **Local Credentials & State:** Music service tokens, playlists, and settings remain stored locally on the user's machine.
 - **Consent-First Optional Features:** Any optional network feature (such as Regional Weather in Live Themes) is strictly opt-in and uses explicit user-selected regions rather than IP geolocation or device location tracking.
+
+For full details, see [`PRIVACY.md`](./PRIVACY.md) and [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md).

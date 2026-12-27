@@ -204,6 +204,7 @@ pub struct AppSnapshot {
     pub active_platform: Platform,
     pub signed_in: bool,
     pub yt_session_connected: bool,
+    pub yt_oauth_configured: bool,
     pub connected_account: String,
     pub display_name: String,
     pub account_handle: String,
@@ -724,24 +725,569 @@ impl BackendState {
         pool
     }
 
-    fn hydrate_home_cards(&self, cards: &mut [DynamicHomeCard], pool: &[String], offset: usize, default_tag: &str) {
-        if pool.is_empty() {
+    fn normalize_genre_label(raw: &str) -> String {
+        let mut s = raw.trim().to_lowercase();
+        for suffix in [" genre mix", " mix", " radio", " essentials"] {
+            if let Some(stripped) = s.strip_suffix(suffix) {
+                s = stripped.trim().to_string();
+            }
+        }
+        s
+    }
+
+    fn genre_tag_matches_strict(tag: &str, target_low: &str, target_family: Option<&str>) -> bool {
+        let g_low = tag.trim().to_lowercase();
+        if g_low.is_empty() || target_low.is_empty() {
+            return false;
+        }
+        // Prevent cross-family collisions like "hardcore hip hop" matching "hardcore"
+        if let Some(tf) = target_family {
+            if let Some(gf) = genre_family_for_label(&g_low) {
+                if gf != tf {
+                    return false;
+                }
+            }
+        }
+        if g_low == target_low {
+            return true;
+        }
+        let padded_g = format!(" {g_low} ");
+        let padded_t = format!(" {target_low} ");
+        if padded_g.contains(&padded_t) {
+            return true;
+        }
+        // Handle punctuation-separated subgenre variants like "post-punk" vs "punk" or "death-metal"
+        let tokens_g: Vec<&str> = g_low
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let tokens_t: Vec<&str> = target_low
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        if !tokens_t.is_empty() && tokens_g.len() >= tokens_t.len() {
+            for win in tokens_g.windows(tokens_t.len()) {
+                if win == tokens_t.as_slice() {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn artist_known_genres(&self, artist_raw: &str) -> Vec<String> {
+        let clean = clean_artist_name(artist_raw);
+        let key = clean.to_lowercase();
+        if key.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut push_g = |g: &str| {
+            let gt = g.trim();
+            if gt.is_empty()
+                || gt.eq_ignore_ascii_case("YouTube Music")
+                || gt.eq_ignore_ascii_case("Music")
+                || gt.eq_ignore_ascii_case("Unknown")
+            {
+                return;
+            }
+            if seen.insert(gt.to_lowercase()) {
+                out.push(gt.to_string());
+            }
+        };
+
+        if let Some(graph) = self.store.artist_graphs.get(&key) {
+            for g in &graph.genres {
+                push_g(g);
+            }
+        }
+        for s in self.store.scrobbles.iter().rev().take(250) {
+            if clean_artist_name(&s.artist).eq_ignore_ascii_case(&clean) {
+                for g in &s.genres {
+                    push_g(g);
+                }
+            }
+        }
+        for a in &self.subscribed_artists {
+            if clean_artist_name(&a.name).eq_ignore_ascii_case(&clean) {
+                push_g(&a.genre);
+            }
+        }
+        for t in self
+            .discovered_tracks
+            .iter()
+            .chain(self.playlist_tracks.iter())
+            .chain(self.liked_tracks.iter())
+        {
+            if clean_artist_name(&t.artist).eq_ignore_ascii_case(&clean) {
+                push_g(&t.genre);
+            }
+        }
+        out
+    }
+
+    fn artist_has_conflicting_family(
+        genres: &[String],
+        target_low: &str,
+        target_family: Option<&str>,
+    ) -> bool {
+        let Some(tf) = target_family else {
+            return false;
+        };
+        if genres
+            .iter()
+            .any(|g| Self::genre_tag_matches_strict(g, target_low, Some(tf)))
+        {
+            return false;
+        }
+        let mut has_target_fam = false;
+        let mut has_other_fam = false;
+        let mut primary_fam: Option<&str> = None;
+        for g in genres {
+            if let Some(gf) = genre_family_for_label(g) {
+                if primary_fam.is_none() {
+                    primary_fam = Some(gf);
+                }
+                if gf == tf {
+                    has_target_fam = true;
+                } else {
+                    has_other_fam = true;
+                }
+            }
+        }
+        // Strictly block primary hip-hop/podcast/pop artists from metal/rock mixes (and vice versa)
+        if let Some(pf) = primary_fam {
+            if pf != tf && (pf == "hiphop" || pf == "podcast" || tf == "hiphop" || tf == "podcast") {
+                return true;
+            }
+        }
+        has_other_fam && !has_target_fam
+    }
+
+    fn expand_genre_artists_recursive(
+        &self,
+        target_low: &str,
+        target_family: Option<&str>,
+        frontier: &HashSet<String>,
+        visited: &mut HashSet<String>,
+        depth: usize,
+        max_depth: usize,
+    ) {
+        if depth >= max_depth || frontier.is_empty() {
             return;
         }
+        let mut next_frontier: HashSet<String> = HashSet::new();
+        for artist_key in frontier {
+            // Forward links from this artist's cached MusicBrainz/ListenBrainz graph
+            if let Some(graph) = self.store.artist_graphs.get(artist_key) {
+                let graph_conflict = Self::artist_has_conflicting_family(
+                    &graph.genres,
+                    target_low,
+                    target_family,
+                );
+                if !graph_conflict {
+                    for peer in graph
+                        .affiliated_artists
+                        .iter()
+                        .chain(graph.related_artists.iter())
+                    {
+                        let p_clean = clean_artist_name(peer);
+                        let p_key = p_clean.to_lowercase();
+                        if p_key.is_empty() || visited.contains(&p_key) {
+                            continue;
+                        }
+                        let p_genres = self.artist_known_genres(&p_clean);
+                        if !Self::artist_has_conflicting_family(
+                            &p_genres,
+                            target_low,
+                            target_family,
+                        ) {
+                            visited.insert(p_key.clone());
+                            next_frontier.insert(p_key);
+                        }
+                    }
+                }
+            }
+            // Reverse links: other cached graphs pointing to this verified artist
+            for (g_key, graph) in &self.store.artist_graphs {
+                if visited.contains(g_key) {
+                    continue;
+                }
+                let links_to_artist = graph
+                    .affiliated_artists
+                    .iter()
+                    .chain(graph.related_artists.iter())
+                    .any(|p| clean_artist_name(p).to_lowercase() == *artist_key);
+                if !links_to_artist {
+                    continue;
+                }
+                if !Self::artist_has_conflicting_family(
+                    &graph.genres,
+                    target_low,
+                    target_family,
+                ) {
+                    visited.insert(g_key.clone());
+                    next_frontier.insert(g_key.clone());
+                }
+            }
+        }
+        self.expand_genre_artists_recursive(
+            target_low,
+            target_family,
+            &next_frontier,
+            visited,
+            depth + 1,
+            max_depth,
+        );
+    }
+
+    /// Strictly collects artwork ONLY from artists verified to belong to `genre_label`
+    /// (Tier 3 exact/subgenre -> Tier 2 recursive MusicBrainz/ListenBrainz scene peers ->
+    /// Tier 1 same genre family with zero cross-genre bleed). Never falls back to unrelated genres.
+    fn collect_genre_artwork_pool(&self, genre_label: &str) -> Vec<String> {
+        let target_low = Self::normalize_genre_label(genre_label);
+        if target_low.is_empty() {
+            return Vec::new();
+        }
+        let target_family = genre_family_for_label(&target_low);
+
+        // Step 1: Seed exact/subgenre-verified artists across scrobbles, artist graphs & library
+        let mut direct_artists: HashSet<String> = HashSet::new();
+        for (g_key, graph) in &self.store.artist_graphs {
+            if graph
+                .genres
+                .iter()
+                .any(|g| Self::genre_tag_matches_strict(g, &target_low, target_family))
+            {
+                direct_artists.insert(g_key.clone());
+            }
+        }
+        for s in self.store.scrobbles.iter().rev().take(250) {
+            let a_clean = clean_artist_name(&s.artist);
+            let a_key = a_clean.to_lowercase();
+            if a_key.is_empty() {
+                continue;
+            }
+            if s.genres
+                .iter()
+                .any(|g| Self::genre_tag_matches_strict(g, &target_low, target_family))
+            {
+                direct_artists.insert(a_key);
+            }
+        }
+        for a in &self.subscribed_artists {
+            let a_clean = clean_artist_name(&a.name);
+            let a_key = a_clean.to_lowercase();
+            if !a_key.is_empty()
+                && Self::genre_tag_matches_strict(&a.genre, &target_low, target_family)
+            {
+                direct_artists.insert(a_key);
+            }
+        }
+
+        // Step 2: Recursively expand verified scene peers through cached artist graphs (depth 2)
+        let mut recursive_peers = direct_artists.clone();
+        self.expand_genre_artists_recursive(
+            &target_low,
+            target_family,
+            &direct_artists,
+            &mut recursive_peers,
+            0,
+            2,
+        );
+
+        // Step 3: Score every artwork candidate strictly by artist genre match tier
+        let mut tier3: Vec<(String, String)> = Vec::new(); // Direct exact/subgenre match
+        let mut tier2: Vec<(String, String)> = Vec::new(); // Recursive scene peer
+        let mut tier1: Vec<(String, String)> = Vec::new(); // Same genre family (no conflict)
+
+        let classify_and_push = |artist_raw: &str,
+                                 explicit_genres: &[String],
+                                 raw_url: &str,
+                                 vid: &str,
+                                 tier3: &mut Vec<(String, String)>,
+                                 tier2: &mut Vec<(String, String)>,
+                                 tier1: &mut Vec<(String, String)>| {
+            let url = if vid.is_empty() {
+                raw_url.trim().to_string()
+            } else {
+                upgrade_artwork_url(raw_url, vid)
+            };
+            if url.trim().is_empty() {
+                return;
+            }
+            let a_clean = clean_artist_name(artist_raw);
+            let a_key = a_clean.to_lowercase();
+            if a_key.is_empty() {
+                return;
+            }
+
+            let mut combined = self.artist_known_genres(&a_clean);
+            for eg in explicit_genres {
+                let t = eg.trim();
+                if !t.is_empty() && !combined.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                    combined.push(t.to_string());
+                }
+            }
+
+            if Self::artist_has_conflicting_family(&combined, &target_low, target_family) {
+                return;
+            }
+
+            let is_direct = direct_artists.contains(&a_key)
+                || combined
+                    .iter()
+                    .any(|g| Self::genre_tag_matches_strict(g, &target_low, target_family));
+            if is_direct {
+                tier3.push((a_key, url));
+                return;
+            }
+
+            if recursive_peers.contains(&a_key) {
+                tier2.push((a_key, url));
+                return;
+            }
+
+            if let Some(tf) = target_family {
+                let same_family = combined
+                    .iter()
+                    .any(|g| genre_family_for_label(g) == Some(tf));
+                if same_family {
+                    tier1.push((a_key, url));
+                }
+            }
+        };
+
+        for s in self.store.scrobbles.iter().rev().take(250) {
+            classify_and_push(
+                &s.artist,
+                &s.genres,
+                &s.thumbnail_url,
+                &s.video_id,
+                &mut tier3,
+                &mut tier2,
+                &mut tier1,
+            );
+        }
+        for graph in self.store.artist_graphs.values() {
+            for t in &graph.youtube_verified_tracks {
+                let explicit = if t.genre.trim().is_empty() {
+                    graph.genres.clone()
+                } else {
+                    vec![t.genre.clone()]
+                };
+                classify_and_push(
+                    &t.artist,
+                    &explicit,
+                    &t.thumbnail_url,
+                    &t.video_id,
+                    &mut tier3,
+                    &mut tier2,
+                    &mut tier1,
+                );
+            }
+        }
+        for t in self
+            .discovered_tracks
+            .iter()
+            .chain(self.playlist_tracks.iter())
+            .chain(self.liked_tracks.iter())
+        {
+            let explicit = if t.genre.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![t.genre.clone()]
+            };
+            classify_and_push(
+                &t.artist,
+                &explicit,
+                &t.thumbnail_url,
+                &t.video_id,
+                &mut tier3,
+                &mut tier2,
+                &mut tier1,
+            );
+        }
+        for a in &self.subscribed_artists {
+            let explicit = if a.genre.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![a.genre.clone()]
+            };
+            classify_and_push(
+                &a.name,
+                &explicit,
+                &a.thumbnail_url,
+                "",
+                &mut tier3,
+                &mut tier2,
+                &mut tier1,
+            );
+        }
+
+        // Step 4: Prioritize distinct artists first across Tier 3 -> Tier 2 -> Tier 1
+        let mut out: Vec<String> = Vec::new();
+        let mut seen_urls: HashSet<String> = HashSet::new();
+        let mut seen_artists: HashSet<String> = HashSet::new();
+
+        // Pass A: 1 unique artwork per distinct verified artist
+        for bucket in [&tier3, &tier2, &tier1] {
+            for (artist_key, url) in bucket {
+                if seen_artists.contains(artist_key) || seen_urls.contains(url) {
+                    continue;
+                }
+                seen_artists.insert(artist_key.clone());
+                seen_urls.insert(url.clone());
+                out.push(url.clone());
+                if out.len() >= 12 {
+                    return out;
+                }
+            }
+        }
+        // Pass B: If fewer than 4 distinct artists exist in this genre, fill remaining collage slots
+        // ONLY with additional distinct album/track artworks from those same verified artists.
+        if out.len() < 4 {
+            for bucket in [&tier3, &tier2, &tier1] {
+                for (_artist_key, url) in bucket {
+                    if seen_urls.insert(url.clone()) {
+                        out.push(url.clone());
+                        if out.len() >= 4 {
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn collect_artist_artwork_pool(&self, artist_raw: &str) -> Vec<String> {
+        let clean = clean_artist_name(artist_raw);
+        let key = clean.to_lowercase();
+        if key.is_empty() {
+            return Vec::new();
+        }
+        let mut allowed_artists: HashSet<String> = HashSet::new();
+        allowed_artists.insert(key.clone());
+        let seed_genres = self.artist_known_genres(&clean);
+        let seed_family = seed_genres
+            .iter()
+            .find_map(|g| genre_family_for_label(g));
+        if let Some(graph) = self.store.artist_graphs.get(&key) {
+            for peer in graph
+                .affiliated_artists
+                .iter()
+                .chain(graph.related_artists.iter())
+            {
+                let p_clean = clean_artist_name(peer);
+                let p_key = p_clean.to_lowercase();
+                if p_key.is_empty() {
+                    continue;
+                }
+                let p_genres = self.artist_known_genres(&p_clean);
+                if !Self::artist_has_conflicting_family(&p_genres, "", seed_family) {
+                    allowed_artists.insert(p_key);
+                }
+            }
+        }
+
+        let mut primary_urls: Vec<String> = Vec::new();
+        let mut peer_urls: Vec<String> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+
+        let mut push_if_allowed = |a_raw: &str, raw_url: &str, vid: &str| {
+            let a_key = clean_artist_name(a_raw).to_lowercase();
+            if !allowed_artists.contains(&a_key) {
+                return;
+            }
+            let u = if vid.is_empty() {
+                raw_url.trim().to_string()
+            } else {
+                upgrade_artwork_url(raw_url, vid)
+            };
+            if u.trim().is_empty() || !seen.insert(u.clone()) {
+                return;
+            }
+            if a_key == key {
+                primary_urls.push(u);
+            } else {
+                peer_urls.push(u);
+            }
+        };
+
+        for s in self.store.scrobbles.iter().rev().take(200) {
+            push_if_allowed(&s.artist, &s.thumbnail_url, &s.video_id);
+        }
+        if let Some(graph) = self.store.artist_graphs.get(&key) {
+            for t in &graph.youtube_verified_tracks {
+                push_if_allowed(&t.artist, &t.thumbnail_url, &t.video_id);
+            }
+        }
+        for t in self
+            .discovered_tracks
+            .iter()
+            .chain(self.playlist_tracks.iter())
+            .chain(self.liked_tracks.iter())
+        {
+            push_if_allowed(&t.artist, &t.thumbnail_url, &t.video_id);
+        }
+        for a in &self.subscribed_artists {
+            push_if_allowed(&a.name, &a.thumbnail_url, "");
+        }
+
+        primary_urls.extend(peer_urls);
+        primary_urls
+    }
+
+    fn apply_verified_art_to_card(card: &mut DynamicHomeCard, pool: &[String], offset: usize) {
+        card.collage_urls.clear();
+        if pool.is_empty() {
+            card.thumb_url.clear();
+            return;
+        }
+        let base = offset % pool.len();
+        card.thumb_url = pool[base].clone();
+        if pool.len() >= 4 {
+            let mut quad = Vec::with_capacity(4);
+            for k in 0..4 {
+                quad.push(pool[(base + k) % pool.len()].clone());
+            }
+            card.collage_urls = quad;
+        } else if pool.len() >= 2 {
+            card.collage_urls = vec![pool[0].clone(), pool[1].clone()];
+        }
+    }
+
+    fn hydrate_genre_mix_cards(&self, cards: &mut [DynamicHomeCard], default_tag: &str) {
         for (i, card) in cards.iter_mut().enumerate() {
             if card.mix_tag.is_empty() && !default_tag.is_empty() {
                 card.mix_tag = format!("{default_tag} {:02}", i + 1);
             }
-            let base = (offset + i * 3) % pool.len();
-            if card.thumb_url.trim().is_empty() {
-                card.thumb_url = pool[base].clone();
+            let genre_pool = self.collect_genre_artwork_pool(&card.title);
+            Self::apply_verified_art_to_card(card, &genre_pool, 0);
+        }
+    }
+
+    fn hydrate_home_cards(&self, cards: &mut [DynamicHomeCard], pool: &[String], offset: usize, default_tag: &str) {
+        for (i, card) in cards.iter_mut().enumerate() {
+            if card.mix_tag.is_empty() && !default_tag.is_empty() {
+                card.mix_tag = format!("{default_tag} {:02}", i + 1);
             }
-            if card.collage_urls.is_empty() && pool.len() >= 4 {
-                let mut quad = Vec::with_capacity(4);
-                for k in 0..4 {
-                    quad.push(pool[(base + k) % pool.len()].clone());
+            if pool.is_empty() {
+                continue;
+            }
+            let base = (offset + i * 3) % pool.len();
+            let had_art = !card.thumb_url.trim().is_empty() || !card.collage_urls.is_empty();
+            if !had_art {
+                card.thumb_url = pool[base].clone();
+                if pool.len() >= 4 {
+                    let mut quad = Vec::with_capacity(4);
+                    for k in 0..4 {
+                        quad.push(pool[(base + k) % pool.len()].clone());
+                    }
+                    card.collage_urls = quad;
                 }
-                card.collage_urls = quad;
             }
         }
     }
@@ -759,12 +1305,46 @@ impl BackendState {
         let quick_picks = self.build_quick_picks_buffet(&la_top_keys, 8);
         let mut discovered_for_you: Vec<TrackItem> = Vec::new();
         let mut seen_disc_home: HashSet<String> = HashSet::new();
+        let enrich_disc_track = |mut tr: TrackItem| -> TrackItem {
+            if tr.genre.trim().is_empty() {
+                let known = self.artist_known_genres(&tr.artist);
+                if let Some(first_g) = known.first() {
+                    tr.genre = first_g.clone();
+                }
+            }
+            tr
+        };
         if let Some(graph) = self.active_artist_graph() {
+            let graph_target_low = graph
+                .genres
+                .first()
+                .map(|g| Self::normalize_genre_label(g))
+                .unwrap_or_default();
+            let graph_family = graph
+                .genres
+                .iter()
+                .find_map(|g| genre_family_for_label(g));
             for gt in &graph.youtube_verified_tracks {
                 let k = gt.video_id.trim().to_lowercase();
-                if !k.is_empty() && seen_disc_home.insert(k) {
-                    discovered_for_you.push(gt.clone());
+                if k.is_empty() || !seen_disc_home.insert(k) {
+                    continue;
                 }
+                let mut tr = enrich_disc_track(gt.clone());
+                let mut combined = self.artist_known_genres(&tr.artist);
+                if !tr.genre.trim().is_empty()
+                    && !combined.iter().any(|x| x.eq_ignore_ascii_case(tr.genre.trim()))
+                {
+                    combined.push(tr.genre.trim().to_string());
+                }
+                if Self::artist_has_conflicting_family(&combined, &graph_target_low, graph_family) {
+                    continue;
+                }
+                if tr.genre.trim().is_empty() {
+                    if let Some(g) = graph.genres.first() {
+                        tr.genre = g.clone();
+                    }
+                }
+                discovered_for_you.push(tr);
             }
         }
         for dt in &self.discovered_tracks {
@@ -773,7 +1353,7 @@ impl BackendState {
             }
             let k = dt.video_id.trim().to_lowercase();
             if k.is_empty() || seen_disc_home.insert(k) {
-                discovered_for_you.push(dt.clone());
+                discovered_for_you.push(enrich_disc_track(dt.clone()));
             }
         }
 
@@ -948,7 +1528,7 @@ impl BackendState {
                     kind: "genre_mix".to_string(),
                     query,
                     label: format!("{g} Mix"),
-                    thumb_url: self.artist_thumb_lookup(&graph.artist),
+                    thumb_url: String::new(),
                     subtitle,
                     collage_urls: Vec::new(),
                     mix_tag: String::new(),
@@ -968,7 +1548,7 @@ impl BackendState {
                 kind: "genre_mix".to_string(),
                 query: format!("{g} music mix official audio"),
                 label: format!("{g} Mix"),
-                thumb_url: self.artist_thumb_lookup(&g),
+                thumb_url: String::new(),
                 subtitle: format!("Full {g} genre mix & essentials"),
                 collage_urls: Vec::new(),
                 mix_tag: String::new(),
@@ -1203,17 +1783,66 @@ impl BackendState {
         ];
 
         let art_pool = self.collect_artwork_pool();
-        self.hydrate_home_cards(&mut mixed_for_you, &art_pool, 0, "My Mix");
-        for (gi, grp) in recent_artist_shelves.iter_mut().enumerate() {
-            // Keep card 0 as the artist's hero cover (with "Full Mix" strip) and give cards 1..3 varied collages
-            if grp.items.len() > 1 {
-                self.hydrate_home_cards(&mut grp.items[1..], &art_pool, 3 + gi * 5, "");
+        // Strictly hydrate every genre mix ONLY with artists verified to belong to that genre!
+        self.hydrate_genre_mix_cards(&mut mixed_for_you, "My Mix");
+
+        // Hydrate "More from <Artist>" cards strictly with that artist & verified scene peers
+        for grp in recent_artist_shelves.iter_mut() {
+            let artist_heading = grp
+                .heading
+                .strip_prefix("More from ")
+                .unwrap_or(&grp.heading)
+                .trim()
+                .to_string();
+            let artist_pool = self.collect_artist_artwork_pool(&artist_heading);
+            if grp.items.len() > 1 && !artist_pool.is_empty() {
+                for (ci, card) in grp.items[1..].iter_mut().enumerate() {
+                    Self::apply_verified_art_to_card(card, &artist_pool, ci + 1);
+                }
             }
         }
         let _ = &similar_to_shelves;
+
+        // Hydrate artist-seeded Daily/Curated cards with their own artist/genre pool first
+        for (idx, seed_name) in [(1usize, seed_d), (2usize, seed_c)] {
+            if let Some(card) = daily_and_essentials.get_mut(idx) {
+                let seed_pool = self.collect_artist_artwork_pool(seed_name);
+                if !seed_pool.is_empty() {
+                    Self::apply_verified_art_to_card(card, &seed_pool, 0);
+                }
+            }
+        }
         self.hydrate_home_cards(&mut daily_and_essentials, &art_pool, 2, "FREQ Mix");
-        self.hydrate_home_cards(&mut curated_and_community, &art_pool, 5, "Community");
-        self.hydrate_home_cards(&mut podcasts_shelf, &art_pool, 9, "Podcast");
+
+        for (idx, seed_name) in [(0usize, seed_a), (1usize, seed_b), (3usize, seed_c)] {
+            if let Some(card) = curated_and_community.get_mut(idx) {
+                let seed_pool = self.collect_artist_artwork_pool(seed_name);
+                if !seed_pool.is_empty() {
+                    Self::apply_verified_art_to_card(card, &seed_pool, 0);
+                }
+            }
+        }
+        if let Some(underground) = curated_and_community.get_mut(2) {
+            let synth_pool = self.collect_genre_artwork_pool("synthwave");
+            Self::apply_verified_art_to_card(underground, &synth_pool, 0);
+            if underground.mix_tag.is_empty() {
+                underground.mix_tag = "Community 03".to_string();
+            }
+        }
+        for (i, card) in curated_and_community.iter_mut().enumerate() {
+            if card.mix_tag.is_empty() {
+                card.mix_tag = format!("Community {:02}", i + 1);
+            }
+        }
+
+        // Podcasts shelf: strictly podcast artwork only (never slap music/rap covers on podcasts)
+        let podcast_pool = self.collect_genre_artwork_pool("podcast");
+        for (i, card) in podcasts_shelf.iter_mut().enumerate() {
+            if card.mix_tag.is_empty() {
+                card.mix_tag = format!("Podcast {:02}", i + 1);
+            }
+            Self::apply_verified_art_to_card(card, &podcast_pool, i);
+        }
 
         let mut community_playlists_live: Vec<CachedCommunityPlaylist> = Vec::new();
         let mut seen_cpl: HashSet<String> = HashSet::new();
@@ -1390,8 +2019,20 @@ impl BackendState {
             .map(|r| {
                 let mut item = r.clone();
                 let (g, ctx) = self.enrich_artist_context(&item.artist, item.matched_taste);
-                if item.genre.is_empty() {
-                    item.genre = g;
+                let known_genres = self.artist_known_genres(&item.artist);
+                if item.genre.trim().is_empty() {
+                    if let Some(first_known) = known_genres.first() {
+                        item.genre = first_known.clone();
+                    } else {
+                        item.genre = g;
+                    }
+                } else if !known_genres.is_empty() {
+                    // Guard against mismatched genre labels on Fresh Releases by verifying against known artist genres
+                    let item_fam = genre_family_for_label(&item.genre);
+                    let item_low = Self::normalize_genre_label(&item.genre);
+                    if Self::artist_has_conflicting_family(&known_genres, &item_low, item_fam) {
+                        item.genre = known_genres[0].clone();
+                    }
                 }
                 if item.context_note.is_empty() {
                     item.context_note = ctx;
@@ -1404,6 +2045,8 @@ impl BackendState {
             active_platform: self.active_platform,
             signed_in: self.is_signed_in(),
             yt_session_connected: self.store.yt_auth.yt_session_connected,
+            yt_oauth_configured: !self.store.yt_auth.client_id.trim().is_empty()
+                || !storage::default_yt_client_id().is_empty(),
             connected_account: self.store.yt_auth.connected_account.clone(),
             display_name: self.store.display_name.clone(),
             account_handle: self.store.yt_auth.account_handle.clone(),
@@ -1682,7 +2325,17 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
     let shared = state.inner().clone();
     thread::spawn(move || {
         let token = match ensure_valid_access_token(&mut auth) {
-            Ok(t) => t,
+            Ok(t) => {
+                if let Ok(mut guard) = shared.lock() {
+                    guard.store.yt_auth.access_token = auth.access_token.clone();
+                    guard.store.yt_auth.expires_at_unix = auth.expires_at_unix;
+                    if !auth.client_secret.trim().is_empty() {
+                        guard.store.yt_auth.client_secret = auth.client_secret.clone();
+                    }
+                    let _ = guard.store.save();
+                }
+                t
+            }
             Err(err) => {
                 emit_toast(&app, err, true);
                 return;
@@ -1859,21 +2512,55 @@ fn start_google_signin(
     let inc_email = include_email.unwrap_or(false);
     let (client_id, client_secret) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        // Always prefer the active build/env OAuth credentials as a matched pair over saved creds.
+        let default_cid = storage::default_yt_client_id();
+        let default_csec = storage::default_yt_client_secret();
+        let (cid, csec) = if !default_cid.is_empty() {
+            (default_cid, default_csec)
+        } else {
+            (
+                guard.store.yt_auth.client_id.trim().to_string(),
+                guard.store.yt_auth.client_secret.trim().to_string(),
+            )
+        };
+
+        // Option C automatic fallback when no OAuth Client ID is present in this build/env
+        if cid.is_empty() {
+            let vol = guard.store.volume;
+            guard.player.open_session_login(vol);
+            guard.status =
+                "Opening YouTube Music browser session sign-in (Google OAuth not configured)..."
+                    .to_string();
+            logger::log_event(
+                "AUTH",
+                "Google OAuth client_id is not configured; falling back to YouTube Music browser session sign-in.",
+            );
+            drop(guard);
+            emit_snapshot(&app, &state);
+            emit_toast(
+                &app,
+                "Opening YouTube Music browser sign-in (direct session mode).".to_string(),
+                false,
+            );
+            return Ok(());
+        }
+
         guard.status = if ro {
             "Opening browser for Google sign-in (Read-Only mode)...".to_string()
         } else {
             "Opening browser for Google / YouTube Music sign-in...".to_string()
         };
-        (
-            guard.store.yt_auth.client_id.trim().to_string(),
-            guard.store.yt_auth.client_secret.trim().to_string(),
-        )
+        (cid, csec)
     };
     emit_snapshot(&app, &state);
     let shared = state.inner().clone();
+    let used_cid = client_id.clone();
+    let used_csec = client_secret.clone();
     thread::spawn(move || match run_oauth_loopback_flow(client_id, client_secret, ro, inc_email) {
         Ok((access_token, refresh_token, expires_in, account_label, account_handle, account_email)) => {
             if let Ok(mut guard) = shared.lock() {
+                guard.store.yt_auth.client_id = used_cid;
+                guard.store.yt_auth.client_secret = used_csec;
                 guard.store.yt_auth.access_token = access_token;
                 if !refresh_token.is_empty() {
                     guard.store.yt_auth.refresh_token = refresh_token;
@@ -1894,7 +2581,25 @@ fn start_google_signin(
             emit_toast(&app, format!("Signed in as {account_label}"), false);
         }
         Err(err) => {
-            emit_toast(&app, format!("Sign-in failed: {err}"), true);
+            logger::log_event(
+                "AUTH",
+                &format!(
+                    "Google OAuth failed ({err}); automatically falling back to YouTube Music browser session sign-in."
+                ),
+            );
+            if let Ok(mut guard) = shared.lock() {
+                let vol = guard.store.volume;
+                guard.player.open_session_login(vol);
+                guard.status =
+                    "Google OAuth unavailable — switched to YouTube Music browser session sign-in."
+                        .to_string();
+            }
+            emit_snapshot(&app, &shared);
+            emit_toast(
+                &app,
+                "Google OAuth failed — opening YouTube Music browser sign-in instead.".to_string(),
+                false,
+            );
         }
     });
     Ok(())
@@ -1904,6 +2609,12 @@ fn start_google_signin(
 fn sign_out_google(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let default_cid = storage::default_yt_client_id();
+        let default_csec = storage::default_yt_client_secret();
+        if !default_cid.is_empty() {
+            guard.store.yt_auth.client_id = default_cid;
+            guard.store.yt_auth.client_secret = default_csec;
+        }
         guard.store.yt_auth.access_token.clear();
         guard.store.yt_auth.refresh_token.clear();
         guard.store.yt_auth.expires_at_unix = 0;
@@ -4964,6 +5675,8 @@ fn main() {
             record_ui_milestone,
             get_artist_info,
             browse_playlist_tracks,
+            browse_channel_tracks,
+            open_youtube_channel,
             browse_genre_tracks,
             play_collection_tracks,
             dispatch_media_key,
@@ -5066,6 +5779,44 @@ async fn browse_playlist_tracks(
     })
     .await
     .map_err(|e| format!("Could not load playlist: {e}"))?
+}
+
+#[tauri::command]
+async fn browse_channel_tracks(
+    state: State<'_, SharedState>,
+    channel_id: String,
+    channel_name: String,
+) -> Result<Vec<TrackItem>, String> {
+    let mut auth = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.yt_auth.clone()
+    };
+    let cid = channel_id.trim().to_string();
+    let cname = channel_name.trim().to_string();
+    if cid.is_empty() {
+        return Err("Missing YouTube channel ID.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = ensure_valid_access_token(&mut auth)?;
+        fetch_channel_tracks(&token, &cid, &cname)
+    })
+    .await
+    .map_err(|e| format!("Could not load channel: {e}"))?
+}
+
+#[tauri::command]
+fn open_youtube_channel(channel_id: String) -> Result<(), String> {
+    let cid = channel_id.trim();
+    if cid.len() < 4
+        || cid.len() > 64
+        || !cid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err("Invalid YouTube channel ID.".to_string());
+    }
+    let url = format!("https://www.youtube.com/channel/{cid}");
+    api::open_external_url(&url)
 }
 
 #[tauri::command]

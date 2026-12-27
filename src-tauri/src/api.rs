@@ -732,28 +732,84 @@ pub fn ensure_valid_access_token(auth: &mut YouTubeAuthState) -> Result<String, 
     if !auth.access_token.is_empty() && now + 60 < auth.expires_at_unix {
         return Ok(auth.access_token.clone());
     }
-    if auth.refresh_token.is_empty() || auth.client_id.is_empty() {
+
+    let trimmed_cid = auth.client_id.trim().to_string();
+    let mut active_csec = auth.client_secret.trim().to_string();
+    let default_cid = crate::storage::default_yt_client_id();
+    let default_csec = crate::storage::default_yt_client_secret();
+
+    // If the build/env carries a fresher client_secret for this exact client_id, adopt it automatically.
+    if !default_cid.is_empty()
+        && !default_csec.is_empty()
+        && trimmed_cid == default_cid
+        && active_csec != default_csec
+    {
+        active_csec = default_csec.clone();
+        auth.client_secret = default_csec.clone();
+    }
+
+    if auth.refresh_token.trim().is_empty() || trimmed_cid.is_empty() {
         return Err("Sign in with Google first to authorize YouTube Music account access.".to_string());
     }
 
-    let agent = http_agent();
-    let mut params: Vec<(&str, &str)> = vec![
-        ("refresh_token", auth.refresh_token.as_str()),
-        ("client_id", auth.client_id.as_str()),
-        ("grant_type", "refresh_token"),
-    ];
-    if !auth.client_secret.trim().is_empty() {
-        params.push(("client_secret", auth.client_secret.as_str()));
-    }
+    let send_refresh = |cid: &str, csec: &str, rt: &str| -> Result<TokenResponse, String> {
+        let agent = http_agent();
+        let mut params: Vec<(&str, &str)> = vec![
+            ("refresh_token", rt),
+            ("client_id", cid),
+            ("grant_type", "refresh_token"),
+        ];
+        if !csec.is_empty() {
+            params.push(("client_secret", csec));
+        }
+        let resp = agent
+            .post("https://oauth2.googleapis.com/token")
+            .send_form(&params)
+            .map_err(|e| format_ureq_err("Token refresh error", e))?;
+        resp.into_json::<TokenResponse>()
+            .map_err(|e| format!("Refresh JSON error: {e}"))
+    };
 
-    let resp = agent
-        .post("https://oauth2.googleapis.com/token")
-        .send_form(&params)
-        .map_err(|e| format_ureq_err("Token refresh error", e))?;
+    let rt = auth.refresh_token.trim().to_string();
+    let parsed = match send_refresh(&trimmed_cid, &active_csec, &rt) {
+        Ok(tok) => tok,
+        Err(first_err) => {
+            let lower = first_err.to_lowercase();
+            // If Google rejected the cached client_secret, retry once with the build/env secret (if different)
+            if lower.contains("invalid_client")
+                && !default_csec.is_empty()
+                && default_csec != active_csec
+                && (default_cid.is_empty() || default_cid == trimmed_cid)
+            {
+                match send_refresh(&trimmed_cid, &default_csec, &rt) {
+                    Ok(tok) => {
+                        auth.client_secret = default_csec;
+                        tok
+                    }
+                    Err(_) => {
+                        return Err(
+                            "Google OAuth client secret mismatch (401 invalid_client). Sign out and sign back in — if this continues, check that FREQ_YT_CLIENT_ID and FREQ_YT_CLIENT_SECRET match your active Google Cloud Desktop OAuth client."
+                                .to_string(),
+                        );
+                    }
+                }
+            } else if lower.contains("invalid_client") {
+                return Err(
+                    "Google OAuth client secret mismatch (401 invalid_client). Sign out and sign back in — if this continues, check that FREQ_YT_CLIENT_ID and FREQ_YT_CLIENT_SECRET match your active Google Cloud Desktop OAuth client."
+                        .to_string(),
+                );
+            } else if lower.contains("invalid_grant") {
+                return Err(
+                    "Google session expired or was revoked. Please sign out and sign in with Google again."
+                        .to_string(),
+                );
+            } else {
+                return Err(first_err);
+            }
+        }
+    };
 
-    let parsed: TokenResponse = resp
-        .into_json()
-        .map_err(|e| format!("Refresh JSON error: {e}"))?;
+    auth.client_id = trimmed_cid;
     auth.access_token = parsed.access_token.clone();
     auth.expires_at_unix = now + parsed.expires_in.unwrap_or(3600);
     Ok(auth.access_token.clone())
