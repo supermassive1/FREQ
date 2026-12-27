@@ -1,6 +1,7 @@
 (() => {
-  const BASE_FLAKES = 148;
+  const BASE_FLAKES = 195;
   const BIN_PX = 5;
+  const MOON_CYCLE_SEC = 105; // Full scenic moonrise-to-moonset pass
 
   let canvas = null;
   let ctx = null;
@@ -12,19 +13,38 @@
 
   let flakes = [];
   let windParticles = [];
+  let iceShards = [];
+  let fallingIcicles = [];
   let stars = [];
+  let clouds = [];
   let shootingStar = null;
-  let nextShootingStarAt = 12;
+  let nextShootingStarAt = 10;
 
   let ledges = [];
+  let icicleHosts = [];
   let ledgeCache = new WeakMap();
+  let icicleCache = new WeakMap();
   let floorBins = null;
 
   let bunny = null;
-  let nextBunnyAt = 5.5;
+  let nextBunnyAt = 2.0;
+  let lastOutcome = null;
+
+  let snowman = null;
+  let rollingBalls = [];
+
+  let owlPerches = [];
+  let owl = null;
+  let nextOwlAt = 4.2;
+  let owlVisitCount = 0;
+  let lastOwlPerchKey = "";
+
+  let moonProgress = 0.16; // Starts gently rising on the left-upper sky
+  let lastMoonX = 0.2;
 
   let weather = null;
   let weatherFetchedAt = 0;
+  let lastHudKey = "";
 
   let lastFrameTs = 0;
   let lastScanTs = 0;
@@ -33,6 +53,8 @@
   let mouseX = -9999;
   let mouseY = -9999;
   let mouseVx = 0;
+  let targetParallaxX = 0;
+  let parallaxX = 0;
 
   function getMoonPhaseInfo(date = new Date()) {
     const synodic = 29.530588853;
@@ -54,6 +76,53 @@
     return { phase, name };
   }
 
+  function renderMoonIconSvg(phase) {
+    const r = 7.5;
+    const cx = 9;
+    const cy = 9;
+    const waxing = phase <= 0.5;
+    const k = Math.cos(phase * Math.PI * 2);
+    const rx = Math.max(0.4, Math.abs(k) * r).toFixed(2);
+    const gibbous = phase > 0.25 && phase < 0.75;
+    const litHalf = waxing
+      ? `M ${cx} ${cy - r} A ${r} ${r} 0 0 1 ${cx} ${cy + r} Z`
+      : `M ${cx} ${cy - r} A ${r} ${r} 0 0 0 ${cx} ${cy + r} Z`;
+    const innerFill = gibbous ? "#f4f8ff" : "#151d2e";
+    return `<svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true">
+      <defs><clipPath id="ws-m-clip"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath></defs>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="#151d2e"/>
+      <g clip-path="url(#ws-m-clip)">
+        <path d="${litHalf}" fill="#f4f8ff"/>
+        <ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${r}" fill="${innerFill}"/>
+      </g>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(220,236,255,0.45)" stroke-width="0.9"/>
+    </svg>`;
+  }
+
+  function syncTopBarReadout(visible) {
+    const wrap = document.getElementById("winter-sky-readout");
+    if (!wrap) return;
+    if (!visible) {
+      wrap.classList.add("hidden");
+      lastHudKey = "";
+      return;
+    }
+    const { phase, name } = getMoonPhaseInfo(new Date());
+    const primary = weather ? `${weather.temp_f}°F · ${weather.condition}` : name;
+    const secondary = weather ? name : "Winter Sky";
+    const key = `${primary}|${secondary}|${Math.round(phase * 100)}`;
+    wrap.classList.remove("hidden");
+    if (key === lastHudKey) return;
+    lastHudKey = key;
+
+    const iconEl = document.getElementById("ws-moon-icon");
+    const priEl = document.getElementById("ws-sky-primary");
+    const secEl = document.getElementById("ws-sky-secondary");
+    if (iconEl) iconEl.innerHTML = renderMoonIconSvg(phase);
+    if (priEl) priEl.textContent = primary;
+    if (secEl) secEl.textContent = secondary;
+  }
+
   function ensureCanvas() {
     if (!canvas) {
       canvas = document.getElementById("winter-snow-canvas");
@@ -70,23 +139,61 @@
       canvas.style.height = `${vh}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       floorBins = new Float32Array(Math.max(12, Math.ceil(vw / BIN_PX)));
-      seedGentleDrift(floorBins, 15, 4.2);
+      seedGentleDrift(floorBins, 22, 9.0);
       initStars();
+      initClouds();
     }
     return true;
   }
 
   function initStars() {
     stars = [];
-    const count = Math.min(36, Math.max(18, Math.floor(vw / 42)));
+    const count = Math.min(68, Math.max(30, Math.floor(vw / 24)));
     for (let i = 0; i < count; i++) {
+      const depth = 0.2 + Math.random() * 0.8;
       stars.push({
         x: Math.random() * vw,
-        y: 12 + Math.random() * Math.min(220, vh * 0.34),
-        r: 0.7 + Math.random() * 1.1,
+        y: 8 + Math.random() * Math.min(280, vh * 0.42),
+        r: 0.65 + depth * 1.15,
+        depth,
+        sparkle: Math.random() < 0.22,
         phase: Math.random() * Math.PI * 2,
-        speed: 1.1 + Math.random() * 2.1
+        speed: 0.9 + Math.random() * 2.2
       });
+    }
+  }
+
+  function createCloud(randomX = true) {
+    const depth = 0.32 + Math.random() * 0.58;
+    const width = 125 + Math.random() * 145;
+    const puffCount = 4 + Math.floor(Math.random() * 3);
+    const puffs = [];
+    for (let i = 0; i < puffCount; i++) {
+      const t = puffCount === 1 ? 0.5 : i / (puffCount - 1);
+      const arch = Math.sin(t * Math.PI);
+      puffs.push({
+        ox: (t - 0.5) * width * 0.76 + (Math.random() - 0.5) * 14,
+        oy: -arch * (11 + Math.random() * 10) + (Math.random() - 0.5) * 5,
+        rx: 26 + arch * 24 + Math.random() * 12,
+        ry: 13 + arch * 12 + Math.random() * 6
+      });
+    }
+    return {
+      x: randomX ? Math.random() * (vw + 260) - 130 : -width * 0.7 - Math.random() * 90,
+      y: 20 + Math.random() * Math.min(115, vh * 0.17),
+      width,
+      depth,
+      speed: 5.5 + depth * 10.5,
+      alpha: 0.08 + depth * 0.09,
+      puffs
+    };
+  }
+
+  function initClouds() {
+    clouds = [];
+    const count = Math.min(7, Math.max(4, Math.floor(vw / 230)));
+    for (let i = 0; i < count; i++) {
+      clouds.push(createCloud(true));
     }
   }
 
@@ -98,61 +205,186 @@
       const t = i / Math.max(1, n - 1);
       const edgeFade = Math.sin(t * Math.PI);
       const wave =
-        0.55 +
-        0.28 * Math.sin(t * 5.2 + p1) +
-        0.17 * Math.cos(t * 9.7 + p2);
-      bins[i] = Math.min(maxH, Math.max(0.8, baseH * wave * Math.pow(edgeFade, 0.42)));
+        0.58 +
+        0.26 * Math.sin(t * 5.2 + p1) +
+        0.16 * Math.cos(t * 9.7 + p2);
+      bins[i] = Math.min(maxH, Math.max(1.2, baseH * wave * Math.pow(edgeFade, 0.36)));
     }
   }
 
   function spawnFlake(randomY = false) {
-    const depth = 0.42 + Math.random() * 0.85;
-    const snowBoost = weather?.is_snowing ? 1.22 : 1.0;
+    const roll = Math.random();
+    let layer = "mid";
+    let depth = 0.72;
+    if (roll < 0.32) {
+      layer = "far";
+      depth = 0.24 + Math.random() * 0.24;
+    } else if (roll < 0.82) {
+      layer = "mid";
+      depth = 0.56 + Math.random() * 0.42;
+    } else {
+      layer = "near";
+      depth = 1.18 + Math.random() * 0.52;
+    }
+
+    const snowBoost = weather?.is_snowing ? 1.25 : 1.0;
+
+    let x = Math.random() * (vw + 120) - 60;
+    const barLedge = ledges.find((l) => l.sel === ".transport-bar");
+    const groundCeiling = barLedge ? Math.max(80, barLedge.top - 12) : vh;
+    let y = randomY ? Math.random() * groundCeiling : -6 - Math.random() * 28;
+
+    // Frequently spawn new snow directly from the undersides of passing winter clouds
+    if (!randomY && clouds.length > 0 && Math.random() < 0.64) {
+      const c = clouds[Math.floor(Math.random() * clouds.length)];
+      const cx = c.x + parallaxX * 14 * c.depth;
+      x = cx + (Math.random() - 0.5) * c.width * 0.82;
+      y = c.y + 8 + Math.random() * 14;
+    }
+
+    const size =
+      layer === "far"
+        ? 1.0 + depth * 1.4
+        : layer === "mid"
+          ? 1.5 + depth * 1.9
+          : 2.8 + (depth - 1.0) * 3.4;
+
+    const alpha =
+      layer === "far"
+        ? 0.18 + depth * 0.44
+        : layer === "mid"
+          ? 0.48 + depth * 0.46
+          : 0.34 + Math.random() * 0.3;
+
     return {
-      x: Math.random() * (vw + 100) - 50,
-      y: randomY ? Math.random() * vh : -4 - Math.random() * 26,
-      size: 1.5 + depth * 1.8,
-      vy: (20 + depth * 28) * snowBoost,
-      swayAmp: 8 + Math.random() * 16,
-      swayFreq: 0.55 + Math.random() * 1.05,
+      x,
+      y,
+      layer,
+      depth,
+      size,
+      vy: (16 + depth * 31) * snowBoost,
+      swayAmp: 7 + Math.random() * 18,
+      swayFreq: 0.5 + Math.random() * 1.05,
       phase: Math.random() * Math.PI * 2,
-      alpha: 0.38 + depth * 0.56,
-      depth
+      alpha
     };
   }
 
   function initFlakes() {
     flakes = [];
-    const total = weather?.is_snowing ? Math.round(BASE_FLAKES * 1.3) : BASE_FLAKES;
+    const total = weather?.is_snowing ? Math.round(BASE_FLAKES * 1.28) : BASE_FLAKES;
     for (let i = 0; i < total; i++) {
       flakes.push(spawnFlake(true));
     }
     windParticles = [];
+    iceShards = [];
+    fallingIcicles = [];
+  }
+
+  function buildIcicleSet(width, isSearch) {
+    const spacing = isSearch ? 26 : 22;
+    const count = Math.min(isSearch ? 16 : 9, Math.max(3, Math.floor(width / spacing)));
+    const list = [];
+    for (let i = 0; i < count; i++) {
+      const t = count === 1 ? 0.5 : (i + 0.5) / count;
+      const jitter = (Math.random() - 0.5) * (0.45 / count);
+      const frac = Math.min(0.95, Math.max(0.05, t + jitter));
+      const maxLen = isSearch
+        ? 10 + Math.random() * 14
+        : 11 + Math.random() * 17;
+      const startHanging = Math.random() < 0.65;
+      list.push({
+        frac,
+        len: startHanging ? maxLen * (0.55 + Math.random() * 0.45) : 1.5 + Math.random() * 4,
+        maxLen,
+        baseWidth: 2.3 + Math.random() * 2.1,
+        growRate: 1.4 + Math.random() * 1.7,
+        state: startHanging ? "hanging" : "growing",
+        timer: startHanging ? 3.5 + Math.random() * 14 : 0,
+        wigglePhase: Math.random() * Math.PI * 2,
+        wiggleDur: 0.72 + Math.random() * 0.42,
+        wiggleElapsed: 0,
+        glintPhase: Math.random() * Math.PI * 2
+      });
+    }
+    return list;
   }
 
   function scanLedges() {
     if (!vw || !vh) return;
     const found = [];
+    const foundIcicles = [];
+    const perches = [];
 
     const stageEl = document.getElementById("lyrics-stage");
     const stageVisible = !!(stageEl && !stageEl.classList.contains("hidden"));
 
-    const selectors = stageVisible
-      ? [{ sel: ".transport-bar", maxH: 20, radius: 4, seed: 5.2 }]
-      : [
-          { sel: ".search-pill", maxH: 15, radius: 10, seed: 4.0 },
-          { sel: ".nav-item.active", maxH: 11, radius: 8, seed: 3.0 },
-          { sel: ".card-art", maxH: 14, radius: 10, seed: 3.8 },
-          { sel: ".panel-box", maxH: 14, radius: 12, seed: 3.2 },
-          { sel: ".transport-bar", maxH: 20, radius: 4, seed: 5.5 }
-        ];
-
     const mainEl = document.querySelector(".main-view");
     const mainRect = mainEl ? mainEl.getBoundingClientRect() : null;
+
+    if (!stageVisible) {
+      // Perch 1: FREQ brand logo in the top-left near the hamburger menu
+      const brandNameEl = document.querySelector(".brand-name") || document.getElementById("btn-brand-home");
+      if (brandNameEl) {
+        const br = brandNameEl.getBoundingClientRect();
+        if (br.width > 16 && br.height > 10 && br.top >= 0 && br.left >= 0) {
+          perches.push({
+            key: "brand",
+            el: brandNameEl,
+            x: br.left + br.width * 0.5,
+            y: br.top + 2
+          });
+        }
+      }
+
+      // Perch 2: Search bar top edge (right-leaning so it doesn't crowd input text)
+      const searchEl = document.querySelector(".search-pill");
+      if (searchEl) {
+        const sr = searchEl.getBoundingClientRect();
+        if (sr.width > 120 && sr.top >= 4) {
+          perches.push({
+            key: "search",
+            el: searchEl,
+            x: sr.right - 34,
+            y: sr.top + 1
+          });
+        }
+      }
+
+      // Perch 3: Account pill top edge on the top-right
+      const acctEl = document.getElementById("btn-account");
+      if (acctEl) {
+        const ar = acctEl.getBoundingClientRect();
+        if (ar.width > 56 && ar.top >= 4 && ar.right <= vw - 6) {
+          perches.push({
+            key: "account",
+            el: acctEl,
+            x: ar.left + ar.width * 0.5,
+            y: ar.top + 1
+          });
+        }
+      }
+    }
+
+    const selectors = stageVisible
+      ? [{ sel: ".transport-bar", maxH: 34, radius: 4, seed: 13.5 }]
+      : [
+          { sel: ".search-pill", maxH: 16, radius: 10, seed: 4.5, icicles: true },
+          { sel: ".nav-item.active", maxH: 11, radius: 8, seed: 3.0 },
+          { sel: ".card-art-wrap, .card-art, .np-art-frame", maxH: 16, radius: 10, seed: 4.5, icicles: true, inMain: true },
+          { sel: ".panel-box", maxH: 14, radius: 12, seed: 3.4, inMain: true },
+          { sel: ".transport-bar", maxH: 34, radius: 4, seed: 14.0 }
+        ];
+
+    const seenEls = new Set();
+    let cardPerchCount = 0;
 
     for (const cfg of selectors) {
       const nodes = document.querySelectorAll(cfg.sel);
       for (const el of nodes) {
+        if (seenEls.has(el)) continue;
+        seenEls.add(el);
+
         const r = el.getBoundingClientRect();
         if (r.width < 44 || r.height < 18) continue;
         if (r.bottom < 0 || r.top > vh - 4 || r.right < 0 || r.left > vw) continue;
@@ -160,12 +392,10 @@
         let clipLeft = r.left + 3;
         let clipRight = r.right - 3;
 
-        if (cfg.sel === ".card-art" || cfg.sel === ".panel-box") {
-          if (mainRect) {
-            if (r.top < mainRect.top + 8 || r.top > mainRect.bottom - 14) continue;
-            clipLeft = Math.max(clipLeft, mainRect.left + 6);
-            clipRight = Math.min(clipRight, mainRect.right - 6);
-          }
+        if (cfg.inMain && mainRect) {
+          if (r.top < mainRect.top + 18 || r.top > mainRect.bottom - 14) continue;
+          clipLeft = Math.max(clipLeft, mainRect.left + 6);
+          clipRight = Math.min(clipRight, mainRect.right - 6);
         }
 
         const visibleW = clipRight - clipLeft;
@@ -173,7 +403,7 @@
 
         const binCount = Math.max(8, Math.floor(visibleW / BIN_PX));
         let cached = ledgeCache.get(el);
-        if (!cached || cached.bins.length !== binCount) {
+        if (!cached || cached.bins.length !== binCount || cached.maxH !== cfg.maxH) {
           const bins = new Float32Array(binCount);
           seedGentleDrift(bins, cfg.maxH, cfg.seed);
           cached = { bins, maxH: cfg.maxH };
@@ -185,55 +415,146 @@
           left: clipLeft,
           right: clipRight,
           top: r.top,
+          bottom: r.bottom,
           width: visibleW,
           maxH: cfg.maxH,
           radius: cfg.radius,
           bins: cached.bins
         });
+
+        // Add visible album artwork cards as scenic owl perches
+        if (!stageVisible && cfg.icicles && cfg.inMain && cardPerchCount < 3) {
+          if (r.top > (mainRect ? mainRect.top + 28 : 80) && r.top < vh - 160 && visibleW > 95) {
+            perches.push({
+              key: `card-${cardPerchCount}`,
+              el,
+              x: clipLeft + visibleW * (0.28 + cardPerchCount * 0.2),
+              y: r.top - 2
+            });
+            cardPerchCount += 1;
+          }
+        }
+
+        // Add left & right ends of the bottom snowbank as owl perches (away from the snowman)
+        if (cfg.sel === ".transport-bar" && visibleW > 420) {
+          const leftX = clipLeft + Math.min(118, visibleW * 0.14);
+          const rightX = clipRight - Math.min(108, visibleW * 0.12);
+          perches.push({
+            key: "snow-left",
+            el,
+            x: leftX,
+            y: r.top - 10,
+            onSnow: true
+          });
+          perches.push({
+            key: "snow-right",
+            el,
+            x: rightX,
+            y: r.top - 10,
+            onSnow: true
+          });
+        }
+
+        // Register bottom-edge icicles on search bar & visible album art cards
+        if (cfg.icicles) {
+          const bottomInBounds =
+            !cfg.inMain ||
+            !mainRect ||
+            (r.bottom > mainRect.top + 18 && r.bottom < mainRect.bottom - 24);
+          if (bottomInBounds && r.bottom < vh - 90) {
+            const isSearch = cfg.sel === ".search-pill";
+            const pad = isSearch ? 14 : 8;
+            const iLeft = Math.max(clipLeft, r.left + pad);
+            const iRight = Math.min(clipRight, r.right - pad);
+            const iWidth = iRight - iLeft;
+            if (iWidth >= 42) {
+              let icCached = icicleCache.get(el);
+              if (!icCached || Math.abs(icCached.width - iWidth) > 28) {
+                icCached = {
+                  width: iWidth,
+                  items: buildIcicleSet(iWidth, isSearch)
+                };
+                icicleCache.set(el, icCached);
+              }
+              foundIcicles.push({
+                left: iLeft,
+                right: iRight,
+                bottom: r.bottom,
+                width: iWidth,
+                isSearch,
+                items: icCached.items,
+                clipRect: cfg.inMain && mainRect ? mainRect : null
+              });
+            }
+          }
+        }
       }
     }
     ledges = found;
+    icicleHosts = foundIcicles;
+    owlPerches = perches;
   }
 
   function depositSnow(bins, binIdx, amount, maxH) {
     const n = bins.length;
-    const spread = 3;
+    const spread = 4;
     for (let d = -spread; d <= spread; d++) {
       const idx = binIdx + d;
       if (idx < 0 || idx >= n) continue;
-      const w = Math.exp(-(d * d) / 4.4);
+      const w = Math.exp(-(d * d) / 5.5);
       const edgeT = idx / Math.max(1, n - 1);
-      const edgeCap = maxH * Math.pow(Math.sin(edgeT * Math.PI), 0.32);
+      const edgeCap = maxH * Math.pow(Math.sin(edgeT * Math.PI), 0.24);
       bins[idx] = Math.min(edgeCap, bins[idx] + amount * w);
     }
   }
 
-  function spawnPowderPuff(x, y, dirX, count = 4) {
+  function spawnPowderPuff(x, y, dirX, count = 4, boost = 1) {
     for (let i = 0; i < count; i++) {
-      if (windParticles.length >= 64) break;
+      if (windParticles.length >= 110) break;
       windParticles.push({
-        x: x + (Math.random() - 0.5) * 8,
-        y: y - Math.random() * 3,
-        vx: dirX * (16 + Math.random() * 28) + (Math.random() - 0.5) * 24,
-        vy: -16 - Math.random() * 24,
-        size: 1.5 + Math.random() * 1.3,
-        life: 0.65 + Math.random() * 0.55,
-        maxLife: 1.2
+        x: x + (Math.random() - 0.5) * 10,
+        y: y - Math.random() * 4,
+        vx: dirX * (18 + Math.random() * 36) * boost + (Math.random() - 0.5) * 30 * boost,
+        vy: (-18 - Math.random() * 32) * boost,
+        size: 1.6 + Math.random() * 1.8,
+        life: 0.55 + Math.random() * 0.55,
+        maxLife: 1.15
       });
     }
   }
 
-  function relaxAndErode(bins, maxH, dt, leftX, topY) {
+  function spawnIceShatter(x, y, count = 6) {
+    for (let i = 0; i < count; i++) {
+      if (iceShards.length >= 72) break;
+      const angle = -Math.PI * (0.15 + Math.random() * 0.7);
+      const spd = 45 + Math.random() * 95;
+      iceShards.push({
+        x: x + (Math.random() - 0.5) * 6,
+        y: y - 1,
+        vx: Math.cos(angle) * spd + windX * 18,
+        vy: Math.sin(angle) * spd,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 14,
+        len: 2.8 + Math.random() * 4.2,
+        w: 1.3 + Math.random() * 1.4,
+        life: 0.45 + Math.random() * 0.45,
+        maxLife: 0.9
+      });
+    }
+    spawnPowderPuff(x, y, 0, 3, 0.85);
+  }
+
+  function relaxAndErode(bins, maxH, dt, leftX, topY, isGround = false) {
     const n = bins.length;
     if (n < 3) return;
 
-    const smoothRate = Math.min(0.3, dt * 1.7);
+    const smoothRate = Math.min(0.28, dt * 1.45);
     for (let i = 1; i < n - 1; i++) {
       const avg = (bins[i - 1] + bins[i] + bins[i + 1]) / 3;
       bins[i] += (avg - bins[i]) * smoothRate;
     }
-    bins[0] *= 0.93;
-    bins[n - 1] *= 0.93;
+    bins[0] *= 0.94;
+    bins[n - 1] *= 0.94;
 
     const gustStrength = Math.abs(windX);
     if (gustStrength > 0.34) {
@@ -241,50 +562,65 @@
       const shift = Math.min(0.22, (gustStrength - 0.3) * dt * 0.85);
       if (dir > 0) {
         for (let i = n - 2; i >= 1; i--) {
-          const moved = bins[i] * shift * 0.32;
+          const moved = bins[i] * shift * 0.28;
           bins[i] -= moved;
-          bins[i + 1] = Math.min(maxH, bins[i + 1] + moved * 0.93);
+          bins[i + 1] = Math.min(maxH, bins[i + 1] + moved * 0.95);
         }
       } else {
         for (let i = 1; i < n - 1; i++) {
-          const moved = bins[i] * shift * 0.32;
+          const moved = bins[i] * shift * 0.28;
           bins[i] -= moved;
-          bins[i - 1] = Math.min(maxH, bins[i - 1] + moved * 0.93);
+          bins[i - 1] = Math.min(maxH, bins[i - 1] + moved * 0.95);
         }
       }
 
-      if (windParticles.length < 56 && Math.random() < gustStrength * dt * 3.4) {
+      if (windParticles.length < 78 && Math.random() < gustStrength * dt * 3.2) {
         const pick = 2 + Math.floor(Math.random() * Math.max(1, n - 4));
-        if (bins[pick] > 3.2) {
-          bins[pick] = Math.max(1.2, bins[pick] - 0.6);
+        if (bins[pick] > 3.5) {
+          bins[pick] = Math.max(1.5, bins[pick] - 0.45);
           windParticles.push({
             x: leftX + pick * BIN_PX,
             y: topY - bins[pick] - 1,
             vx: windX * (48 + Math.random() * 42),
-            vy: -12 - Math.random() * 16,
-            size: 1.5 + Math.random() * 1.2,
-            life: 0.85 + Math.random() * 0.9,
-            maxLife: 1.75
+            vy: -14 - Math.random() * 18,
+            size: 1.5 + Math.random() * 1.3,
+            life: 0.75 + Math.random() * 0.7,
+            maxLife: 1.5
           });
         }
       }
     }
 
-    if (Math.abs(mouseVx) > 2 && mouseY >= topY - maxH - 18 && mouseY <= topY + 12) {
+    // Playful mouse snow-sculpting: sweeping cursor pushes & kicks snow piles higher!
+    const speedX = Math.abs(mouseVx);
+    if (speedX > 1.8 && mouseY >= topY - maxH - 22 && mouseY <= topY + 12) {
       if (mouseX >= leftX && mouseX <= leftX + n * BIN_PX) {
         const idx = Math.floor((mouseX - leftX) / BIN_PX);
-        for (let d = -2; d <= 2; d++) {
+        const pushDir = Math.sign(mouseVx) || 1;
+        const radius = isGround ? 4 : 2;
+        const power = Math.min(2.4, 0.75 + speedX * 0.05);
+        for (let d = -radius; d <= radius; d++) {
           const k = idx + d;
-          if (k > 1 && k < n - 2 && bins[k] > 2.0) {
-            bins[k] = Math.max(1.0, bins[k] - 0.9);
-            spawnPowderPuff(leftX + k * BIN_PX, topY - bins[k], Math.sign(mouseVx) || 1, 1);
+          if (k > 1 && k < n - 2 && bins[k] > 1.8) {
+            const carved = Math.min(bins[k] - 1.2, (isGround ? 1.55 : 0.95) * power * Math.exp(-(d * d) / 5));
+            if (carved > 0.1) {
+              bins[k] -= carved;
+              // Pile part of the brushed snow into a mound slightly ahead of the cursor!
+              const target = k + pushDir * (isGround ? 4 : 2);
+              if (target > 1 && target < n - 2) {
+                bins[target] = Math.min(maxH, bins[target] + carved * 0.85);
+              }
+              if (Math.random() < 0.65) {
+                spawnPowderPuff(leftX + k * BIN_PX, topY - bins[k], pushDir, isGround ? 2 : 1, isGround ? 1.15 : 0.85);
+              }
+            }
           }
         }
       }
     }
   }
 
-  function drawDrift(leftX, topY, width, bins) {
+  function drawDrift(leftX, topY, width, bins, maxH = 18) {
     const n = bins.length;
     if (n < 3) return;
     const step = width / (n - 1);
@@ -307,10 +643,10 @@
     ctx.lineTo(leftX + width, topY + 1.5);
     ctx.closePath();
 
-    const grad = ctx.createLinearGradient(0, topY - 18, 0, topY + 2);
-    grad.addColorStop(0, "rgba(250, 253, 255, 0.95)");
-    grad.addColorStop(0.68, "rgba(229, 238, 249, 0.91)");
-    grad.addColorStop(1, "rgba(192, 210, 232, 0.78)");
+    const grad = ctx.createLinearGradient(0, topY - maxH, 0, topY + 2);
+    grad.addColorStop(0, "rgba(252, 254, 255, 0.97)");
+    grad.addColorStop(0.62, "rgba(230, 240, 251, 0.94)");
+    grad.addColorStop(1, "rgba(188, 208, 232, 0.86)");
     ctx.fillStyle = grad;
     ctx.fill();
 
@@ -321,232 +657,196 @@
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.76)";
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.82)";
+    ctx.lineWidth = 1.1;
     ctx.stroke();
   }
 
-  function drawMoonAndWeather() {
-    if (vw < 480) return;
-    const stageEl = document.getElementById("lyrics-stage");
-    if (stageEl && !stageEl.classList.contains("hidden")) return;
-    const { phase, name } = getMoonPhaseInfo(new Date());
-    const cx = vw - 36;
-    const cy = 78;
-    const r = 17;
+  // Subtle snow-capped alpine mountain range rising softly in the distant background
+  function drawBackgroundMountains(barLedge) {
+    if (!barLedge || vw < 420) return;
+    const baseY = barLedge.top + 1;
+    const left = barLedge.left;
+    const w = barLedge.width;
+    const shift = parallaxX * -6;
+
+    const peaks = [
+      { cx: left + w * 0.24 + shift * 0.85, h: Math.min(114, vh * 0.155), span: Math.min(255, w * 0.26), alpha: 0.72 },
+      { cx: left + w * 0.69 + shift, h: Math.min(154, vh * 0.215), span: Math.min(345, w * 0.34), alpha: 1.0 },
+      { cx: left + w * 0.87 + shift * 0.78, h: Math.min(98, vh * 0.135), span: Math.min(225, w * 0.24), alpha: 0.68 }
+    ];
 
     ctx.save();
-    const glow = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, r * 2.5);
-    glow.addColorStop(0, "rgba(226, 239, 255, 0.24)");
-    glow.addColorStop(1, "rgba(226, 239, 255, 0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    for (let i = 0; i < peaks.length; i++) {
+      const pk = peaks[i];
+      const topY = baseY - pk.h;
+      const lx = pk.cx - pk.span * 0.56;
+      const rx = pk.cx + pk.span * 0.52;
+      const moonSide = lastMoonX < pk.cx ? -1 : 1;
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(18, 24, 38, 0.88)";
-    ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(lx, baseY);
+      ctx.lineTo(pk.cx - pk.span * 0.22, baseY - pk.h * 0.56);
+      ctx.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.86);
+      ctx.lineTo(pk.cx, topY);
+      ctx.lineTo(pk.cx + pk.span * 0.13, baseY - pk.h * 0.76);
+      ctx.lineTo(pk.cx + pk.span * 0.29, baseY - pk.h * 0.44);
+      ctx.lineTo(rx, baseY);
+      ctx.closePath();
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.clip();
+      const bodyGrad = ctx.createLinearGradient(pk.cx, topY, pk.cx, baseY);
+      bodyGrad.addColorStop(0, `rgba(64, 92, 136, ${(0.24 * pk.alpha).toFixed(3)})`);
+      bodyGrad.addColorStop(0.55, `rgba(34, 52, 84, ${(0.18 * pk.alpha).toFixed(3)})`);
+      bodyGrad.addColorStop(1, "rgba(18, 28, 48, 0.02)");
+      ctx.fillStyle = bodyGrad;
+      ctx.fill();
 
-    const waxing = phase <= 0.5;
-    const k = Math.cos(phase * Math.PI * 2);
+      // Subtle shaded facet plane
+      ctx.beginPath();
+      ctx.moveTo(pk.cx, topY);
+      ctx.lineTo(pk.cx + moonSide * -pk.span * 0.05, baseY - pk.h * 0.45);
+      ctx.lineTo(moonSide < 0 ? rx : lx, baseY);
+      ctx.lineTo(pk.cx + (moonSide < 0 ? pk.span * 0.29 : -pk.span * 0.22), baseY - pk.h * (moonSide < 0 ? 0.44 : 0.56));
+      ctx.lineTo(pk.cx + (moonSide < 0 ? pk.span * 0.13 : -pk.span * 0.08), baseY - pk.h * (moonSide < 0 ? 0.76 : 0.86));
+      ctx.closePath();
+      ctx.fillStyle = `rgba(12, 20, 38, ${(0.14 * pk.alpha).toFixed(3)})`;
+      ctx.fill();
 
-    ctx.fillStyle = "#f4f7fc";
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, waxing ? -Math.PI / 2 : Math.PI / 2, waxing ? Math.PI / 2 : -Math.PI / 2);
-    ctx.fill();
+      // Moonlit snow cap along peak crest
+      const capH = pk.h * 0.36;
+      const capY = topY + capH;
+      const capL = pk.cx - pk.span * 0.165;
+      const capR = pk.cx + pk.span * 0.17;
+      ctx.beginPath();
+      ctx.moveTo(pk.cx, topY);
+      ctx.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.86);
+      ctx.lineTo(capL, capY + 2);
+      ctx.lineTo(pk.cx - pk.span * 0.09, capY - 5);
+      ctx.lineTo(pk.cx - pk.span * 0.025, capY + 7);
+      ctx.lineTo(pk.cx + pk.span * 0.045, capY - 4);
+      ctx.lineTo(pk.cx + pk.span * 0.11, capY + 4);
+      ctx.lineTo(capR, capY - 1);
+      ctx.lineTo(pk.cx + pk.span * 0.13, baseY - pk.h * 0.76);
+      ctx.closePath();
 
-    const rx = Math.max(0.5, Math.abs(k) * r);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2);
-    const gibbous = phase > 0.25 && phase < 0.75;
-    ctx.fillStyle = gibbous ? "#f4f7fc" : "rgba(18, 24, 38, 0.92)";
-    ctx.fill();
+      const capGrad = ctx.createLinearGradient(pk.cx, topY, pk.cx, capY + 8);
+      capGrad.addColorStop(0, `rgba(235, 246, 255, ${(0.34 * pk.alpha).toFixed(3)})`);
+      capGrad.addColorStop(0.65, `rgba(196, 222, 248, ${(0.22 * pk.alpha).toFixed(3)})`);
+      capGrad.addColorStop(1, "rgba(165, 198, 236, 0.04)");
+      ctx.fillStyle = capGrad;
+      ctx.fill();
 
-    ctx.fillStyle = "rgba(155, 175, 205, 0.22)";
-    ctx.beginPath();
-    ctx.arc(cx - 4, cy - 3, 3.2, 0, Math.PI * 2);
-    ctx.arc(cx + 5, cy + 4, 2.4, 0, Math.PI * 2);
-    ctx.arc(cx + 2, cy - 7, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(220, 236, 255, 0.32)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    const line1 = weather ? `${weather.temp_f}°F • ${weather.condition}` : name;
-    const line2 = weather ? name : "";
-
-    ctx.font = "600 10.5px 'Segoe UI', system-ui, sans-serif";
-    ctx.textAlign = "right";
-    ctx.fillStyle = "rgba(226, 238, 255, 0.78)";
-    ctx.fillText(line1, vw - 18, cy + r + 15);
-    if (line2) {
-      ctx.font = "500 9.5px 'Segoe UI', system-ui, sans-serif";
-      ctx.fillStyle = "rgba(165, 188, 218, 0.65)";
-      ctx.fillText(line2, vw - 18, cy + r + 27);
+      ctx.beginPath();
+      ctx.moveTo(pk.cx, topY);
+      if (moonSide < 0) {
+        ctx.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.86);
+        ctx.lineTo(capL, capY + 2);
+      } else {
+        ctx.lineTo(pk.cx + pk.span * 0.13, baseY - pk.h * 0.76);
+        ctx.lineTo(capR, capY - 1);
+      }
+      ctx.strokeStyle = `rgba(240, 249, 255, ${(0.28 * pk.alpha).toFixed(3)})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
     }
     ctx.restore();
   }
 
-  function updateAndDrawBunny(dt) {
-    const barLedge = ledges.find((l) => l.sel === ".transport-bar");
-    if (!barLedge) {
-      bunny = null;
-      return;
-    }
+  // Soft 3D twilight hills behind the transport-bar snowbank for ground plane depth
+  function drawBackgroundSnowField(barLedge) {
+    if (!barLedge) return;
+    drawBackgroundMountains(barLedge);
 
-    if (!bunny) {
-      if (simTime >= nextBunnyAt) {
-        const dir = Math.random() < 0.5 ? 1 : -1;
-        bunny = {
-          x: dir === 1 ? barLedge.left - 18 : barLedge.right + 18,
-          dir,
-          hopPhase: 0,
-          pauseTimer: 0,
-          wiggleTime: 0,
-          hopsUntilPause: 3 + Math.floor(Math.random() * 4)
-        };
-      }
-      return;
-    }
+    const baseY = barLedge.top + 1;
+    const left = barLedge.left;
+    const w = barLedge.width;
 
-    let jumpOffset = 0;
-    if (bunny.pauseTimer > 0) {
-      bunny.pauseTimer -= dt;
-      bunny.wiggleTime += dt;
-    } else {
-      bunny.hopPhase += dt * 2.75;
-      bunny.x += bunny.dir * 54 * dt;
-      jumpOffset = Math.sin(Math.min(1, bunny.hopPhase) * Math.PI) * 14;
-
-      if (bunny.hopPhase >= 1) {
-        bunny.hopPhase = 0;
-        bunny.hopsUntilPause -= 1;
-        const bIdx = Math.min(
-          barLedge.bins.length - 1,
-          Math.max(0, Math.floor(((bunny.x - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
-        );
-        const snowY = barLedge.top - (barLedge.bins[bIdx] || 4);
-        spawnPowderPuff(bunny.x, snowY, -bunny.dir, 5);
-
-        if (bunny.hopsUntilPause <= 0 && bunny.x > barLedge.left + 90 && bunny.x < barLedge.right - 90) {
-          bunny.pauseTimer = 1.4 + Math.random() * 1.4;
-          bunny.wiggleTime = 0;
-          bunny.hopsUntilPause = 4 + Math.floor(Math.random() * 4);
-        }
-      }
-    }
-
-    if (
-      (bunny.dir === 1 && bunny.x > barLedge.right + 28) ||
-      (bunny.dir === -1 && bunny.x < barLedge.left - 28)
-    ) {
-      bunny = null;
-      nextBunnyAt = simTime + 11 + Math.random() * 10;
-      return;
-    }
-
-    const bIdx = Math.min(
-      barLedge.bins.length - 1,
-      Math.max(0, Math.floor(((bunny.x - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
-    );
-    const groundY = barLedge.top - (barLedge.bins[bIdx] || 4) + 1;
-    const by = groundY - jumpOffset;
-    const earWiggle = bunny.pauseTimer > 0 ? Math.sin(bunny.wiggleTime * 11) * 0.24 : -jumpOffset * 0.015;
-
+    // Distant ridge (slower parallax)
     ctx.save();
-    ctx.translate(bunny.x, by);
-    ctx.scale(bunny.dir, 1);
-
-    ctx.fillStyle = "rgba(110, 138, 175, 0.28)";
     ctx.beginPath();
-    ctx.ellipse(0, jumpOffset + 1, Math.max(4, 8 - jumpOffset * 0.22), 2.2, 0, 0, Math.PI * 2);
+    ctx.moveTo(left, baseY);
+    const farShift = parallaxX * -10;
+    const steps = 28;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = left + t * w;
+      const h =
+        20 +
+        Math.sin(t * Math.PI * 2.4 + 0.7 + farShift * 0.008) * 9 +
+        Math.cos(t * Math.PI * 5.1 + 1.2) * 4.5;
+      const edgeFade = Math.pow(Math.sin(t * Math.PI), 0.35);
+      ctx.lineTo(x, baseY - Math.max(3, h * edgeFade));
+    }
+    ctx.lineTo(left + w, baseY);
+    ctx.closePath();
+    const farGrad = ctx.createLinearGradient(0, baseY - 34, 0, baseY);
+    farGrad.addColorStop(0, "rgba(128, 162, 212, 0.24)");
+    farGrad.addColorStop(1, "rgba(56, 82, 124, 0.04)");
+    ctx.fillStyle = farGrad;
     ctx.fill();
 
-    ctx.fillStyle = "#ffffff";
+    // Mid-distance snow hill (medium parallax)
     ctx.beginPath();
-    ctx.arc(-8.5, -5.5, 3.2, 0, Math.PI * 2);
+    ctx.moveTo(left, baseY);
+    const midShift = parallaxX * -20;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = left + t * w;
+      const h =
+        16 +
+        Math.sin(t * Math.PI * 3.1 + 2.3 + midShift * 0.011) * 7.5 +
+        Math.cos(t * Math.PI * 6.4 - 0.5) * 3.5;
+      const edgeFade = Math.pow(Math.sin(t * Math.PI), 0.3);
+      ctx.lineTo(x, baseY - Math.max(2, h * edgeFade));
+    }
+    ctx.lineTo(left + w, baseY);
+    ctx.closePath();
+    const midGrad = ctx.createLinearGradient(0, baseY - 28, 0, baseY);
+    midGrad.addColorStop(0, "rgba(182, 208, 240, 0.36)");
+    midGrad.addColorStop(1, "rgba(110, 142, 184, 0.08)");
+    ctx.fillStyle = midGrad;
     ctx.fill();
-
-    ctx.fillStyle = "#f4f8ff";
-    ctx.beginPath();
-    ctx.ellipse(-1, -6.5, 8.2, 5.8, jumpOffset > 2 ? -0.18 : 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#e6eef9";
-    ctx.beginPath();
-    ctx.ellipse(-4.5, -1.6, 3.2, 1.8, 0, 0, Math.PI * 2);
-    ctx.ellipse(4.8, -1.8, 2.4, 1.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(6.2, -11.2, 4.9, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.save();
-    ctx.translate(3.8, -15.2);
-    ctx.rotate(-0.22 + earWiggle * 0.7);
-    ctx.fillStyle = "#e5eefb";
-    ctx.beginPath();
-    ctx.ellipse(0, -4.4, 1.8, 5.1, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.save();
-    ctx.translate(5.5, -15.5);
-    ctx.rotate(-0.08 + earWiggle);
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.ellipse(0, -4.7, 1.9, 5.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#f9b4c4";
-    ctx.beginPath();
-    ctx.ellipse(0, -4.4, 0.9, 3.3, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.fillStyle = "#141a26";
-    ctx.beginPath();
-    ctx.arc(8.1, -11.8, 1.15, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#f48aa4";
-    ctx.beginPath();
-    ctx.arc(10.8, -10.6, 1.0, 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.restore();
   }
 
-  function drawSkyActivity(dt) {
+  function drawSkyAndClouds(dt) {
+    // Twinkling multi-depth stars
     for (let i = 0; i < stars.length; i++) {
       const s = stars[i];
-      const a = 0.14 + 0.24 * (0.5 + 0.5 * Math.sin(simTime * s.speed + s.phase));
-      ctx.fillStyle = `rgba(220, 236, 255, ${a.toFixed(2)})`;
-      ctx.fillRect(Math.round(s.x), Math.round(s.y), s.r, s.r);
+      const twinkle = 0.5 + 0.5 * Math.sin(simTime * s.speed + s.phase);
+      const a = 0.14 + 0.38 * twinkle * s.depth;
+      const sx = s.x + parallaxX * -8 * s.depth;
+      const sy = s.y;
+
+      ctx.fillStyle = `rgba(226, 240, 255, ${a.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.r * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (s.sparkle && twinkle > 0.72) {
+        const arm = (s.r * 2.4 + 1.4) * (twinkle - 0.55);
+        ctx.strokeStyle = `rgba(235, 246, 255, ${(a * 0.7).toFixed(2)})`;
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(sx - arm, sy);
+        ctx.lineTo(sx + arm, sy);
+        ctx.moveTo(sx, sy - arm);
+        ctx.lineTo(sx, sy + arm);
+        ctx.stroke();
+      }
     }
 
+    // Occasional shooting star
     if (!shootingStar && simTime >= nextShootingStarAt) {
       shootingStar = {
-        x: vw * (0.25 + Math.random() * 0.55),
-        y: 20 + Math.random() * 90,
+        x: vw * (0.25 + Math.random() * 0.58),
+        y: 16 + Math.random() * 88,
         vx: -260 - Math.random() * 140,
-        vy: 65 + Math.random() * 55,
+        vy: 62 + Math.random() * 55,
         life: 0.75,
         maxLife: 0.75
       };
-      nextShootingStarAt = simTime + 20 + Math.random() * 18;
+      nextShootingStarAt = simTime + 18 + Math.random() * 16;
     }
     if (shootingStar) {
       shootingStar.life -= dt;
@@ -555,7 +855,7 @@
       if (shootingStar.life <= 0) {
         shootingStar = null;
       } else {
-        const a = Math.sin((shootingStar.life / shootingStar.maxLife) * Math.PI) * 0.75;
+        const a = Math.sin((shootingStar.life / shootingStar.maxLife) * Math.PI) * 0.78;
         ctx.save();
         const grad = ctx.createLinearGradient(
           shootingStar.x,
@@ -563,7 +863,7 @@
           shootingStar.x - shootingStar.vx * 0.14,
           shootingStar.y - shootingStar.vy * 0.14
         );
-        grad.addColorStop(0, `rgba(240, 248, 255, ${a.toFixed(2)})`);
+        grad.addColorStop(0, `rgba(242, 249, 255, ${a.toFixed(2)})`);
         grad.addColorStop(1, "rgba(125, 211, 252, 0)");
         ctx.strokeStyle = grad;
         ctx.lineWidth = 1.6;
@@ -575,6 +875,1336 @@
         );
         ctx.stroke();
         ctx.restore();
+      }
+    }
+
+    // Drifting moonlit winter clouds
+    for (let i = 0; i < clouds.length; i++) {
+      const c = clouds[i];
+      c.x += (c.speed + windX * 8 * c.depth) * dt;
+      if (c.x - c.width * 0.75 > vw + 40) {
+        clouds[i] = createCloud(false);
+        continue;
+      } else if (c.x + c.width * 0.75 < -140) {
+        c.x = vw + c.width * 0.65;
+      }
+
+      const cx = c.x + parallaxX * -16 * c.depth;
+      const cy = c.y;
+
+      ctx.save();
+      for (let p = 0; p < c.puffs.length; p++) {
+        const pf = c.puffs[p];
+        const px = cx + pf.ox;
+        const py = cy + pf.oy;
+        const grad = ctx.createRadialGradient(
+          px + pf.rx * 0.15,
+          py + pf.ry * 0.25,
+          pf.ry * 0.15,
+          px,
+          py,
+          pf.rx
+        );
+        grad.addColorStop(0, `rgba(196, 219, 248, ${(c.alpha * 1.15).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(132, 162, 206, ${(c.alpha * 0.72).toFixed(3)})`);
+        grad.addColorStop(1, "rgba(92, 122, 168, 0)");
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(px, py, pf.rx, pf.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // Traveling Moon drifting smoothly along a scenic moonrise-to-moonset arc across the sky
+  function drawTravelingMoon(dt) {
+    moonProgress = (moonProgress + dt / MOON_CYCLE_SEC) % 1;
+    if (vw < 420) return;
+    const stageEl = document.getElementById("lyrics-stage");
+    if (stageEl && !stageEl.classList.contains("hidden")) return;
+
+    const { phase } = getMoonPhaseInfo(new Date());
+    const arc = Math.sin(moonProgress * Math.PI);
+    const cx = vw * (-0.03 + moonProgress * 1.06) + parallaxX * -5;
+    const horizonY = Math.min(220, vh * 0.30);
+    const zenithLift = Math.min(142, vh * 0.20);
+    const cy = Math.max(66, horizonY - arc * zenithLift);
+    const r = 17.5;
+    lastMoonX = cx;
+
+    const visibility = Math.min(1, Math.max(0.08, arc * 3.2));
+
+    ctx.save();
+    ctx.globalAlpha = visibility * 0.88;
+
+    const haloRadius = r * (2.6 + arc * 0.9);
+    const glow = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, haloRadius);
+    glow.addColorStop(0, "rgba(226, 240, 255, 0.24)");
+    glow.addColorStop(0.5, "rgba(182, 214, 250, 0.08)");
+    glow.addColorStop(1, "rgba(182, 214, 250, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, haloRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(16, 22, 36, 0.86)";
+    ctx.fill();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.clip();
+
+    const waxing = phase <= 0.5;
+    const k = Math.cos(phase * Math.PI * 2);
+
+    ctx.fillStyle = "#f4f8ff";
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, waxing ? -Math.PI / 2 : Math.PI / 2, waxing ? Math.PI / 2 : -Math.PI / 2);
+    ctx.fill();
+
+    const rx = Math.max(0.5, Math.abs(k) * r);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2);
+    const gibbous = phase > 0.25 && phase < 0.75;
+    ctx.fillStyle = gibbous ? "#f4f8ff" : "rgba(16, 22, 36, 0.9)";
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(148, 170, 202, 0.22)";
+    ctx.beginPath();
+    ctx.arc(cx - 4.2, cy - 3.2, 3.3, 0, Math.PI * 2);
+    ctx.arc(cx + 5.1, cy + 4.0, 2.5, 0, Math.PI * 2);
+    ctx.arc(cx + 2.0, cy - 7.2, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(220, 236, 255, 0.34)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawSingleIcicle(x, y, len, baseW, angle, glintVal) {
+    if (len < 1.5) return;
+    ctx.save();
+    ctx.translate(x, y);
+    if (angle) ctx.rotate(angle);
+
+    const hw = baseW * 0.5;
+    const grad = ctx.createLinearGradient(0, 0, 0, len);
+    grad.addColorStop(0, "rgba(235, 247, 255, 0.92)");
+    grad.addColorStop(0.55, "rgba(182, 224, 255, 0.78)");
+    grad.addColorStop(1, "rgba(225, 245, 255, 0.42)");
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(-hw, -0.5);
+    ctx.quadraticCurveTo(-hw * 0.42, len * 0.52, 0, len);
+    ctx.quadraticCurveTo(hw * 0.42, len * 0.52, hw, -0.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.45 + glintVal * 0.45).toFixed(2)})`;
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(-hw * 0.35, 1);
+    ctx.lineTo(-0.2, len * 0.78);
+    ctx.stroke();
+
+    if (len > 8 && glintVal > 0.65) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${((glintVal - 0.55) * 1.4).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(0, len - 1.5, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function updateAndDrawIcicles(dt, barLedge) {
+    const groundStopY = barLedge ? barLedge.top : vh - 4;
+
+    for (let h = 0; h < icicleHosts.length; h++) {
+      const host = icicleHosts[h];
+      ctx.save();
+      if (host.clipRect) {
+        ctx.beginPath();
+        ctx.rect(
+          host.clipRect.left,
+          host.clipRect.top,
+          host.clipRect.width,
+          host.clipRect.height
+        );
+        ctx.clip();
+      }
+
+      for (let i = 0; i < host.items.length; i++) {
+        const ic = host.items[i];
+        const ix = host.left + ic.frac * host.width;
+        const iy = host.bottom - 0.5;
+        let angle = 0;
+
+        if (ic.state === "cooldown") {
+          ic.timer -= dt;
+          if (ic.timer <= 0) {
+            ic.state = "growing";
+            ic.len = 1.2;
+            ic.maxLen = host.isSearch ? 10 + Math.random() * 14 : 11 + Math.random() * 17;
+          }
+          continue;
+        }
+
+        if (ic.state === "growing") {
+          ic.len += ic.growRate * dt;
+          if (ic.len >= ic.maxLen) {
+            ic.len = ic.maxLen;
+            ic.state = "hanging";
+            ic.timer = 4.0 + Math.random() * 15;
+          }
+        } else if (ic.state === "hanging") {
+          ic.timer -= dt;
+          const mouseHit =
+            Math.abs(mouseVx) > 6 &&
+            Math.abs(mouseX - ix) < 16 &&
+            mouseY >= iy - 6 &&
+            mouseY <= iy + ic.len + 10;
+          const gustNudge = Math.abs(windX) > 0.9 && Math.random() < dt * 0.14;
+
+          if (ic.timer <= 0 || mouseHit || gustNudge) {
+            ic.state = "wiggling";
+            ic.wiggleElapsed = 0;
+            ic.wiggleDur = 0.72 + Math.random() * 0.45;
+          }
+        } else if (ic.state === "wiggling") {
+          ic.wiggleElapsed += dt;
+          const progress = Math.min(1, ic.wiggleElapsed / ic.wiggleDur);
+          angle = Math.sin(ic.wiggleElapsed * 38 + ic.wigglePhase) * (0.09 + progress * 0.24);
+          if (Math.random() < dt * 7) {
+            spawnPowderPuff(ix, iy + 2, Math.sign(angle) || 1, 1, 0.45);
+          }
+
+          if (ic.wiggleElapsed >= ic.wiggleDur) {
+            if (fallingIcicles.length < 36) {
+              fallingIcicles.push({
+                x: ix,
+                y: iy,
+                vx: windX * 22 + angle * 48 + (Math.random() - 0.5) * 14,
+                vy: 18 + Math.random() * 20,
+                len: ic.len,
+                baseW: ic.baseWidth,
+                rot: angle,
+                vrot: (Math.random() < 0.5 ? -1 : 1) * (1.5 + Math.random() * 3.2)
+              });
+            }
+            ic.state = "cooldown";
+            ic.len = 0;
+            ic.timer = 3.5 + Math.random() * 8.5;
+            continue;
+          }
+        }
+
+        const glintVal = 0.5 + 0.5 * Math.sin(simTime * 2.1 + ic.glintPhase);
+        drawSingleIcicle(ix, iy, ic.len, ic.baseWidth, angle, glintVal);
+      }
+      ctx.restore();
+    }
+
+    // Detached falling icicles shatter cleanly upon reaching the snowbank (never pass into toolbar)
+    for (let i = fallingIcicles.length - 1; i >= 0; i--) {
+      const f = fallingIcicles[i];
+      f.vy += 560 * dt;
+      f.vx += windX * 24 * dt;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      f.rot += f.vrot * dt;
+
+      let impactY = groundStopY;
+      if (barLedge && f.x >= barLedge.left && f.x <= barLedge.right) {
+        const bIdx = Math.min(
+          barLedge.bins.length - 1,
+          Math.max(0, Math.floor(((f.x - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
+        );
+        impactY = barLedge.top - (barLedge.bins[bIdx] || 6);
+      }
+
+      if (f.y + f.len * 0.7 >= impactY) {
+        spawnIceShatter(f.x, impactY, 6);
+        fallingIcicles.splice(i, 1);
+        continue;
+      }
+
+      drawSingleIcicle(f.x, f.y, f.len, f.baseW, f.rot, 0.85);
+    }
+
+    // Shattered ice shards stop at the ground line too
+    for (let i = iceShards.length - 1; i >= 0; i--) {
+      const sh = iceShards[i];
+      sh.life -= dt;
+      if (sh.life <= 0) {
+        iceShards.splice(i, 1);
+        continue;
+      }
+      sh.vy += 320 * dt;
+      sh.x += sh.vx * dt;
+      sh.y += sh.vy * dt;
+      if (sh.y > groundStopY) {
+        iceShards.splice(i, 1);
+        continue;
+      }
+      sh.rot += sh.vrot * dt;
+      const a = Math.max(0, Math.min(0.95, (sh.life / sh.maxLife) * 0.95));
+
+      ctx.save();
+      ctx.translate(sh.x, sh.y);
+      ctx.rotate(sh.rot);
+      ctx.fillStyle = `rgba(218, 242, 255, ${a.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(0, -sh.len * 0.5);
+      ctx.lineTo(sh.w * 0.6, sh.len * 0.5);
+      ctx.lineTo(-sh.w * 0.6, sh.len * 0.4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function pickOwlPerch(barLedge) {
+    if (!owlPerches.length) return null;
+    // First visit always greets the user on the FREQ logo in the top-left!
+    if (owlVisitCount === 0) {
+      const brand = owlPerches.find((p) => p.key === "brand");
+      if (brand) return brand;
+    }
+    const candidates = owlPerches.filter((p) => p.key !== lastOwlPerchKey);
+    const pool = candidates.length ? candidates : owlPerches;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    if (chosen && chosen.onSnow && barLedge) {
+      return {
+        ...chosen,
+        y: getSnowYAt(barLedge, chosen.x)
+      };
+    }
+    return chosen;
+  }
+
+  function resolveOwlPerchCoords(perch, barLedge) {
+    if (!perch) return null;
+    const fresh = owlPerches.find((p) => p.key === perch.key);
+    if (!fresh) return null;
+    if (fresh.onSnow && barLedge) {
+      return { x: fresh.x, y: getSnowYAt(barLedge, fresh.x) };
+    }
+    return { x: fresh.x, y: fresh.y };
+  }
+
+  // Snowy Owl that periodically glides in and perches on different spots across the screen
+  function updateAndDrawSnowOwl(dt, barLedge) {
+    if (!owlPerches.length) {
+      owl = null;
+      return;
+    }
+
+    if (!owl) {
+      if (simTime >= nextOwlAt) {
+        const target = pickOwlPerch(barLedge);
+        if (!target) return;
+        owlVisitCount += 1;
+        lastOwlPerchKey = target.key;
+
+        const enterFromRight = target.x < vw * 0.58 ? true : Math.random() < 0.35;
+        const startX = enterFromRight ? vw + 44 : -44;
+        const startY = Math.max(24, Math.min(vh * 0.32, target.y - 30 + (Math.random() - 0.5) * 65));
+        owl = {
+          state: "approach", // approach | perched | depart
+          perch: target,
+          x: startX,
+          y: startY,
+          startX,
+          startY,
+          ctrlX: (startX + target.x) * 0.5,
+          ctrlY: Math.min(vh - 150, Math.max(58, Math.min(startY, target.y) + 52)),
+          t: 0,
+          dur: 2.3 + Math.min(1.2, Math.abs(startX - target.x) / 900),
+          dir: enterFromRight ? -1 : 1,
+          wingPhase: 0,
+          perchTimer: 0,
+          perchDur: 6.5 + Math.random() * 3.8,
+          blinkTimer: 1.4 + Math.random() * 2.0,
+          blinking: 0,
+          headTilt: 0,
+          headTarget: 0,
+          headTimer: 1.3,
+          exitRight: target.x < vw * 0.55
+        };
+      }
+      return;
+    }
+
+    let wingLift = 0;
+    let bodyLean = 0;
+    let isFlying = true;
+
+    const liveTarget = resolveOwlPerchCoords(owl.perch, barLedge);
+
+    if (owl.state === "approach") {
+      if (!liveTarget) {
+        owl.state = "depart";
+        owl.t = 0;
+        owl.dur = 2.4;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.ctrlX = vw * 0.5;
+        owl.ctrlY = Math.max(28, owl.y - 40);
+      } else {
+        owl.t += dt / owl.dur;
+        const u = Math.min(1, owl.t);
+        const e = 1 - Math.pow(1 - u, 2.2);
+        const inv = 1 - e;
+        const prevX = owl.x;
+        owl.x = inv * inv * owl.startX + 2 * inv * e * owl.ctrlX + e * e * liveTarget.x;
+        owl.y = inv * inv * owl.startY + 2 * inv * e * owl.ctrlY + e * e * liveTarget.y;
+        owl.dir = owl.x < prevX ? -1 : 1;
+
+        const flapSpeed = u > 0.76 ? 18 : 10.5;
+        owl.wingPhase += dt * flapSpeed;
+        wingLift = Math.sin(owl.wingPhase) * (u > 0.78 ? 11 : 14);
+        bodyLean = u > 0.78 ? (1 - u) * 1.1 : 0.26;
+
+        if (u >= 1) {
+          owl.state = "perched";
+          owl.x = liveTarget.x;
+          owl.y = liveTarget.y;
+          owl.perchTimer = 0;
+          owl.dir = 1;
+          spawnPowderPuff(liveTarget.x, liveTarget.y + 1, 0, 5, 0.55);
+        }
+      }
+    } else if (owl.state === "perched") {
+      if (!liveTarget) {
+        // Perch scrolled out of view — gracefully take off!
+        owl.perchTimer = owl.perchDur;
+      } else {
+        owl.x = liveTarget.x;
+        owl.y = liveTarget.y;
+      }
+      isFlying = false;
+      owl.perchTimer += dt;
+
+      owl.blinkTimer -= dt;
+      if (owl.blinkTimer <= 0) {
+        owl.blinking = 0.16;
+        owl.blinkTimer = 2.0 + Math.random() * 2.8;
+      }
+      if (owl.blinking > 0) owl.blinking = Math.max(0, owl.blinking - dt);
+
+      owl.headTimer -= dt;
+      if (owl.headTimer <= 0) {
+        owl.headTarget = (Math.random() - 0.5) * 0.34;
+        owl.headTimer = 1.3 + Math.random() * 1.8;
+      }
+      owl.headTilt += (owl.headTarget - owl.headTilt) * Math.min(1, dt * 5.5);
+
+      if (owl.perchTimer >= owl.perchDur) {
+        owl.state = "depart";
+        owl.t = 0;
+        owl.dur = 2.8;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.exitRight = owl.x < vw * 0.55;
+        owl.ctrlX = owl.exitRight ? Math.min(vw - 60, owl.x + vw * 0.36) : Math.max(60, owl.x - vw * 0.36);
+        owl.ctrlY = Math.max(18, owl.y - 52);
+        owl.dir = owl.exitRight ? 1 : -1;
+        spawnPowderPuff(owl.x, owl.y + 1, -owl.dir, 4, 0.55);
+      }
+    } else if (owl.state === "depart") {
+      owl.t += dt / owl.dur;
+      const u = Math.min(1, owl.t);
+      const e = u * u * (3 - 2 * u);
+      const inv = 1 - e;
+      const endX = owl.exitRight ? vw + 52 : -52;
+      const endY = 22 + Math.sin(simTime) * 18;
+      owl.x = inv * inv * owl.startX + 2 * inv * e * owl.ctrlX + e * e * endX;
+      owl.y = inv * inv * owl.startY + 2 * inv * e * owl.ctrlY + e * e * endY;
+      owl.dir = owl.exitRight ? 1 : -1;
+
+      owl.wingPhase += dt * 13.5;
+      wingLift = Math.sin(owl.wingPhase) * 14;
+      bodyLean = 0.24;
+
+      if (u >= 1) {
+        owl = null;
+        nextOwlAt = simTime + 14 + Math.random() * 11;
+        return;
+      }
+    }
+
+    ctx.save();
+    ctx.translate(owl.x, owl.y);
+
+    if (isFlying) {
+      ctx.scale(owl.dir, 1);
+      ctx.rotate(bodyLean * 0.45);
+
+      // Far wing behind body
+      ctx.fillStyle = "#dce8f8";
+      ctx.beginPath();
+      ctx.moveTo(-2, -10);
+      ctx.quadraticCurveTo(-13, -15 - wingLift * 0.85, -24, -10 - wingLift * 0.95);
+      ctx.quadraticCurveTo(-12, -5 - wingLift * 0.35, -3, -6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tail feathers
+      ctx.fillStyle = "#e2edf9";
+      ctx.beginPath();
+      ctx.moveTo(-6, -6);
+      ctx.lineTo(-15, -3);
+      ctx.lineTo(-13, -8.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Plump snowy body
+      ctx.fillStyle = "#f7fbff";
+      ctx.beginPath();
+      ctx.ellipse(0, -8.5, 9.5, 5.8, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(100, 122, 152, 0.38)";
+      ctx.fillRect(-4, -10, 2.2, 1.1);
+      ctx.fillRect(-1, -8, 2.4, 1.1);
+
+      // Round head
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(7.8, -11.4, 4.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Golden owl eye & dark beak
+      ctx.fillStyle = "#f59e0b";
+      ctx.beginPath();
+      ctx.arc(9.4, -12.0, 1.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#111827";
+      ctx.beginPath();
+      ctx.arc(9.6, -12.0, 0.75, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(12.2, -11.3);
+      ctx.lineTo(14.5, -10.5);
+      ctx.lineTo(12.1, -9.8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Near outstretched snowy wing with delicate barred tips
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(1, -10);
+      ctx.quadraticCurveTo(-8, -19 - wingLift, -22, -13 - wingLift * 1.15);
+      ctx.quadraticCurveTo(-11, -6 - wingLift * 0.35, 3, -6.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(114, 138, 170, 0.42)";
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(-10, -13 - wingLift * 0.65);
+      ctx.lineTo(-14, -12 - wingLift * 0.78);
+      ctx.moveTo(-14, -11.5 - wingLift * 0.75);
+      ctx.lineTo(-18, -10.5 - wingLift * 0.92);
+      ctx.stroke();
+
+      // Tucked talons
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(1, -3);
+      ctx.lineTo(2.5, 0);
+      ctx.moveTo(4, -3);
+      ctx.lineTo(5.2, 0);
+      ctx.stroke();
+    } else {
+      const breathe = Math.sin(simTime * 2.4) * 0.4;
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.32)";
+      ctx.beginPath();
+      ctx.ellipse(0, 0.5, 6.8, 1.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-2.6, -1.5);
+      ctx.lineTo(-3.2, 0.6);
+      ctx.moveTo(2.6, -1.5);
+      ctx.lineTo(3.2, 0.6);
+      ctx.stroke();
+
+      ctx.fillStyle = "#dce8f8";
+      ctx.beginPath();
+      ctx.moveTo(-3.5, -3);
+      ctx.lineTo(-7.5, 2.2);
+      ctx.lineTo(-2.5, 1.4);
+      ctx.closePath();
+      ctx.fill();
+
+      const bodyGrad = ctx.createRadialGradient(-1.5, -10, 1, 0, -8, 10);
+      bodyGrad.addColorStop(0, "#ffffff");
+      bodyGrad.addColorStop(0.8, "#edf4fc");
+      bodyGrad.addColorStop(1, "#cadbf0");
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, -8.2 + breathe * 0.4, 6.8, 8.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(118, 142, 174, 0.38)";
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(-2.5, -7.8, 5.2, Math.PI * 0.65, Math.PI * 1.45);
+      ctx.arc(2.5, -7.8, 5.2, -Math.PI * 0.45, Math.PI * 0.35);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(100, 122, 152, 0.4)";
+      ctx.fillRect(-4.2, -9.5, 1.8, 1);
+      ctx.fillRect(2.4, -9.2, 1.8, 1);
+      ctx.fillRect(-3.6, -6.4, 1.9, 1);
+      ctx.fillRect(1.8, -6.2, 1.9, 1);
+
+      ctx.save();
+      ctx.translate(0, -15.6 + breathe);
+      ctx.rotate(owl.headTilt);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(226, 238, 252, 0.45)";
+      ctx.beginPath();
+      ctx.ellipse(0, 0.4, 4.3, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (owl.blinking > 0) {
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.moveTo(-3.2, -0.2);
+        ctx.lineTo(-1.0, -0.2);
+        ctx.moveTo(1.0, -0.2);
+        ctx.lineTo(3.2, -0.2);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "#f59e0b";
+        ctx.beginPath();
+        ctx.arc(-2.1, -0.3, 1.5, 0, Math.PI * 2);
+        ctx.arc(2.1, -0.3, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(-2.1, -0.3, 0.78, 0, Math.PI * 2);
+        ctx.arc(2.1, -0.3, 0.78, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(-2.45, -0.65, 0.35, 0, Math.PI * 2);
+        ctx.arc(1.75, -0.65, 0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath();
+      ctx.moveTo(0, 0.4);
+      ctx.lineTo(-1.1, 1.7);
+      ctx.lineTo(0, 2.5);
+      ctx.lineTo(1.1, 1.7);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function getSnowYAt(barLedge, x) {
+    if (!barLedge) return vh - 6;
+    const bIdx = Math.min(
+      barLedge.bins.length - 1,
+      Math.max(0, Math.floor(((x - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
+    );
+    return barLedge.top - (barLedge.bins[bIdx] || 8) + 1;
+  }
+
+  function ensureSnowman(barLedge) {
+    if (!barLedge || barLedge.width < 320) {
+      snowman = null;
+      return;
+    }
+    const anchorX = barLedge.left + barLedge.width * 0.62;
+    if (!snowman) {
+      snowman = {
+        x: anchorX,
+        state: "standing", // standing | knocked | rebuilding
+        wobble: 0,
+        wobbleVel: 0,
+        rebuildProgress: 1,
+        rebuildTimer: 0,
+        baseSlump: 0
+      };
+    } else if (snowman.state === "standing" || snowman.state === "rebuilding") {
+      snowman.x += (anchorX - snowman.x) * 0.15;
+    }
+  }
+
+  function knockOverSnowman(barLedge, pushDir) {
+    if (!snowman || snowman.state !== "standing") return;
+    const groundY = getSnowYAt(barLedge, snowman.x);
+    snowman.state = "knocked";
+    snowman.rebuildTimer = 7.5 + Math.random() * 3.5;
+    snowman.baseSlump = 1;
+
+    spawnPowderPuff(snowman.x, groundY - 14, pushDir, 14, 1.45);
+    spawnPowderPuff(snowman.x, groundY - 24, -pushDir, 6, 1.0);
+
+    rollingBalls.push({
+      kind: "torso",
+      x: snowman.x + pushDir * 3,
+      y: groundY - 18,
+      r: 8.6,
+      vx: pushDir * (72 + Math.random() * 26),
+      vy: -62 - Math.random() * 24,
+      rot: 0,
+      bounces: 0,
+      life: 9.0
+    });
+
+    rollingBalls.push({
+      kind: "head",
+      x: snowman.x + pushDir * 5,
+      y: groundY - 31,
+      r: 6.5,
+      vx: pushDir * (102 + Math.random() * 34),
+      vy: -115 - Math.random() * 32,
+      rot: 0,
+      bounces: 0,
+      life: 9.0
+    });
+
+    rollingBalls.push({
+      kind: "hat",
+      x: snowman.x + pushDir * 2,
+      y: groundY - 39,
+      r: 6.0,
+      vx: pushDir * (58 + Math.random() * 36),
+      vy: -150 - Math.random() * 30,
+      rot: 0,
+      vrot: pushDir * 8.5,
+      bounces: 0,
+      life: 4.5
+    });
+  }
+
+  function updateAndDrawSnowman(dt, barLedge) {
+    ensureSnowman(barLedge);
+
+    for (let i = rollingBalls.length - 1; i >= 0; i--) {
+      const b = rollingBalls[i];
+      b.life -= dt;
+      if (b.life <= 0 || !barLedge || b.x < barLedge.left - 55 || b.x > barLedge.right + 55) {
+        rollingBalls.splice(i, 1);
+        continue;
+      }
+
+      b.vy += 410 * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+
+      const groundY = getSnowYAt(barLedge, Math.min(barLedge.right, Math.max(barLedge.left, b.x)));
+      if (b.y + b.r >= groundY) {
+        b.y = groundY - b.r;
+        if (Math.abs(b.vy) > 48 && b.bounces < 2) {
+          b.vy = -b.vy * 0.42;
+          b.bounces += 1;
+          spawnPowderPuff(b.x, groundY, Math.sign(b.vx), 4, 0.75);
+        } else {
+          b.vy = 0;
+          b.vx *= Math.pow(0.965, dt * 60);
+          if (Math.abs(b.vx) < 22) b.vx = Math.sign(b.vx || 1) * 24;
+          if (Math.random() < dt * 11) {
+            spawnPowderPuff(b.x, groundY, -Math.sign(b.vx), 1, 0.38);
+          }
+        }
+      }
+
+      if (b.kind === "hat") {
+        b.rot += (b.vrot || 6) * dt;
+      } else {
+        b.rot += (b.vx * dt) / Math.max(3, b.r);
+      }
+
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(b.rot);
+
+      if (b.kind === "hat") {
+        ctx.fillStyle = "#1b2232";
+        ctx.fillRect(-7.5, 1.5, 15, 2.4);
+        ctx.fillRect(-5.2, -6.5, 10.4, 8.2);
+        ctx.fillStyle = "#e11d48";
+        ctx.fillRect(-5.2, -0.8, 10.4, 2.2);
+      } else {
+        const g = ctx.createRadialGradient(-b.r * 0.3, -b.r * 0.3, b.r * 0.15, 0, 0, b.r);
+        g.addColorStop(0, "#ffffff");
+        g.addColorStop(0.75, "#e6f0fb");
+        g.addColorStop(1, "#bdd2eb");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (b.kind === "torso") {
+          ctx.fillStyle = "#1a202e";
+          ctx.beginPath();
+          ctx.arc(0, -2.5, 1.35, 0, Math.PI * 2);
+          ctx.arc(0, 2.2, 1.35, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (b.kind === "head") {
+          ctx.fillStyle = "#1a202e";
+          ctx.beginPath();
+          ctx.arc(-2.2, -1.6, 1.05, 0, Math.PI * 2);
+          ctx.arc(2.2, -1.6, 1.05, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = "#f97316";
+          ctx.beginPath();
+          ctx.moveTo(0, -0.2);
+          ctx.lineTo(6.2, 0.9);
+          ctx.lineTo(0, 1.8);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    if (!snowman || !barLedge) return;
+    const groundY = getSnowYAt(barLedge, snowman.x);
+
+    if (snowman.state === "knocked") {
+      snowman.rebuildTimer -= dt;
+      snowman.baseSlump = Math.max(0, snowman.baseSlump - dt * 0.16);
+      if (snowman.baseSlump > 0.02) {
+        ctx.save();
+        ctx.translate(snowman.x, groundY);
+        ctx.fillStyle = `rgba(232, 242, 252, ${(0.88 * snowman.baseSlump).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, -3.5 * snowman.baseSlump, 12.5, 6.5 * snowman.baseSlump + 2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      if (snowman.rebuildTimer <= 0) {
+        snowman.state = "rebuilding";
+        snowman.rebuildProgress = 0;
+        spawnPowderPuff(snowman.x, groundY - 12, 0, 10, 1.05);
+      }
+      return;
+    }
+
+    if (snowman.state === "rebuilding") {
+      snowman.rebuildProgress = Math.min(1, snowman.rebuildProgress + dt * 1.45);
+      if (snowman.rebuildProgress >= 1) {
+        snowman.state = "standing";
+        snowman.wobble = 0.08;
+      }
+    }
+
+    if (Math.abs(snowman.wobble) > 0.001 || Math.abs(snowman.wobbleVel) > 0.001) {
+      snowman.wobbleVel += -snowman.wobble * 56 * dt;
+      snowman.wobbleVel *= Math.pow(0.86, dt * 60);
+      snowman.wobble += snowman.wobbleVel * dt;
+    }
+
+    const scale = snowman.state === "rebuilding"
+      ? 0.25 + 0.75 * (1 - Math.pow(1 - snowman.rebuildProgress, 3))
+      : 1;
+
+    ctx.save();
+    ctx.translate(snowman.x, groundY);
+    ctx.rotate(snowman.wobble);
+    ctx.scale(scale, scale);
+
+    ctx.fillStyle = "rgba(86, 114, 152, 0.3)";
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 13, 3, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const drawBall = (cy, r) => {
+      const g = ctx.createRadialGradient(-r * 0.32, cy - r * 0.32, r * 0.12, 0, cy, r);
+      g.addColorStop(0, "#ffffff");
+      g.addColorStop(0.72, "#eaf2fc");
+      g.addColorStop(1, "#c2d6ee");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    drawBall(-8.5, 11.2);
+
+    ctx.strokeStyle = "#6b4730";
+    ctx.lineWidth = 1.65;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-7.5, -20);
+    ctx.lineTo(-17, -26);
+    ctx.moveTo(-13.5, -24);
+    ctx.lineTo(-16.5, -29);
+    ctx.moveTo(7.5, -20);
+    ctx.lineTo(17, -25.5);
+    ctx.moveTo(13.5, -23.5);
+    ctx.lineTo(16.8, -28.5);
+    ctx.stroke();
+
+    drawBall(-21, 8.6);
+    drawBall(-32, 6.5);
+
+    // Cozy fluttering crimson scarf
+    const scarfWave = Math.sin(simTime * 4.5 + windX * 2) * 2.2;
+    ctx.fillStyle = "#e11d48";
+    ctx.beginPath();
+    ctx.roundRect(-6.8, -27.2, 13.6, 3.6, 1.8);
+    ctx.fill();
+    ctx.strokeStyle = "#f43f5e";
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(4.2, -25.5);
+    ctx.quadraticCurveTo(9 + windX * 4, -22 + scarfWave, 10.5 + windX * 6, -16.5 + scarfWave * 0.7);
+    ctx.stroke();
+
+    ctx.fillStyle = "#1a202e";
+    ctx.beginPath();
+    ctx.arc(0, -21.2, 1.3, 0, Math.PI * 2);
+    ctx.arc(0, -16.6, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(-2.3, -33.5, 1.05, 0, Math.PI * 2);
+    ctx.arc(2.3, -33.5, 1.05, 0, Math.PI * 2);
+    ctx.fill();
+    for (let m = -2; m <= 2; m++) {
+      ctx.beginPath();
+      ctx.arc(m * 1.45, -29.5 - (m * m) * 0.12, 0.58, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#f97316";
+    ctx.beginPath();
+    ctx.moveTo(0, -32.2);
+    ctx.lineTo(6.6, -31.0);
+    ctx.lineTo(0, -30.2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(0, -38);
+    ctx.rotate(-0.07);
+    ctx.fillStyle = "#181e2c";
+    ctx.fillRect(-8, -1, 16, 2.3);
+    ctx.fillRect(-5.2, -9.2, 10.4, 8.6);
+    ctx.fillStyle = "#e11d48";
+    ctx.fillRect(-5.2, -3.1, 10.4, 2.1);
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function pickBunnyOutcome() {
+    const r = Math.random();
+    let pick = r < 0.42 ? "jump" : r < 0.72 ? "trip" : "knock";
+    if (pick === lastOutcome && Math.random() < 0.7) {
+      const others = ["jump", "trip", "knock"].filter((o) => o !== lastOutcome);
+      pick = others[Math.floor(Math.random() * others.length)];
+    }
+    lastOutcome = pick;
+    return pick;
+  }
+
+  function updateAndDrawBunny(dt, barLedge) {
+    if (!barLedge) {
+      bunny = null;
+      return;
+    }
+
+    if (!bunny) {
+      if (simTime >= nextBunnyAt) {
+        const dir = Math.random() < 0.5 ? 1 : -1;
+        bunny = {
+          x: dir === 1 ? barLedge.left - 18 : barLedge.right + 18,
+          dir,
+          state: "hop", // hop | pause | superjump | tumble | dizzy | recover | knockrun
+          hopPhase: 0,
+          pauseTimer: 0,
+          wiggleTime: 0,
+          hopsUntilPause: 3 + Math.floor(Math.random() * 4),
+          interactedSnowman: false,
+          actionT: 0,
+          actionDur: 0.8,
+          startX: 0,
+          targetX: 0,
+          arcH: 48,
+          jumpY: 0,
+          rot: 0,
+          knockedTriggered: false
+        };
+      }
+      return;
+    }
+
+    let jumpOffset = 0;
+    let bodyRot = 0;
+    let dizzyStars = false;
+
+    if (
+      !bunny.interactedSnowman &&
+      bunny.state === "hop" &&
+      snowman &&
+      snowman.state === "standing"
+    ) {
+      const dist = (snowman.x - bunny.x) * bunny.dir;
+      if (dist > 14 && dist < 54) {
+        bunny.interactedSnowman = true;
+        const outcome = pickBunnyOutcome();
+
+        if (outcome === "jump") {
+          bunny.state = "superjump";
+          bunny.actionT = 0;
+          bunny.actionDur = 0.92;
+          bunny.startX = bunny.x;
+          bunny.targetX = snowman.x + bunny.dir * 46;
+          bunny.arcH = 58;
+          const sy = getSnowYAt(barLedge, bunny.x);
+          spawnPowderPuff(bunny.x, sy, -bunny.dir, 6, 1.0);
+        } else if (outcome === "trip") {
+          bunny.state = "tumble";
+          bunny.actionT = 0;
+          bunny.actionDur = 0.85;
+          bunny.startX = bunny.x;
+          bunny.targetX = snowman.x + bunny.dir * 38;
+          bunny.arcH = 34;
+          bunny.knockedTriggered = false;
+        } else {
+          bunny.state = "knockrun";
+          bunny.actionT = 0;
+          bunny.actionDur = 0.55;
+          bunny.knockedTriggered = false;
+        }
+      }
+    }
+
+    if (bunny.state === "pause") {
+      bunny.pauseTimer -= dt;
+      bunny.wiggleTime += dt;
+      if (bunny.pauseTimer <= 0) {
+        bunny.state = "hop";
+      }
+    } else if (bunny.state === "hop") {
+      bunny.hopPhase += dt * 2.85;
+      bunny.x += bunny.dir * 58 * dt;
+      jumpOffset = Math.sin(Math.min(1, bunny.hopPhase) * Math.PI) * 14;
+
+      if (bunny.hopPhase >= 1) {
+        bunny.hopPhase = 0;
+        bunny.hopsUntilPause -= 1;
+        const snowY = getSnowYAt(barLedge, bunny.x);
+        spawnPowderPuff(bunny.x, snowY, -bunny.dir, 4);
+
+        const farFromSnowman = !snowman || Math.abs(bunny.x - snowman.x) > 75;
+        if (
+          bunny.hopsUntilPause <= 0 &&
+          farFromSnowman &&
+          bunny.x > barLedge.left + 85 &&
+          bunny.x < barLedge.right - 85
+        ) {
+          bunny.state = "pause";
+          bunny.pauseTimer = 1.2 + Math.random() * 1.2;
+          bunny.wiggleTime = 0;
+          bunny.hopsUntilPause = 4 + Math.floor(Math.random() * 4);
+        }
+      }
+    } else if (bunny.state === "superjump") {
+      bunny.actionT += dt;
+      const p = Math.min(1, bunny.actionT / bunny.actionDur);
+      bunny.x = bunny.startX + (bunny.targetX - bunny.startX) * p;
+      jumpOffset = Math.sin(p * Math.PI) * bunny.arcH;
+      bodyRot = (0.5 - p) * -0.55;
+      if (p >= 1) {
+        bunny.state = "hop";
+        bunny.hopPhase = 0;
+        spawnPowderPuff(bunny.x, getSnowYAt(barLedge, bunny.x), -bunny.dir, 8, 1.1);
+      }
+    } else if (bunny.state === "tumble") {
+      bunny.actionT += dt;
+      const p = Math.min(1, bunny.actionT / bunny.actionDur);
+      bunny.x = bunny.startX + (bunny.targetX - bunny.startX) * p;
+      jumpOffset = Math.sin(p * Math.PI) * bunny.arcH;
+      if (p > 0.36 && !bunny.knockedTriggered) {
+        bunny.knockedTriggered = true;
+        if (snowman && snowman.state === "standing") {
+          snowman.wobbleVel = bunny.dir * 4.8;
+          spawnPowderPuff(snowman.x, getSnowYAt(barLedge, snowman.x) - 22, bunny.dir, 7, 1.0);
+        }
+      }
+      bodyRot = p < 0.36 ? -0.25 : (p - 0.36) * 14.5;
+      if (p >= 1) {
+        bunny.state = "dizzy";
+        bunny.actionT = 0;
+        bunny.actionDur = 1.15;
+        spawnPowderPuff(bunny.x, getSnowYAt(barLedge, bunny.x), bunny.dir, 9, 1.15);
+      }
+    } else if (bunny.state === "dizzy") {
+      bunny.actionT += dt;
+      bunny.wiggleTime += dt;
+      bodyRot = Math.PI + Math.sin(bunny.wiggleTime * 16) * 0.14;
+      jumpOffset = 5;
+      dizzyStars = true;
+      if (bunny.actionT >= bunny.actionDur) {
+        bunny.state = "recover";
+        bunny.actionT = 0;
+        bunny.actionDur = 0.38;
+      }
+    } else if (bunny.state === "recover") {
+      bunny.actionT += dt;
+      const p = Math.min(1, bunny.actionT / bunny.actionDur);
+      jumpOffset = Math.sin(p * Math.PI) * 16;
+      bodyRot = Math.PI * (1 - p);
+      if (p >= 1) {
+        bunny.state = "hop";
+        bunny.hopPhase = 0;
+        spawnPowderPuff(bunny.x, getSnowYAt(barLedge, bunny.x), 0, 5, 0.85);
+      }
+    } else if (bunny.state === "knockrun") {
+      bunny.x += bunny.dir * 96 * dt;
+      bunny.hopPhase += dt * 4.5;
+      jumpOffset = Math.sin(Math.min(1, bunny.hopPhase % 1) * Math.PI) * 11;
+      bodyRot = 0.14;
+      if (snowman && Math.abs(bunny.x - snowman.x) < 16 && !bunny.knockedTriggered) {
+        bunny.knockedTriggered = true;
+        knockOverSnowman(barLedge, bunny.dir);
+        bunny.state = "superjump";
+        bunny.actionT = 0;
+        bunny.actionDur = 0.5;
+        bunny.startX = bunny.x;
+        bunny.targetX = bunny.x + bunny.dir * 32;
+        bunny.arcH = 22;
+      } else if (!snowman || (snowman.x - bunny.x) * bunny.dir < -24) {
+        bunny.state = "hop";
+      }
+    }
+
+    if (
+      (bunny.dir === 1 && bunny.x > barLedge.right + 30) ||
+      (bunny.dir === -1 && bunny.x < barLedge.left - 30)
+    ) {
+      bunny = null;
+      nextBunnyAt = simTime + 7.5 + Math.random() * 8;
+      return;
+    }
+
+    const groundY = getSnowYAt(barLedge, bunny.x);
+    const by = groundY - jumpOffset;
+    const earWiggle =
+      bunny.state === "pause" || bunny.state === "dizzy"
+        ? Math.sin(bunny.wiggleTime * 13) * 0.28
+        : -jumpOffset * 0.012;
+
+    ctx.save();
+    ctx.translate(bunny.x, by);
+
+    // Shadow on snow surface
+    ctx.fillStyle = "rgba(96, 126, 168, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(0, jumpOffset + 1, Math.max(3.5, 8.5 - jumpOffset * 0.12), 2.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.scale(bunny.dir, 1);
+    if (bodyRot) {
+      ctx.translate(0, -7);
+      ctx.rotate(bodyRot);
+      ctx.translate(0, 7);
+    }
+
+    // Fluffy tail
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(-8.5, -5.5, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Body
+    ctx.fillStyle = "#f4f8ff";
+    ctx.beginPath();
+    ctx.ellipse(-1, -6.5, 8.2, 5.8, jumpOffset > 2 ? -0.18 : 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Paws
+    ctx.fillStyle = "#e6eef9";
+    ctx.beginPath();
+    ctx.ellipse(-4.5, -1.6, 3.2, 1.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(4.8, -1.8, 2.4, 1.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cozy matching crimson scarf around the bunny's neck with fluttering trailing tails!
+    const scarfFlutter = Math.sin(simTime * 7.5 + bunny.hopPhase * 5) * 1.9 + (jumpOffset > 2 ? 1.8 : 0);
+    ctx.strokeStyle = "#f43f5e";
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(2.4, -8.5);
+    ctx.quadraticCurveTo(-4.2, -9.8 - scarfFlutter * 0.4, -10.5, -11.2 - scarfFlutter);
+    ctx.stroke();
+    ctx.strokeStyle = "#be123c";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(2.0, -8.0);
+    ctx.quadraticCurveTo(-3.5, -7.8 - scarfFlutter * 0.25, -8.6, -8.2 - scarfFlutter * 0.65);
+    ctx.stroke();
+
+    // Head
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(6.2, -11.2, 4.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Scarf neck wrap (sits snugly at base of bunny's head/neck)
+    ctx.fillStyle = "#e11d48";
+    ctx.beginPath();
+    ctx.ellipse(3.6, -8.4, 4.4, 1.75, -0.32, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fda4af";
+    ctx.fillRect(2.1, -9.2, 1.2, 2.0);
+    ctx.fillRect(4.5, -8.4, 1.2, 1.8);
+
+    // Back ear (pokes up through the knit winter hat!)
+    ctx.save();
+    ctx.translate(3.8, -15.2);
+    ctx.rotate(-0.22 + earWiggle * 0.7);
+    ctx.fillStyle = "#e5eefb";
+    ctx.beginPath();
+    ctx.ellipse(0, -4.6, 1.8, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Cozy knit winter beanie hat sitting atop the bunny's head (with ear holes!)
+    ctx.save();
+    ctx.translate(5.7, -14.2);
+    ctx.rotate(-0.16);
+    // Knit dome
+    ctx.fillStyle = "#e11d48";
+    ctx.beginPath();
+    ctx.arc(0, 0.3, 4.7, Math.PI, 0, false);
+    ctx.closePath();
+    ctx.fill();
+    // Subtle lighter winter stripe across beanie
+    ctx.strokeStyle = "#fda4af";
+    ctx.lineWidth = 1.05;
+    ctx.beginPath();
+    ctx.arc(0, 0.3, 3.3, Math.PI * 1.15, Math.PI * 1.85, false);
+    ctx.stroke();
+    // Fluffy white ribbed cuff brim
+    ctx.fillStyle = "#f8fafc";
+    ctx.beginPath();
+    ctx.roundRect(-5.0, -0.6, 10.0, 2.1, 1.0);
+    ctx.fill();
+    // Cute pom-pom tucked behind the ears on the crown
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(-3.9, -3.5, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Front ear (emerges cleanly through the hat with a tiny knit rim at its base!)
+    ctx.save();
+    ctx.translate(5.5, -15.5);
+    ctx.rotate(-0.08 + earWiggle);
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.ellipse(0, -4.8, 1.9, 5.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f9b4c4";
+    ctx.beginPath();
+    ctx.ellipse(0, -4.5, 0.9, 3.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Tiny crimson knit cuff right where the ear pokes through the hat
+    ctx.fillStyle = "#be123c";
+    ctx.beginPath();
+    ctx.ellipse(0, -0.3, 2.1, 0.85, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Eye (X when dizzy)
+    ctx.fillStyle = "#141a26";
+    if (dizzyStars) {
+      ctx.strokeStyle = "#141a26";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(7.1, -12.7);
+      ctx.lineTo(9.1, -10.8);
+      ctx.moveTo(9.1, -12.7);
+      ctx.lineTo(7.1, -10.8);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(8.1, -11.8, 1.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Pink nose
+    ctx.fillStyle = "#f48aa4";
+    ctx.beginPath();
+    ctx.arc(10.8, -10.6, 1.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    if (dizzyStars) {
+      ctx.save();
+      ctx.translate(bunny.x, by - 24);
+      for (let k = 0; k < 3; k++) {
+        const ang = simTime * 6.5 + (k * Math.PI * 2) / 3;
+        const sx = Math.cos(ang) * 10;
+        const sy = Math.sin(ang) * 3.5;
+        ctx.fillStyle = "rgba(253, 224, 71, 0.92)";
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawFlake(f, renderX) {
+    if (f.layer === "near") {
+      const g = ctx.createRadialGradient(renderX, f.y, 0.2, renderX, f.y, f.size);
+      g.addColorStop(0, `rgba(248, 252, 255, ${(f.alpha * 1.1).toFixed(2)})`);
+      g.addColorStop(0.55, `rgba(226, 240, 255, ${(f.alpha * 0.55).toFixed(2)})`);
+      g.addColorStop(1, "rgba(210, 232, 255, 0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(renderX, f.y, f.size, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = `rgba(240, 247, 255, ${f.alpha.toFixed(2)})`;
+      if (f.size >= 2.3) {
+        ctx.beginPath();
+        ctx.arc(renderX, f.y, f.size * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const s = Math.round(f.size * 2) / 2;
+        ctx.fillRect(Math.round(renderX), Math.round(f.y), s, s);
       }
     }
   }
@@ -589,8 +2219,11 @@
       const wx = await inv("get_local_weather");
       if (wx && typeof wx.temp_f === "number") {
         weather = wx;
-        if (active && weather.is_snowing && flakes.length < Math.round(BASE_FLAKES * 1.25)) {
-          initFlakes();
+        if (active) {
+          syncTopBarReadout(true);
+          if (weather.is_snowing && flakes.length < Math.round(BASE_FLAKES * 1.25)) {
+            initFlakes();
+          }
         }
       }
     } catch {
@@ -612,10 +2245,15 @@
     lastFrameTs = ts;
     simTime += dt;
 
-    if (ts - lastScanTs > 240) {
+    if (ts - lastScanTs > 220) {
       scanLedges();
+      syncTopBarReadout(true);
       lastScanTs = ts;
     }
+
+    const ambientDrift = Math.sin(simTime * 0.22) * 0.22;
+    const goalP = mouseX > -9000 ? targetParallaxX : ambientDrift;
+    parallaxX += (goalP - parallaxX) * Math.min(1, dt * 3.2);
 
     const windScale = weather ? Math.min(1.5, Math.max(0.85, weather.wind_mph / 9.0)) : 1.05;
     windX =
@@ -626,71 +2264,145 @@
 
     ctx.clearRect(0, 0, vw, vh);
 
-    drawSkyActivity(dt);
-    drawMoonAndWeather();
+    const barLedge = ledges.find((l) => l.sel === ".transport-bar");
+    const groundClipY = barLedge ? barLedge.top + 2 : vh;
 
-    for (const ledge of ledges) {
-      relaxAndErode(ledge.bins, ledge.maxH, dt, ledge.left, ledge.top);
-      drawDrift(ledge.left, ledge.top, ledge.width, ledge.bins);
-    }
+    // Clip the entire winter scene cleanly above the play-button toolbar so zero snow bleeds through it!
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, vw, groundClipY);
+    ctx.clip();
 
-    if (floorBins) {
-      relaxAndErode(floorBins, 15, dt, 0, vh);
-      drawDrift(0, vh, vw, floorBins);
-    }
+    // 1. Sky backdrop: twinkling stars, shooting stars, traveling moon, drifting winter clouds
+    drawSkyAndClouds(dt);
+    drawTravelingMoon(dt);
 
-    updateAndDrawBunny(dt);
-
+    // 2. Far background snow layer (lands/stops cleanly at the ground line, never crosses toolbar)
     for (let i = 0; i < flakes.length; i++) {
       const f = flakes[i];
+      if (f.layer !== "far") continue;
+      const sway = Math.sin(simTime * f.swayFreq + f.phase) * f.swayAmp;
+      f.x += (windX * 42 * f.depth + sway * 0.4) * dt;
+      f.y += f.vy * dt;
+      if (f.x < -30) f.x = vw + 24;
+      else if (f.x > vw + 30) f.x = -24;
+
+      const renderX = f.x + parallaxX * -14 * f.depth;
+      if (f.y >= groundClipY - 2) {
+        if (barLedge && renderX >= barLedge.left && renderX <= barLedge.right) {
+          const bIdx = Math.min(
+            barLedge.bins.length - 1,
+            Math.max(0, Math.floor(((renderX - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
+          );
+          depositSnow(barLedge.bins, bIdx, 0.35, barLedge.maxH);
+        }
+        flakes[i] = spawnFlake(false);
+        continue;
+      }
+      drawFlake(f, renderX);
+    }
+
+    // 3. Distant snow-capped mountains + 3D twilight hills behind transport bar
+    drawBackgroundSnowField(barLedge);
+
+    // 4. Snow drifts on UI ledges (and deeper ground snowbank above transport bar)
+    for (const ledge of ledges) {
+      const isGround = ledge.sel === ".transport-bar";
+      relaxAndErode(ledge.bins, ledge.maxH, dt, ledge.left, ledge.top, isGround);
+      drawDrift(ledge.left, ledge.top, ledge.width, ledge.bins, ledge.maxH);
+    }
+
+    // Only draw bottom-edge floor drift if there is no transport bar present
+    if (!barLedge && floorBins) {
+      relaxAndErode(floorBins, 22, dt, 0, vh, true);
+      drawDrift(0, vh, vw, floorBins, 22);
+    }
+
+    // 5. Growing, wiggling, breaking icicles + shattering shards
+    updateAndDrawIcicles(dt, barLedge);
+
+    // 6. Snowman & costumed Snow Bunny (hat + scarf) physics on the bottom snowbank
+    updateAndDrawSnowman(dt, barLedge);
+    updateAndDrawBunny(dt, barLedge);
+
+    // 7. Snowy Owl flying in to perch on different spots across the screen
+    updateAndDrawSnowOwl(dt, barLedge);
+
+    // 8. Midground & Foreground bokeh snow — ALL stop and pile up on the ground snowbank above the toolbar
+    for (let i = 0; i < flakes.length; i++) {
+      const f = flakes[i];
+      if (f.layer === "far") continue;
+
       const prevY = f.y;
       const sway = Math.sin(simTime * f.swayFreq + f.phase) * f.swayAmp;
-      f.x += (windX * 48 * f.depth + sway * 0.45) * dt;
+      f.x += (windX * 50 * f.depth + sway * 0.48) * dt;
       f.y += f.vy * dt;
 
-      if (f.x < -24) f.x = vw + 20;
-      else if (f.x > vw + 24) f.x = -20;
+      if (f.x < -36) f.x = vw + 28;
+      else if (f.x > vw + 36) f.x = -28;
+
+      const renderX =
+        f.layer === "near"
+          ? f.x + parallaxX * 26 * (f.depth - 0.8)
+          : f.x + parallaxX * 5 * (f.depth - 0.5);
 
       let landed = false;
-
-      if (f.depth > 0.55) {
+      if (f.layer === "mid") {
         for (let j = 0; j < ledges.length; j++) {
           const l = ledges[j];
-          if (f.x >= l.left && f.x <= l.right) {
+          if (renderX >= l.left && renderX <= l.right) {
             const bIdx = Math.min(
               l.bins.length - 1,
-              Math.max(0, Math.floor(((f.x - l.left) / l.width) * (l.bins.length - 1)))
+              Math.max(0, Math.floor(((renderX - l.left) / l.width) * (l.bins.length - 1)))
             );
             const surfaceY = l.top - l.bins[bIdx];
-            if (prevY <= surfaceY + 4 && f.y >= surfaceY) {
-              depositSnow(l.bins, bIdx, 0.95 + f.size * 0.28, l.maxH);
+            if (prevY <= surfaceY + 5 && f.y >= surfaceY) {
+              const boost = l.sel === ".transport-bar" ? 1.45 : 1.0;
+              depositSnow(l.bins, bIdx, (1.0 + f.size * 0.3) * boost, l.maxH);
               flakes[i] = spawnFlake(false);
               landed = true;
               break;
             }
           }
         }
+      } else if (f.layer === "near" && barLedge) {
+        // Foreground bokeh flakes also land & pile onto the bottom ground snowbank — never crossing the toolbar!
+        const bIdx = Math.min(
+          barLedge.bins.length - 1,
+          Math.max(0, Math.floor(((renderX - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
+        );
+        const surfaceY = barLedge.top - barLedge.bins[bIdx];
+        if (f.y >= surfaceY) {
+          depositSnow(barLedge.bins, bIdx, 1.35 + f.size * 0.25, barLedge.maxH);
+          flakes[i] = spawnFlake(false);
+          landed = true;
+        }
       }
 
       if (landed) continue;
 
-      if (f.y >= vh - 2) {
-        if (floorBins) {
+      if (f.y >= groundClipY - 2) {
+        if (barLedge) {
+          const bIdx = Math.min(
+            barLedge.bins.length - 1,
+            Math.max(0, Math.floor(((renderX - barLedge.left) / Math.max(1, barLedge.width)) * (barLedge.bins.length - 1)))
+          );
+          depositSnow(barLedge.bins, bIdx, 1.15, barLedge.maxH);
+        } else if (floorBins) {
           const bIdx = Math.min(
             floorBins.length - 1,
-            Math.max(0, Math.floor((f.x / Math.max(1, vw)) * (floorBins.length - 1)))
+            Math.max(0, Math.floor((renderX / Math.max(1, vw)) * (floorBins.length - 1)))
           );
-          depositSnow(floorBins, bIdx, 0.7, 15);
+          depositSnow(floorBins, bIdx, 0.9, 22);
         }
         flakes[i] = spawnFlake(false);
         continue;
       }
 
-      ctx.fillStyle = `rgba(240, 247, 255, ${f.alpha.toFixed(2)})`;
-      const s = Math.round(f.size * 2) / 2;
-      ctx.fillRect(Math.round(f.x), Math.round(f.y), s, s);
+      drawFlake(f, renderX);
     }
 
+    // 9. Wind-blown powder puffs (stay above the toolbar ground line)
     for (let i = windParticles.length - 1; i >= 0; i--) {
       const p = windParticles[i];
       p.life -= dt;
@@ -699,13 +2411,19 @@
         continue;
       }
       p.vx += windX * 26 * dt;
-      p.vy += 32 * dt;
+      p.vy += 42 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      const a = Math.max(0, Math.min(0.88, (p.life / p.maxLife) * 0.88));
-      ctx.fillStyle = `rgba(245, 250, 255, ${a.toFixed(2)})`;
+      if (p.y > groundClipY - 1) {
+        windParticles.splice(i, 1);
+        continue;
+      }
+      const a = Math.max(0, Math.min(0.9, (p.life / p.maxLife) * 0.9));
+      ctx.fillStyle = `rgba(246, 251, 255, ${a.toFixed(2)})`;
       ctx.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size);
     }
+
+    ctx.restore();
 
     mouseVx *= 0.82;
   }
@@ -715,9 +2433,11 @@
     if (!ensureCanvas()) return;
     active = true;
     canvas.classList.add("active");
-    if (!flakes.length) initFlakes();
     if (!stars.length) initStars();
+    if (!clouds.length) initClouds();
     scanLedges();
+    if (!flakes.length) initFlakes();
+    syncTopBarReadout(true);
     refreshWeather();
     lastFrameTs = 0;
     rafId = requestAnimationFrame(tick);
@@ -730,7 +2450,14 @@
       rafId = null;
     }
     bunny = null;
+    snowman = null;
+    owl = null;
+    owlPerches = [];
+    rollingBalls = [];
+    fallingIcicles = [];
+    iceShards = [];
     shootingStar = null;
+    syncTopBarReadout(false);
     if (canvas && ctx) {
       ctx.clearRect(0, 0, vw, vh);
       canvas.classList.remove("active");
@@ -760,6 +2487,9 @@
       if (mouseX > -9000) mouseVx = e.clientX - mouseX;
       mouseX = e.clientX;
       mouseY = e.clientY;
+      if (vw > 0) {
+        targetParallaxX = (e.clientX / vw - 0.5) * 2;
+      }
     },
     { passive: true }
   );

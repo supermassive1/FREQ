@@ -4,6 +4,23 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.37] — 2026-12-26
+### Zero-Quota Music Graph Discovery, Playlist Editing, Minimalist Now Playing & 3D Living Winter Snow
+* **Zero-Quota Music Graph Discovery Engine (MusicBrainz + ListenBrainz + Deezer):**
+  * Whenever you play an artist, FREQ automatically builds a multi-source **Artist Scene Graph** combining **MusicBrainz** (exact sub-genres, band memberships, side projects & collaborators), **ListenBrainz** (real listener co-occurrence), and **Deezer** (related scene peers), then verifies every discovered artist resolves to real playable YouTube tracks and community playlists using **0 YouTube Data API daily search quota** (cached locally for 7 days).
+  * **Quick Picks**, **Discovered for You**, **Mixed for You**, **Similar To**, **Community Playlists for You**, and **Vibe Radio** now dynamically adapt to the affiliated & listener-matched peers of the artist you're listening to—improving on YouTube Music's repetitive recommendations without ever burning daily API limits.
+* **Right-Click Sidebar Playlist Rename:**
+  * Right-click any playlist in the left sidebar to open a clean context menu and rename it on the spot—synced directly to your connected YouTube Music account and updated immediately across the sidebar and active playlist header.
+* **Create a New Playlist from Thumbs-Up:**
+  * Clicking the **Thumbs Up** button on the currently playing track now lets you name and create a brand-new YouTube playlist right inside the popup (with Private, Unlisted, or Public privacy) and immediately saves and likes the song into it.
+* **Minimalist Now Playing Controls:**
+  * Refined the **Like**, **Dislike**, **Playlist**, and **Similar Mix** controls in the Now Playing view into a sleek, compact action strip with crisp line icons, subtle hairline dividers, and active liked-state styling.
+* **3D Living "Winter Snow ❄" Upgrade:**
+  * **Snowman & Winter-Bundled Bunny Physics:** A cartoon snowman stands on a deeper, cursor-sculptable snowbank resting cleanly above the bottom playback toolbar (so snow piles up without falling over the play controls). The hopping snow bunny—now wearing a knit winter beanie with both ears poking through and a matching scarf—either leaps over the snowman's top hat, trips and tumbles dizzy in the snow, or knocks the snowman over so its snowballs detach and roll away before rebuilding.
+  * **Snowy Owl Visitor:** A snowy owl periodically glides in across the winter sky, flares its wings, and lands on different perches across the screen (starting atop the **FREQ** logo in the top-left, then visiting the search bar, album cards, account badge, and snowbank), blinking and tilting its head before taking flight again.
+  * **Snow-Capped Mountains, Traveling Moon & Top-Bar Sky Readout:** Added subtle snow-capped alpine peaks behind the layered snow ridges, a moon that smoothly travels along a moonrise-to-moonset arc across the sky, and moved the **Moon Phase & Local Temperature** readout right beside the search bar so it stays clearly visible on every screen.
+  * **3D Parallax Snowfield, Stars, Clouds & Breaking Icicles:** Multi-depth parallax snow layers, twinkling stars, snow-shedding drifting clouds, and crystalline icicles that grow downward from the search bar and album artwork, wiggle loose, fall, and shatter into ice shards on impact.
+
 ## [v0.4.36] — 2026-12-26
 ### Precision Lyrics Resync & Vibe-Locked Smart Radio
 * **Precision Lyrics Sync & "Resync Lyrics" Button:**

@@ -335,7 +335,7 @@
       const isAct = state.selected_playlist_id === pl.id;
       const isFresh = newlyCreatedPlaylistIds.has(pl.id);
       html += `
-        <button class="pl-row ${isAct ? "active" : ""} ${isFresh ? "pl-new-glow" : ""}" data-pl-id="${esc(pl.id)}" data-pl-title="${esc(pl.title)}">
+        <button class="pl-row ${isAct ? "active" : ""} ${isFresh ? "pl-new-glow" : ""}" data-pl-id="${esc(pl.id)}" data-pl-title="${esc(pl.title)}" title="Right-click to rename">
           <div class="pl-title">${esc(pl.title)}</div>
           <div class="pl-sub">Playlist • ${pl.item_count} items</div>
         </button>
@@ -357,6 +357,7 @@
     });
     plWrap.querySelectorAll("[data-pl-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        hidePlaylistContextMenu();
         if (newlyCreatedPlaylistIds.has(btn.dataset.plId)) {
           newlyCreatedPlaylistIds.delete(btn.dataset.plId);
         }
@@ -366,6 +367,11 @@
         });
         activeTab = "library";
         renderAll();
+      });
+      btn.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openPlaylistContextMenu(e.clientX, e.clientY, btn.dataset.plId, btn.dataset.plTitle);
       });
     });
   }
@@ -622,10 +628,10 @@
       `;
     }
 
-    for (const grp of h.recent_artist_shelves) {
+    for (const grp of (h.recent_artist_shelves || [])) {
       html += renderDynShelf(grp.kicker, grp.heading, grp.items, grp.circular);
     }
-    for (const grp of h.similar_to_shelves) {
+    for (const grp of (h.similar_to_shelves || [])) {
       html += renderDynShelf(grp.kicker, grp.heading, grp.items, true);
     }
     html += renderDynShelf("ROTATION & STAPLES", "Daily Discover & All Time Essentials", h.daily_and_essentials, false);
@@ -835,14 +841,50 @@
           </div>
           <h2 class="np-track-title">${esc(t?.title || "No Track Selected")}</h2>
           <p class="np-track-sub">${esc(t ? formatTrackSub(t) : "")}</p>
-          ${t ? `
-            <div class="np-actions-grid">
-              <button class="btn-secondary np-action-btn" id="np-like">👍 Like</button>
-              <button class="btn-secondary np-action-btn" id="np-dislike">👎 Dislike</button>
-              <button class="btn-secondary np-action-btn" id="np-add-pl">+ Add to Playlist</button>
-              <button class="btn-secondary np-action-btn" id="np-similar">✨ Similar Mix</button>
+          ${t ? (() => {
+            const isLiked = !!(vid && state.liked_tracks && state.liked_tracks.some((x) => x.video_id === vid));
+            return `
+            <div class="np-actions-bar" role="group" aria-label="Track actions">
+              <div class="np-rate-group">
+                <button class="np-mini-btn ${isLiked ? "is-active" : ""}" id="np-like" title="Like track">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="${isLiked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M7 10v12"></path>
+                    <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"></path>
+                  </svg>
+                  <span>Like</span>
+                </button>
+                <span class="np-divider" aria-hidden="true"></span>
+                <button class="np-mini-btn" id="np-dislike" title="Dislike track">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M17 14V2"></path>
+                    <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"></path>
+                  </svg>
+                  <span>Dislike</span>
+                </button>
+              </div>
+              <button class="np-mini-btn np-chip-btn" id="np-add-pl" title="Save to or create a playlist">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11 12H3"></path>
+                  <path d="M16 6H3"></path>
+                  <path d="M16 18H3"></path>
+                  <path d="M18 9v6"></path>
+                  <path d="M21 12h-6"></path>
+                </svg>
+                <span>Playlist</span>
+              </button>
+              <button class="np-mini-btn np-chip-btn" id="np-similar" title="Play similar mix">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"></path>
+                  <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"></path>
+                  <circle cx="12" cy="12" r="2"></circle>
+                  <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"></path>
+                  <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"></path>
+                </svg>
+                <span>Similar Mix</span>
+              </button>
             </div>
-          ` : ""}
+          `;
+          })() : ""}
         </div>
         <div class="panel-box np-queue-card">
           <div class="np-queue-header">
@@ -904,7 +946,7 @@
     $("btn-np-stage")?.addEventListener("click", () => openLyricsStage());
     $("np-like")?.addEventListener("click", () => invoke("rate_current_track", { rating: "like" }));
     $("np-dislike")?.addEventListener("click", () => invoke("rate_current_track", { rating: "dislike" }));
-    $("np-add-pl")?.addEventListener("click", () => openAddPlaylistModal());
+    $("np-add-pl")?.addEventListener("click", () => openPlaylistModal());
     $("np-similar")?.addEventListener("click", () => {
       if (t) {
         const artist = cleanArtist(t.artist) || t.title;
@@ -1946,15 +1988,144 @@
     };
   }
 
+  function hidePlaylistContextMenu() {
+    const menu = $("playlist-context-menu");
+    if (menu) menu.classList.add("hidden");
+  }
+
+  function openPlaylistContextMenu(clientX, clientY, playlistId, playlistTitle) {
+    const menu = $("playlist-context-menu");
+    if (!menu) return;
+    menu.innerHTML = `
+      <div class="ctx-menu-header">${esc(playlistTitle)}</div>
+      <button type="button" class="ctx-menu-item" id="ctx-pl-rename">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        <span>Rename Playlist</span>
+      </button>
+      <button type="button" class="ctx-menu-item" id="ctx-pl-play">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+        <span>Play Playlist</span>
+      </button>
+    `;
+    menu.classList.remove("hidden");
+    const menuW = 200;
+    const menuH = 112;
+    const x = Math.min(window.innerWidth - menuW - 10, Math.max(8, clientX));
+    const y = Math.min(window.innerHeight - menuH - 10, Math.max(8, clientY));
+    menu.style.left = `${x}px`;
+    menu.style.top = `${y}px`;
+
+    $("ctx-pl-rename").onclick = () => {
+      hidePlaylistContextMenu();
+      openRenamePlaylistModal(playlistId, playlistTitle);
+    };
+    $("ctx-pl-play").onclick = () => {
+      hidePlaylistContextMenu();
+      invoke("load_playlist_tracks", { playlistId, playlistTitle });
+      activeTab = "library";
+      renderAll();
+    };
+  }
+
+  function openRenamePlaylistModal(playlistId, currentTitle) {
+    const card = $("modal-card");
+    card.style.maxWidth = "440px";
+    card.innerHTML = `
+      <div class="modal-header" style="margin-bottom:10px">
+        <h2 style="font-size:18px;margin:0">Rename Playlist</h2>
+        <button class="icon-btn" id="m-ren-x" aria-label="Close">✕</button>
+      </div>
+      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">Update this playlist's name directly on your connected YouTube Music account.</p>
+      <div class="imp-field" style="margin-bottom:14px">
+        <label for="m-ren-input">Playlist Name</label>
+        <input id="m-ren-input" class="imp-input" type="text" value="${esc(currentTitle)}" maxlength="150" placeholder="Enter playlist name..." />
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button id="m-ren-cancel" class="btn-secondary">Cancel</button>
+        <button id="m-ren-save" class="btn-primary">Save Name</button>
+      </div>
+    `;
+    $("modal-backdrop").classList.remove("hidden");
+    const input = $("m-ren-input");
+    setTimeout(() => {
+      input?.focus();
+      input?.select();
+    }, 30);
+
+    const closeModal = () => {
+      card.style.maxWidth = "";
+      $("modal-backdrop").classList.add("hidden");
+    };
+    const submitRename = async () => {
+      const nextName = (input?.value || "").trim();
+      if (!nextName) {
+        showToast("Playlist name cannot be empty.", true);
+        input?.focus();
+        return;
+      }
+      if (nextName === currentTitle.trim()) {
+        closeModal();
+        return;
+      }
+      const btn = $("m-ren-save");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Saving...";
+      }
+      try {
+        await invoke("rename_playlist", { playlistId, newTitle: nextName });
+        closeModal();
+      } catch (err) {
+        showToast(String(err), true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Save Name";
+        }
+      }
+    };
+
+    $("m-ren-x").onclick = closeModal;
+    $("m-ren-cancel").onclick = closeModal;
+    $("m-ren-save").onclick = submitRename;
+    input?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitRename();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeModal();
+      }
+    });
+  }
+
   function openPlaylistModal() {
     const t = currentTrack();
     if (!t) return;
     const card = $("modal-card");
+    card.style.maxWidth = "500px";
     card.innerHTML = `
-      <h2 style="font-size:18px;margin-bottom:4px">Add to YouTube Music Playlist</h2>
-      <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">${esc(t.artist)} — ${esc(t.title)}</p>
+      <div class="modal-header" style="margin-bottom:4px">
+        <h2 style="font-size:18px;margin:0">Save to YouTube Music</h2>
+        <button class="icon-btn" id="m-pl-x" aria-label="Close">✕</button>
+      </div>
+      <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px">${esc(cleanArtist(t.artist))} — ${esc(t.title)}</p>
       <button id="m-like-only" class="btn-primary" style="width:100%;margin-bottom:12px">Like Song Only (Liked Music)</button>
-      <div style="max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
+
+      <div class="pl-create-box">
+        <div class="pl-create-label">+ Create New Playlist</div>
+        <div class="pl-create-row">
+          <input id="m-new-pl-name" class="imp-input" type="text" maxlength="150" placeholder="Name your new playlist..." />
+          <select id="m-new-pl-privacy" class="imp-select" style="width:104px;flex-shrink:0" aria-label="Playlist visibility">
+            <option value="private" selected>Private</option>
+            <option value="unlisted">Unlisted</option>
+            <option value="public">Public</option>
+          </select>
+        </div>
+        <button id="m-new-pl-btn" class="btn-secondary" style="width:100%;margin-top:8px">Create Playlist &amp; Add Song</button>
+      </div>
+
+      <div class="pl-existing-label">Or add to an existing playlist</div>
+      <div style="max-height:200px;overflow-y:auto;display:flex;flex-direction:column;gap:6px">
         ${state.playlists.map((pl) => `
           <button class="btn-secondary" style="text-align:left;width:100%" data-add-pl="${esc(pl.id)}" data-add-title="${esc(pl.title)}">
             ${esc(pl.title)} (${pl.item_count} tracks)
@@ -1966,17 +2137,62 @@
       </div>
     `;
     $("modal-backdrop").classList.remove("hidden");
-    $("m-like-only").onclick = () => {
-      invoke("rate_current_track", { rating: "like" });
+
+    const closeModal = () => {
+      card.style.maxWidth = "";
       $("modal-backdrop").classList.add("hidden");
     };
+
+    $("m-like-only").onclick = () => {
+      invoke("rate_current_track", { rating: "like" });
+      closeModal();
+    };
+
+    const newPlInput = $("m-new-pl-name");
+    const submitNewPlaylist = async () => {
+      const title = (newPlInput?.value || "").trim();
+      if (!title) {
+        showToast("Enter a name for your new playlist.", true);
+        newPlInput?.focus();
+        return;
+      }
+      const privacy = $("m-new-pl-privacy")?.value || "private";
+      const btn = $("m-new-pl-btn");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Creating...";
+      }
+      try {
+        await invoke("create_playlist_with_current_track", {
+          playlistTitle: title,
+          privacy
+        });
+        closeModal();
+      } catch (err) {
+        showToast(String(err), true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Create Playlist & Add Song";
+        }
+      }
+    };
+
+    $("m-new-pl-btn").onclick = submitNewPlaylist;
+    newPlInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        submitNewPlaylist();
+      }
+    });
+
     card.querySelectorAll("[data-add-pl]").forEach((btn) => {
       btn.onclick = () => {
         invoke("add_current_to_playlist", { playlistId: btn.dataset.addPl, playlistTitle: btn.dataset.addTitle });
-        $("modal-backdrop").classList.add("hidden");
+        closeModal();
       };
     });
-    $("m-pl-close").onclick = () => $("modal-backdrop").classList.add("hidden");
+    $("m-pl-x").onclick = closeModal;
+    $("m-pl-close").onclick = closeModal;
   }
 
   function renderMain() {
@@ -2237,13 +2453,22 @@
     $("stage-btn-history").onclick = () => { stageDrawer = stageDrawer === "history" ? null : "history"; renderStageDrawers(); };
     $("stage-btn-upnext").onclick = () => { stageDrawer = stageDrawer === "upnext" ? null : "upnext"; renderStageDrawers(); };
 
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#playlist-context-menu")) {
+        hidePlaylistContextMenu();
+      }
+    });
+    window.addEventListener("blur", hidePlaylistContextMenu);
+    window.addEventListener("resize", hidePlaylistContextMenu);
+
     // Keyboard accessibility
     window.addEventListener("keydown", (e) => {
-      if (e.target.tagName === "INPUT") return;
+      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
       if (e.code === "Space") { e.preventDefault(); invoke("toggle_play_pause"); }
       else if (e.key === "m" || e.key === "M") { e.preventDefault(); invoke("toggle_mute"); }
       else if (e.key === "/") { e.preventDefault(); $("search-input").focus(); }
       else if (e.key === "Escape") {
+        hidePlaylistContextMenu();
         if (!$("modal-backdrop").classList.contains("hidden")) $("modal-backdrop").classList.add("hidden");
         else if (stageOpen) closeLyricsStage();
       }
@@ -2254,6 +2479,12 @@
       await listen("state-updated", (ev) => {
         state = ev.payload;
         renderAll();
+      });
+      await listen("playlist-created", (ev) => {
+        if (ev.payload?.id) {
+          newlyCreatedPlaylistIds.add(ev.payload.id);
+          renderTopAndSidebar();
+        }
       });
       await listen("playback-tick", (ev) => {
         if (!state) return;

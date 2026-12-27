@@ -158,6 +158,26 @@ pub struct CachedBuffet {
     pub discovered_tracks: Vec<TrackItem>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CachedArtistGraph {
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub mbid: String,
+    #[serde(default)]
+    pub genres: Vec<String>,
+    #[serde(default)]
+    pub related_artists: Vec<String>,
+    #[serde(default)]
+    pub affiliated_artists: Vec<String>,
+    #[serde(default)]
+    pub youtube_verified_tracks: Vec<TrackItem>,
+    #[serde(default)]
+    pub community_playlists: Vec<CachedCommunityPlaylist>,
+    #[serde(default)]
+    pub updated_at: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingPlaylistTrack {
     pub artist: String,
@@ -232,6 +252,8 @@ pub struct FreqProfileStore {
     pub playlist_import_onboarding_done: bool,
     #[serde(default)]
     pub pending_import_batches: Vec<PendingPlaylistBatch>,
+    #[serde(default)]
+    pub artist_graphs: HashMap<String, CachedArtistGraph>,
 }
 
 impl Default for FreqProfileStore {
@@ -267,6 +289,7 @@ impl Default for FreqProfileStore {
             last_seen_version: String::new(),
             playlist_import_onboarding_done: false,
             pending_import_batches: Vec::new(),
+            artist_graphs: HashMap::new(),
         }
     }
 }

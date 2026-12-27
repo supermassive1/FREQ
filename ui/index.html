@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FREQ v0.4.36</title>
+  <title>FREQ v0.4.37</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-theme="Ambient">
@@ -30,11 +30,11 @@
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M6.5 4h11v3.2h-7.4v4h6.2v3.1h-6.2V20H6.5V4z"/></svg>
           </span>
           <span class="brand-name">FREQ</span>
-          <span class="brand-ver" id="app-version">v0.4.36</span>
+          <span class="brand-ver" id="app-version">v0.4.37</span>
         </div>
       </div>
 
-      <!-- CENTERED SEARCH BAR -->
+      <!-- CENTERED SEARCH BAR + WINTER SKY READOUT -->
       <div class="top-center">
         <div class="search-wrap">
           <form id="search-form" class="search-pill" role="search">
@@ -45,6 +45,13 @@
             <input id="search-input" type="search" placeholder="Search songs, albums, artists, podcasts..." aria-label="Search songs, albums, artists, podcasts" autocomplete="off" />
           </form>
           <div id="search-dropdown" class="search-dropdown hidden" role="listbox" aria-label="Search results"></div>
+        </div>
+        <div id="winter-sky-readout" class="winter-sky-readout hidden" aria-label="Local weather and moon phase">
+          <span class="ws-moon-icon" id="ws-moon-icon" aria-hidden="true"></span>
+          <div class="ws-sky-text">
+            <span class="ws-sky-primary" id="ws-sky-primary"></span>
+            <span class="ws-sky-secondary" id="ws-sky-secondary"></span>
+          </div>
         </div>
       </div>
 
@@ -221,7 +228,7 @@
             <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M6.5 4h11v3.2h-7.4v4h6.2v3.1h-6.2V20H6.5V4z"/></svg>
           </span>
           <span class="launcher-title">FREQ</span>
-          <span class="launcher-ver" id="launcher-version">v0.4.36</span>
+          <span class="launcher-ver" id="launcher-version">v0.4.37</span>
         </div>
         <p class="launcher-sub">Select your streaming platform to begin listening</p>
       </div>
@@ -263,6 +270,9 @@
       </div>
     </div>
   </div>
+
+  <!-- PLAYLIST CONTEXT MENU -->
+  <div id="playlist-context-menu" class="ctx-menu hidden" role="menu" aria-label="Playlist actions"></div>
 
   <!-- TOAST -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

@@ -1,5 +1,6 @@
-use crate::storage::{TrackItem, YouTubeAuthState};
+use crate::storage::{CachedArtistGraph, CachedCommunityPlaylist, TrackItem, YouTubeAuthState};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -440,6 +441,58 @@ pub fn create_youtube_playlist(
         .map(|s| s.to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "YouTube did not return a playlist ID.".to_string())
+}
+
+pub fn rename_youtube_playlist(
+    access_token: &str,
+    playlist_id: &str,
+    new_title: &str,
+) -> Result<String, String> {
+    let pid = playlist_id.trim();
+    let clean_title = new_title.trim();
+    if pid.is_empty() {
+        return Err("Missing playlist ID.".to_string());
+    }
+    if clean_title.is_empty() {
+        return Err("Playlist name cannot be empty.".to_string());
+    }
+
+    let agent = http_agent();
+    let mut existing_desc = String::new();
+    let get_url = format!(
+        "https://www.googleapis.com/youtube/v3/playlists?part=snippet&id={}",
+        urlencoding::encode(pid)
+    );
+    if let Ok(resp) = agent
+        .get(&get_url)
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .call()
+    {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(d) = val
+                .pointer("/items/0/snippet/description")
+                .and_then(|v| v.as_str())
+            {
+                existing_desc = d.to_string();
+            }
+        }
+    }
+
+    let payload = serde_json::json!({
+        "id": pid,
+        "snippet": {
+            "title": clean_title,
+            "description": existing_desc
+        }
+    });
+
+    agent
+        .put("https://www.googleapis.com/youtube/v3/playlists?part=snippet")
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .send_json(payload)
+        .map_err(|e| format_ureq_err("YouTube rename playlist failed", e))?;
+
+    Ok(clean_title.to_string())
 }
 
 pub fn add_video_to_youtube_playlist(
@@ -1134,7 +1187,7 @@ fn wmo_code_to_condition(code: i64) -> (&'static str, bool) {
 pub fn fetch_local_weather() -> Result<LocalWeather, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(8))
-        .user_agent("FREQ-Desktop/0.4.35")
+        .user_agent(&format!("FREQ-Desktop/{}", env!("CARGO_PKG_VERSION")))
         .build();
 
     let (city, lat, lon) = match agent
@@ -1801,3 +1854,492 @@ pub fn fetch_video_comments_with_fallback(
         },
     }
 }
+
+fn title_case_genre(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    trimmed
+        .split_whitespace()
+        .map(|word| {
+            word.split('-')
+                .map(|part| {
+                    let mut chars = part.chars();
+                    match chars.next() {
+                        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str().to_lowercase()),
+                        None => String::new(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("-")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn is_valid_genre_tag(tag: &str) -> bool {
+    let low = tag.trim().to_lowercase();
+    if low.len() < 3 || low.len() > 28 {
+        return false;
+    }
+    let blocked = [
+        "seen live",
+        "favorites",
+        "favourite",
+        "american",
+        "british",
+        "english",
+        "canadian",
+        "german",
+        "swedish",
+        "australian",
+        "japanese",
+        "male vocalists",
+        "female vocalists",
+        "band",
+        "music",
+        "youtube music",
+        "unknown",
+        "all",
+    ];
+    !blocked.iter().any(|b| low == *b)
+}
+
+fn fetch_musicbrainz_artist_meta(
+    agent: &ureq::Agent,
+    clean_artist: &str,
+) -> (String, Vec<String>, Vec<String>) {
+    let query = format!("artist:\"{}\"", clean_artist.replace('"', ""));
+    let search_url = format!(
+        "https://musicbrainz.org/ws/2/artist/?query={}&fmt=json&limit=1",
+        urlencoding::encode(&query)
+    );
+
+    let mut mbid = String::new();
+    let mut genres: Vec<String> = Vec::new();
+    let mut genre_seen: HashSet<String> = HashSet::new();
+    let mut affiliated: Vec<String> = Vec::new();
+    let mut aff_seen: HashSet<String> = HashSet::new();
+    let seed_low = clean_artist.to_lowercase();
+
+    let push_genre = |raw: &str, out: &mut Vec<String>, seen: &mut HashSet<String>| {
+        if !is_valid_genre_tag(raw) {
+            return;
+        }
+        let formatted = title_case_genre(raw);
+        let key = formatted.to_lowercase();
+        if !key.is_empty() && seen.insert(key) {
+            out.push(formatted);
+        }
+    };
+
+    if let Ok(resp) = agent.get(&search_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(first) = val.pointer("/artists/0") {
+                if let Some(id) = first.get("id").and_then(|v| v.as_str()) {
+                    mbid = id.trim().to_string();
+                }
+                if let Some(tags) = first.get("tags").and_then(|v| v.as_array()) {
+                    let mut scored: Vec<(i64, String)> = tags
+                        .iter()
+                        .filter_map(|t| {
+                            let name = t.get("name").and_then(|v| v.as_str())?.trim().to_string();
+                            let count = t.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+                            Some((count, name))
+                        })
+                        .collect();
+                    scored.sort_by(|a, b| b.0.cmp(&a.0));
+                    for (_, name) in scored.into_iter().take(6) {
+                        push_genre(&name, &mut genres, &mut genre_seen);
+                    }
+                }
+            }
+        }
+    }
+
+    if !mbid.is_empty() {
+        // Respect MusicBrainz 1 req/sec public API rate limit before second call
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let rel_url = format!(
+            "https://musicbrainz.org/ws/2/artist/{}?inc=artist-rels+tags+genres&fmt=json",
+            urlencoding::encode(&mbid)
+        );
+        if let Ok(resp) = agent.get(&rel_url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                for key in ["/genres", "/tags"] {
+                    if let Some(arr) = val.pointer(key).and_then(|v| v.as_array()) {
+                        let mut scored: Vec<(i64, String)> = arr
+                            .iter()
+                            .filter_map(|t| {
+                                let name = t.get("name").and_then(|v| v.as_str())?.trim().to_string();
+                                let count = t.get("count").and_then(|v| v.as_i64()).unwrap_or(0);
+                                Some((count, name))
+                            })
+                            .collect();
+                        scored.sort_by(|a, b| b.0.cmp(&a.0));
+                        for (_, name) in scored.into_iter().take(8) {
+                            push_genre(&name, &mut genres, &mut genre_seen);
+                        }
+                    }
+                }
+
+                if let Some(rels) = val.get("relations").and_then(|v| v.as_array()) {
+                    for rel in rels {
+                        let target_type = rel
+                            .get("target-type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if target_type != "artist" {
+                            continue;
+                        }
+                        let rel_type = rel
+                            .get("type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_lowercase();
+                        // Prioritize real musical affiliations: collaborations, member-of bands, side projects
+                        let is_musical = rel_type.contains("member")
+                            || rel_type.contains("collab")
+                            || rel_type.contains("subgroup")
+                            || rel_type.contains("supporting")
+                            || rel_type.contains("founder")
+                            || rel_type.contains("tribute");
+                        if !is_musical {
+                            continue;
+                        }
+                        if let Some(name) = rel
+                            .pointer("/artist/name")
+                            .and_then(|v| v.as_str())
+                            .map(clean_artist_name)
+                        {
+                            let low = name.to_lowercase();
+                            if !low.is_empty()
+                                && low != seed_low
+                                && !low.contains("various artists")
+                                && aff_seen.insert(low)
+                            {
+                                affiliated.push(name);
+                                if affiliated.len() >= 10 {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    genres.truncate(6);
+    (mbid, genres, affiliated)
+}
+
+fn fetch_listenbrainz_similar_artists(agent: &ureq::Agent, mbid: &str) -> Vec<String> {
+    if mbid.trim().is_empty() {
+        return Vec::new();
+    }
+    let url = format!(
+        "https://labs.api.listenbrainz.org/similar-artists/json?artist_mbids={}&algorithm=session_based_days_7500_session_300_contribution_5_threshold_10_limit_100_filter_True_skip_30",
+        urlencoding::encode(mbid.trim())
+    );
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    if let Ok(resp) = agent.get(&url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.as_array() {
+                for item in arr {
+                    if let Some(name) = item
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(clean_artist_name)
+                    {
+                        let low = name.to_lowercase();
+                        if !low.is_empty() && seen.insert(low) {
+                            out.push(name);
+                            if out.len() >= 14 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn fetch_deezer_related_artists(agent: &ureq::Agent, clean_artist: &str) -> Vec<String> {
+    let search_url = format!(
+        "https://api.deezer.com/search/artist?q={}&limit=1",
+        urlencoding::encode(clean_artist)
+    );
+    let mut deezer_id: Option<u64> = None;
+    if let Ok(resp) = agent.get(&search_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            deezer_id = val.pointer("/data/0/id").and_then(|v| v.as_u64());
+        }
+    }
+    let Some(id) = deezer_id else {
+        return Vec::new();
+    };
+    let rel_url = format!("https://api.deezer.com/artist/{id}/related?limit=14");
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let seed_low = clean_artist.to_lowercase();
+    if let Ok(resp) = agent.get(&rel_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let Some(name) = item
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .map(clean_artist_name)
+                    {
+                        let low = name.to_lowercase();
+                        if !low.is_empty() && low != seed_low && seen.insert(low) {
+                            out.push(name);
+                            if out.len() >= 14 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn track_matches_artist_name(tr: &TrackItem, target_artist: &str) -> bool {
+    let target_low = target_artist.trim().to_lowercase();
+    if target_low.is_empty() {
+        return false;
+    }
+    let combined = format!("{} {}", tr.artist.to_lowercase(), tr.title.to_lowercase());
+    if combined.contains(&target_low) {
+        return true;
+    }
+    let tokens: Vec<&str> = target_low
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 3 && !matches!(*w, "the" | "and" | "for" | "with" | "feat"))
+        .collect();
+    if tokens.is_empty() {
+        return false;
+    }
+    let hits = tokens.iter().filter(|tok| combined.contains(**tok)).count();
+    if tokens.len() == 1 {
+        hits == 1
+    } else {
+        hits >= tokens.len().min(2)
+    }
+}
+
+/// Resolves real scene peers, band affiliations, and sub-genres from MusicBrainz,
+/// ListenBrainz collaborative listener graphs, and Deezer's related-artists graph,
+/// then verifies playable tracks & community playlists on YouTube with ZERO YouTube Data API quota.
+pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
+    let clean_seed = clean_artist_name(seed_artist);
+    if clean_seed.is_empty() || clean_seed.eq_ignore_ascii_case("YouTube Music") {
+        return CachedArtistGraph::default();
+    }
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(7))
+        .user_agent(&format!(
+            "FREQ-Desktop/{} (https://github.com/supermassive1/FREQ)",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .build();
+
+    let (mbid, genres, affiliated) = fetch_musicbrainz_artist_meta(&agent, &clean_seed);
+    let lb_similar = fetch_listenbrainz_similar_artists(&agent, &mbid);
+    let dz_related = fetch_deezer_related_artists(&agent, &clean_seed);
+
+    let seed_low = clean_seed.to_lowercase();
+    let mut score_map: HashMap<String, (String, i32, bool)> = HashMap::new();
+
+    {
+        let mut add_candidate = |name: &str, points: i32, is_affiliated: bool| {
+            let clean = clean_artist_name(name);
+            let low = clean.to_lowercase();
+            if low.is_empty() || low == seed_low || low.contains("various artists") {
+                return;
+            }
+            let entry = score_map
+                .entry(low)
+                .or_insert_with(|| (clean, 0, is_affiliated));
+            entry.1 += points;
+            if is_affiliated {
+                entry.2 = true;
+            }
+        };
+
+        // Multi-source consensus weighting: artists appearing in 2+ graphs rise to the top
+        for (idx, a) in dz_related.iter().enumerate() {
+            add_candidate(a, 18 - (idx as i32).min(12), false);
+        }
+        for (idx, a) in lb_similar.iter().enumerate() {
+            add_candidate(a, 20 - (idx as i32).min(12), false);
+        }
+        for (idx, a) in affiliated.iter().enumerate() {
+            add_candidate(a, 16 - (idx as i32).min(10), true);
+        }
+    }
+
+    let mut ranked: Vec<(String, i32, bool)> = score_map.into_values().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1));
+
+    let primary_genre = genres.first().cloned().unwrap_or_default();
+
+    // Verify top peer & affiliated artists exist as real playable tracks on YouTube
+    // using ZERO YouTube Data API search quota (public YouTube search parser only).
+    let mut verified_tracks: Vec<TrackItem> = Vec::new();
+    let mut seen_vids: HashSet<String> = HashSet::new();
+    let mut verified_peers: Vec<String> = Vec::new();
+    let mut unverified_peers: Vec<String> = Vec::new();
+
+    for (peer_name, _score, is_aff) in ranked.iter().take(12) {
+        if verified_peers.len() < 5 && verified_tracks.len() < 10 {
+            let query = format!("{peer_name} official audio");
+            let found = search_tracks_zero_quota(&query, 5);
+            let mut matched_for_peer = 0usize;
+            for mut tr in found {
+                let vid = tr.video_id.trim().to_string();
+                if vid.len() != 11 || !track_matches_artist_name(&tr, peer_name) {
+                    continue;
+                }
+                if tr.duration_sec > 720 || (tr.duration_sec > 0 && tr.duration_sec < 45) {
+                    continue;
+                }
+                if !seen_vids.insert(vid) {
+                    continue;
+                }
+                tr.album = if *is_aff {
+                    format!("Affiliated with {clean_seed}")
+                } else {
+                    format!("Similar to {clean_seed}")
+                };
+                if !primary_genre.is_empty() {
+                    tr.genre = primary_genre.clone();
+                }
+                verified_tracks.push(tr);
+                matched_for_peer += 1;
+                if matched_for_peer >= 2 || verified_tracks.len() >= 10 {
+                    break;
+                }
+            }
+            if matched_for_peer > 0 {
+                verified_peers.push(peer_name.clone());
+            } else {
+                unverified_peers.push(peer_name.clone());
+            }
+        } else {
+            unverified_peers.push(peer_name.clone());
+        }
+    }
+
+    let mut related_artists = verified_peers.clone();
+    for p in unverified_peers {
+        if related_artists.len() >= 12 {
+            break;
+        }
+        related_artists.push(p);
+    }
+
+    // Zero-quota YouTube community playlist discovery seeded by verified peer artists + genre
+    let mut community_playlists: Vec<CachedCommunityPlaylist> = Vec::new();
+    let mut seen_pl: HashSet<String> = HashSet::new();
+    let pl_query = if let Some(top_peer) = related_artists.first() {
+        if !primary_genre.is_empty() {
+            format!("{clean_seed} {top_peer} {primary_genre} playlist mix")
+        } else {
+            format!("{clean_seed} {top_peer} playlist mix")
+        }
+    } else if !primary_genre.is_empty() {
+        format!("{clean_seed} {primary_genre} playlist mix")
+    } else {
+        format!("{clean_seed} similar artists playlist mix")
+    };
+
+    if let Ok(res) = search_music_ranked_zero_quota(&pl_query) {
+        for pl in res.playlists.into_iter().take(4) {
+            if !pl.playlist_id.trim().is_empty() && seen_pl.insert(pl.playlist_id.clone()) {
+                community_playlists.push(CachedCommunityPlaylist {
+                    id: pl.playlist_id,
+                    title: pl.title,
+                    channel: pl.channel,
+                    thumbnail_url: pl.thumbnail_url,
+                    seed_label: if let Some(peer) = related_artists.first() {
+                        format!("{clean_seed} • {peer}")
+                    } else {
+                        clean_seed.clone()
+                    },
+                });
+            }
+        }
+    }
+
+    CachedArtistGraph {
+        artist: clean_seed,
+        mbid,
+        genres,
+        related_artists,
+        affiliated_artists: affiliated,
+        youtube_verified_tracks: verified_tracks,
+        community_playlists,
+        updated_at: now_unix_secs(),
+    }
+}
+
+pub fn fetch_vibe_radio_tracks_with_peers(
+    artist: &str,
+    title: &str,
+    mood_context: &str,
+    peer_artists: &[String],
+    exclude_ids: &HashSet<String>,
+    max_items: usize,
+) -> Vec<TrackItem> {
+    let mut out: Vec<TrackItem> = Vec::new();
+    let mut seen: HashSet<String> = exclude_ids.clone();
+    let clean_seed = clean_artist_name(artist);
+
+    // First pull verified tracks directly from real graph peer artists (zero YouTube API quota!)
+    for peer in peer_artists.iter().take(4) {
+        if out.len() >= max_items {
+            break;
+        }
+        let found = search_tracks_zero_quota(&format!("{peer} official audio"), 3);
+        for mut tr in found {
+            let vid = tr.video_id.trim().to_string();
+            if vid.len() != 11 || !seen.insert(vid) {
+                continue;
+            }
+            if tr.duration_sec > 900 {
+                continue;
+            }
+            tr.album = if !clean_seed.is_empty() {
+                format!("Scene Radio • {clean_seed}")
+            } else {
+                "Scene Radio".to_string()
+            };
+            out.push(tr);
+            if out.len() >= max_items {
+                break;
+            }
+        }
+    }
+
+    if out.len() < max_items {
+        let extra = fetch_vibe_radio_tracks(
+            artist,
+            title,
+            mood_context,
+            &seen,
+            max_items.saturating_sub(out.len()),
+        );
+        out.extend(extra);
+    }
+    out
+}
+
