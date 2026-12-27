@@ -675,7 +675,7 @@ impl BackendState {
                 la_top_keys.insert(format!("{}::{}", t.title.to_lowercase(), t.artist.to_lowercase()));
             }
         }
-        let quick_picks = self.build_quick_picks_buffet(&la_top_keys, 6);
+        let quick_picks = self.build_quick_picks_buffet(&la_top_keys, 8);
         let mut discovered_for_you: Vec<TrackItem> = Vec::new();
         let mut seen_disc_home: HashSet<String> = HashSet::new();
         if let Some(graph) = self.active_artist_graph() {
@@ -2809,6 +2809,40 @@ fn rate_current_track(app: AppHandle, state: State<'_, SharedState>, rating: Str
 }
 
 #[tauri::command]
+fn rate_track(app: AppHandle, state: State<'_, SharedState>, track: TrackItem, rating: String) -> Result<(), String> {
+    let (mut auth, signed_in) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if rating.eq_ignore_ascii_case("like") && !track.video_id.trim().is_empty() {
+            if !guard.liked_tracks.iter().any(|t| t.video_id == track.video_id) {
+                guard.liked_tracks.insert(0, track.clone());
+            }
+        } else if rating.eq_ignore_ascii_case("dislike") && !track.video_id.trim().is_empty() {
+            guard.store.record_dislike(&track.video_id, &track.artist);
+            let _ = guard.store.save();
+        }
+        (guard.store.yt_auth.clone(), guard.is_signed_in())
+    };
+    emit_snapshot(&app, &state);
+    if !signed_in || track.video_id.trim().is_empty() {
+        let verb = if rating.eq_ignore_ascii_case("like") { "Liked" } else { "Disliked" };
+        emit_toast(&app, format!("{verb} '{}'.", track.title), false);
+        return Ok(());
+    }
+    thread::spawn(move || {
+        let res = ensure_valid_access_token(&mut auth)
+            .and_then(|token| rate_youtube_video(&token, &track.video_id, &rating));
+        match res {
+            Ok(()) => {
+                let verb = if rating.eq_ignore_ascii_case("like") { "Liked" } else { "Disliked" };
+                emit_toast(&app, format!("{verb} '{}' on YouTube Music.", track.title), false);
+            }
+            Err(err) => emit_toast(&app, err, true),
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
 fn add_current_to_playlist(app: AppHandle, state: State<'_, SharedState>, playlist_id: String, playlist_title: String) -> Result<(), String> {
     let (track, mut auth, signed_in) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
@@ -3453,6 +3487,7 @@ fn main() {
             load_liked_queue,
             play_channel,
             rate_current_track,
+            rate_track,
             add_current_to_playlist,
             rename_playlist,
             create_playlist_with_current_track,

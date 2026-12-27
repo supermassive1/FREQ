@@ -5,6 +5,8 @@
 
   let canvas = null;
   let ctx = null;
+  let bgCanvas = null;
+  let bgCtx = null;
   let rafId = null;
   let active = false;
   let dpr = 1;
@@ -13,6 +15,9 @@
 
   let flakes = [];
   let windParticles = [];
+  let snowClouds = [];
+  let chimneySmoke = [];
+  let nextSmokeAt = 0;
   let iceShards = [];
   let fallingIcicles = [];
   let stars = [];
@@ -38,6 +43,7 @@
   let nextOwlAt = 4.2;
   let owlVisitCount = 0;
   let lastOwlPerchKey = "";
+  let owlHangoutCooldown = 0;
 
   let moonProgress = 0.16; // Starts gently rising on the left-upper sky
   let lastMoonX = 0.2;
@@ -128,16 +134,36 @@
       canvas = document.getElementById("winter-snow-canvas");
       if (canvas) ctx = canvas.getContext("2d");
     }
-    if (!canvas || !ctx) return false;
+    if (!bgCanvas) {
+      bgCanvas = document.getElementById("winter-snow-bg-canvas");
+      if (!bgCanvas && document.body) {
+        bgCanvas = document.createElement("canvas");
+        bgCanvas.id = "winter-snow-bg-canvas";
+        bgCanvas.className = "winter-snow-bg-canvas";
+        bgCanvas.setAttribute("aria-hidden", "true");
+        document.body.insertBefore(bgCanvas, document.body.firstChild);
+      }
+      if (bgCanvas) bgCtx = bgCanvas.getContext("2d");
+    }
+    if (!canvas || !ctx || !bgCanvas || !bgCtx) return false;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     vw = window.innerWidth;
     vh = window.innerHeight;
-    if (canvas.width !== Math.floor(vw * dpr) || canvas.height !== Math.floor(vh * dpr)) {
-      canvas.width = Math.floor(vw * dpr);
-      canvas.height = Math.floor(vh * dpr);
+    const tw = Math.floor(vw * dpr);
+    const th = Math.floor(vh * dpr);
+    if (canvas.width !== tw || canvas.height !== th || bgCanvas.width !== tw || bgCanvas.height !== th) {
+      canvas.width = tw;
+      canvas.height = th;
       canvas.style.width = `${vw}px`;
       canvas.style.height = `${vh}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      bgCanvas.width = tw;
+      bgCanvas.height = th;
+      bgCanvas.style.width = `${vw}px`;
+      bgCanvas.style.height = `${vh}px`;
+      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
       floorBins = new Float32Array(Math.max(12, Math.ceil(vw / BIN_PX)));
       seedGentleDrift(floorBins, 22, 9.0);
       initStars();
@@ -369,10 +395,10 @@
     const selectors = stageVisible
       ? [{ sel: ".transport-bar", maxH: 34, radius: 4, seed: 13.5 }]
       : [
-          { sel: ".search-pill", maxH: 16, radius: 10, seed: 4.5, icicles: true },
-          { sel: ".nav-item.active", maxH: 11, radius: 8, seed: 3.0 },
-          { sel: ".card-art-wrap, .card-art, .np-art-frame", maxH: 16, radius: 10, seed: 4.5, icicles: true, inMain: true },
-          { sel: ".panel-box", maxH: 14, radius: 12, seed: 3.4, inMain: true },
+          { sel: ".search-pill", maxH: 15, radius: 10, seed: 4.5, icicles: true },
+          { sel: ".nav-item.active", maxH: 10, radius: 8, seed: 3.0 },
+          { sel: ".card-art-wrap, .card-art, .np-art-frame", maxH: 13, radius: 10, seed: 4.0, owlPerch: true, inMain: true },
+          { sel: ".panel-box", maxH: 12, radius: 12, seed: 3.2, inMain: true },
           { sel: ".transport-bar", maxH: 34, radius: 4, seed: 14.0 }
         ];
 
@@ -422,8 +448,8 @@
           bins: cached.bins
         });
 
-        // Add visible album artwork cards as scenic owl perches
-        if (!stageVisible && cfg.icicles && cfg.inMain && cardPerchCount < 3) {
+        // Add visible album artwork cards as scenic owl perches (decoupled from search-bar-only icicles)
+        if (!stageVisible && cfg.owlPerch && cfg.inMain && cardPerchCount < 3) {
           if (r.top > (mainRect ? mainRect.top + 28 : 80) && r.top < vh - 160 && visibleW > 95) {
             perches.push({
               key: `card-${cardPerchCount}`,
@@ -510,16 +536,98 @@
 
   function spawnPowderPuff(x, y, dirX, count = 4, boost = 1) {
     for (let i = 0; i < count; i++) {
-      if (windParticles.length >= 110) break;
+      if (windParticles.length >= 145) break;
       windParticles.push({
-        x: x + (Math.random() - 0.5) * 10,
+        x: x + (Math.random() - 0.5) * 12,
         y: y - Math.random() * 4,
-        vx: dirX * (18 + Math.random() * 36) * boost + (Math.random() - 0.5) * 30 * boost,
-        vy: (-18 - Math.random() * 32) * boost,
-        size: 1.6 + Math.random() * 1.8,
+        vx: dirX * (18 + Math.random() * 36) * boost + (Math.random() - 0.5) * 32 * boost,
+        vy: (-18 - Math.random() * 34) * boost,
+        size: 1.6 + Math.random() * 1.9,
         life: 0.55 + Math.random() * 0.55,
         maxLife: 1.15
       });
+    }
+  }
+
+  function findLedgeUnderPoint(x, y) {
+    for (let i = 0; i < ledges.length; i++) {
+      const l = ledges[i];
+      if (x >= l.left - 8 && x <= l.right + 8 && Math.abs(y - l.top) <= l.maxH + 22) {
+        return l;
+      }
+    }
+    return null;
+  }
+
+  // Billowing snow-cloud poof when the snowy owl touches down or lifts off!
+  function spawnOwlSnowCloud(x, y, dirX = 0, ledge = null, scale = 1.0) {
+    const targetLedge = ledge || findLedgeUnderPoint(x, y);
+    if (targetLedge && targetLedge.bins && targetLedge.bins.length > 4) {
+      const idx = Math.min(
+        targetLedge.bins.length - 1,
+        Math.max(0, Math.floor(((x - targetLedge.left) / Math.max(1, targetLedge.width)) * (targetLedge.bins.length - 1)))
+      );
+      for (let d = -3; d <= 3; d++) {
+        const k = idx + d;
+        if (k > 0 && k < targetLedge.bins.length - 1) {
+          const scoop = Math.exp(-(d * d) / 4.2) * (targetLedge.sel === ".transport-bar" ? 3.2 : 2.1) * scale;
+          targetLedge.bins[k] = Math.max(1.0, targetLedge.bins[k] - scoop);
+        }
+      }
+    }
+
+    const puffCount = Math.round(7 * scale);
+    for (let i = 0; i < puffCount; i++) {
+      if (snowClouds.length >= 28) snowClouds.shift();
+      const spread = (i / Math.max(1, puffCount - 1) - 0.5) * 2;
+      snowClouds.push({
+        x: x + spread * (11 * scale) + (Math.random() - 0.5) * 6,
+        y: y - 2 - Math.random() * 5,
+        vx: (spread * 24 + dirX * 22 + (Math.random() - 0.5) * 14) * scale,
+        vy: (-12 - Math.random() * 20) * scale,
+        r: (7 + Math.random() * 6.5) * scale,
+        grow: (18 + Math.random() * 14) * scale,
+        life: 0.65 + Math.random() * 0.42,
+        maxLife: 1.05,
+        alpha: 0.44 + Math.random() * 0.16
+      });
+    }
+
+    // Crisp kicked-up powder flakes bursting out from the cloud
+    spawnPowderPuff(x, y - 1, dirX, Math.round(14 * scale), 1.15 * scale);
+  }
+
+  function updateAndDrawSnowClouds(dt, groundClipY) {
+    for (let i = snowClouds.length - 1; i >= 0; i--) {
+      const c = snowClouds[i];
+      c.life -= dt;
+      if (c.life <= 0) {
+        snowClouds.splice(i, 1);
+        continue;
+      }
+      c.vx *= 0.96;
+      c.vx += windX * 14 * dt;
+      c.vy *= 0.94;
+      c.vy += 6 * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.r += c.grow * dt;
+
+      if (c.y - c.r > groundClipY) {
+        snowClouds.splice(i, 1);
+        continue;
+      }
+
+      const t = c.life / c.maxLife;
+      const a = Math.sin(Math.min(1, t) * Math.PI * 0.85) * c.alpha;
+      const g = ctx.createRadialGradient(c.x, c.y, c.r * 0.12, c.x, c.y, c.r);
+      g.addColorStop(0, `rgba(248, 252, 255, ${(a * 1.05).toFixed(3)})`);
+      g.addColorStop(0.55, `rgba(222, 238, 255, ${(a * 0.65).toFixed(3)})`);
+      g.addColorStop(1, "rgba(196, 224, 252, 0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 
@@ -553,31 +661,81 @@
       const avg = (bins[i - 1] + bins[i] + bins[i + 1]) / 3;
       bins[i] += (avg - bins[i]) * smoothRate;
     }
-    bins[0] *= 0.94;
-    bins[n - 1] *= 0.94;
+
+    // Soft natural snow drift off the left and right corners of card/UI ledges
+    if (!isGround) {
+      const windDir = windX >= 0 ? 1 : -1;
+      const gust = Math.abs(windX);
+      const rightCorner = bins[n - 1] + bins[n - 2] * 0.5;
+      const leftCorner = bins[0] + bins[1] * 0.5;
+
+      // Gently shed overhanging corner snow as delicate wind-blown spindrift
+      const spillRate = (0.35 + gust * 1.45) * dt;
+      if (rightCorner > 3.2 && (windDir > 0 || rightCorner > maxH * 0.48)) {
+        const shed = Math.min(bins[n - 2] - 0.8, spillRate * (windDir > 0 ? 2.4 : 1.1));
+        if (shed > 0.02) {
+          bins[n - 2] = Math.max(0.8, bins[n - 2] - shed);
+          bins[n - 1] = Math.max(0.4, bins[n - 1] - shed * 0.7);
+          if (windParticles.length < 130 && Math.random() < (0.35 + gust * 0.95) * dt * 9) {
+            windParticles.push({
+              x: leftX + (n - 1) * BIN_PX + 1,
+              y: topY - Math.max(1, bins[n - 1]) + Math.random() * 2,
+              vx: Math.max(8, windX * 44) + 8 + Math.random() * 18,
+              vy: 4 + Math.random() * 14,
+              size: 1.4 + Math.random() * 1.3,
+              life: 0.75 + Math.random() * 0.65,
+              maxLife: 1.4
+            });
+          }
+        }
+      }
+      if (leftCorner > 3.2 && (windDir < 0 || leftCorner > maxH * 0.48)) {
+        const shed = Math.min(bins[1] - 0.8, spillRate * (windDir < 0 ? 2.4 : 1.1));
+        if (shed > 0.02) {
+          bins[1] = Math.max(0.8, bins[1] - shed);
+          bins[0] = Math.max(0.4, bins[0] - shed * 0.7);
+          if (windParticles.length < 130 && Math.random() < (0.35 + gust * 0.95) * dt * 9) {
+            windParticles.push({
+              x: leftX - 1,
+              y: topY - Math.max(1, bins[0]) + Math.random() * 2,
+              vx: Math.min(-8, windX * 44) - 8 - Math.random() * 18,
+              vy: 4 + Math.random() * 14,
+              size: 1.4 + Math.random() * 1.3,
+              life: 0.75 + Math.random() * 0.65,
+              maxLife: 1.4
+            });
+          }
+        }
+      }
+      bins[0] *= 0.91;
+      bins[n - 1] *= 0.91;
+    } else {
+      bins[0] *= 0.94;
+      bins[n - 1] *= 0.94;
+    }
 
     const gustStrength = Math.abs(windX);
-    if (gustStrength > 0.34) {
+    if (gustStrength > 0.24) {
       const dir = windX >= 0 ? 1 : -1;
-      const shift = Math.min(0.22, (gustStrength - 0.3) * dt * 0.85);
+      const shift = Math.min(0.24, (gustStrength - 0.2) * dt * (isGround ? 0.85 : 1.35));
       if (dir > 0) {
         for (let i = n - 2; i >= 1; i--) {
-          const moved = bins[i] * shift * 0.28;
+          const moved = bins[i] * shift * 0.3;
           bins[i] -= moved;
-          bins[i + 1] = Math.min(maxH, bins[i + 1] + moved * 0.95);
+          bins[i + 1] = Math.min(maxH, bins[i + 1] + moved * (isGround ? 0.95 : 0.86));
         }
       } else {
         for (let i = 1; i < n - 1; i++) {
-          const moved = bins[i] * shift * 0.28;
+          const moved = bins[i] * shift * 0.3;
           bins[i] -= moved;
-          bins[i - 1] = Math.min(maxH, bins[i - 1] + moved * 0.95);
+          bins[i - 1] = Math.min(maxH, bins[i - 1] + moved * (isGround ? 0.95 : 0.86));
         }
       }
 
-      if (windParticles.length < 78 && Math.random() < gustStrength * dt * 3.2) {
+      if (windParticles.length < 95 && Math.random() < gustStrength * dt * 3.4) {
         const pick = 2 + Math.floor(Math.random() * Math.max(1, n - 4));
-        if (bins[pick] > 3.5) {
-          bins[pick] = Math.max(1.5, bins[pick] - 0.45);
+        if (bins[pick] > 3.2) {
+          bins[pick] = Math.max(1.2, bins[pick] - 0.42);
           windParticles.push({
             x: leftX + pick * BIN_PX,
             y: topY - bins[pick] - 1,
@@ -662,8 +820,9 @@
     ctx.stroke();
   }
 
-  // Subtle snow-capped alpine mountain range rising softly in the distant background
-  function drawBackgroundMountains(barLedge) {
+  // Sculpted snow-capped alpine mountain range + distant cozy glowing cabin with billowing chimney smoke
+  // Rendered strictly on the behind-UI backdrop canvas (bgCtx) so it NEVER clips through album artwork!
+  function drawBackgroundMountains(g, barLedge, dt) {
     if (!barLedge || vw < 420) return;
     const baseY = barLedge.top + 1;
     const left = barLedge.left;
@@ -671,100 +830,193 @@
     const shift = parallaxX * -6;
 
     const peaks = [
-      { cx: left + w * 0.24 + shift * 0.85, h: Math.min(114, vh * 0.155), span: Math.min(255, w * 0.26), alpha: 0.72 },
-      { cx: left + w * 0.69 + shift, h: Math.min(154, vh * 0.215), span: Math.min(345, w * 0.34), alpha: 1.0 },
-      { cx: left + w * 0.87 + shift * 0.78, h: Math.min(98, vh * 0.135), span: Math.min(225, w * 0.24), alpha: 0.68 }
+      { cx: left + w * 0.16 + shift * 0.65, h: Math.min(138, vh * 0.19), span: Math.min(310, w * 0.30), alpha: 0.76 },
+      { cx: left + w * 0.41 + shift * 0.8, h: Math.min(108, vh * 0.15), span: Math.min(255, w * 0.25), alpha: 0.66 },
+      { cx: left + w * 0.70 + shift, h: Math.min(182, vh * 0.25), span: Math.min(395, w * 0.38), alpha: 1.0, hasCabin: true },
+      { cx: left + w * 0.90 + shift * 0.75, h: Math.min(122, vh * 0.17), span: Math.min(275, w * 0.27), alpha: 0.74 }
     ];
 
-    ctx.save();
+    g.save();
     for (let i = 0; i < peaks.length; i++) {
       const pk = peaks[i];
       const topY = baseY - pk.h;
-      const lx = pk.cx - pk.span * 0.56;
-      const rx = pk.cx + pk.span * 0.52;
+      const lx = pk.cx - pk.span * 0.58;
+      const rx = pk.cx + pk.span * 0.54;
       const moonSide = lastMoonX < pk.cx ? -1 : 1;
 
-      ctx.beginPath();
-      ctx.moveTo(lx, baseY);
-      ctx.lineTo(pk.cx - pk.span * 0.22, baseY - pk.h * 0.56);
-      ctx.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.86);
-      ctx.lineTo(pk.cx, topY);
-      ctx.lineTo(pk.cx + pk.span * 0.13, baseY - pk.h * 0.76);
-      ctx.lineTo(pk.cx + pk.span * 0.29, baseY - pk.h * 0.44);
-      ctx.lineTo(rx, baseY);
-      ctx.closePath();
+      // Primary sculpted mountain silhouette
+      g.beginPath();
+      g.moveTo(lx, baseY);
+      g.lineTo(pk.cx - pk.span * 0.33, baseY - pk.h * 0.42);
+      g.lineTo(pk.cx - pk.span * 0.21, baseY - pk.h * 0.61);
+      g.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.87);
+      g.lineTo(pk.cx, topY);
+      g.lineTo(pk.cx + pk.span * 0.11, baseY - pk.h * 0.77);
+      g.lineTo(pk.cx + pk.span * 0.24, baseY - pk.h * 0.49);
+      g.lineTo(pk.cx + pk.span * 0.37, baseY - pk.h * 0.31);
+      g.lineTo(rx, baseY);
+      g.closePath();
 
-      const bodyGrad = ctx.createLinearGradient(pk.cx, topY, pk.cx, baseY);
-      bodyGrad.addColorStop(0, `rgba(64, 92, 136, ${(0.24 * pk.alpha).toFixed(3)})`);
-      bodyGrad.addColorStop(0.55, `rgba(34, 52, 84, ${(0.18 * pk.alpha).toFixed(3)})`);
-      bodyGrad.addColorStop(1, "rgba(18, 28, 48, 0.02)");
-      ctx.fillStyle = bodyGrad;
-      ctx.fill();
+      const bodyGrad = g.createLinearGradient(pk.cx, topY, pk.cx, baseY);
+      bodyGrad.addColorStop(0, `rgba(74, 108, 158, ${(0.42 * pk.alpha).toFixed(3)})`);
+      bodyGrad.addColorStop(0.5, `rgba(38, 58, 94, ${(0.34 * pk.alpha).toFixed(3)})`);
+      bodyGrad.addColorStop(1, "rgba(18, 28, 48, 0.08)");
+      g.fillStyle = bodyGrad;
+      g.fill();
 
-      // Subtle shaded facet plane
-      ctx.beginPath();
-      ctx.moveTo(pk.cx, topY);
-      ctx.lineTo(pk.cx + moonSide * -pk.span * 0.05, baseY - pk.h * 0.45);
-      ctx.lineTo(moonSide < 0 ? rx : lx, baseY);
-      ctx.lineTo(pk.cx + (moonSide < 0 ? pk.span * 0.29 : -pk.span * 0.22), baseY - pk.h * (moonSide < 0 ? 0.44 : 0.56));
-      ctx.lineTo(pk.cx + (moonSide < 0 ? pk.span * 0.13 : -pk.span * 0.08), baseY - pk.h * (moonSide < 0 ? 0.76 : 0.86));
-      ctx.closePath();
-      ctx.fillStyle = `rgba(12, 20, 38, ${(0.14 * pk.alpha).toFixed(3)})`;
-      ctx.fill();
+      // Atmospheric shadow ridge plane for 3D depth
+      g.beginPath();
+      g.moveTo(pk.cx, topY);
+      g.lineTo(pk.cx + moonSide * -pk.span * 0.04, baseY - pk.h * 0.52);
+      g.lineTo(pk.cx + moonSide * -pk.span * 0.11, baseY - pk.h * 0.24);
+      g.lineTo(moonSide < 0 ? rx : lx, baseY);
+      g.lineTo(pk.cx + (moonSide < 0 ? pk.span * 0.37 : -pk.span * 0.33), baseY - pk.h * (moonSide < 0 ? 0.31 : 0.42));
+      g.lineTo(pk.cx + (moonSide < 0 ? pk.span * 0.24 : -pk.span * 0.21), baseY - pk.h * (moonSide < 0 ? 0.49 : 0.61));
+      g.lineTo(pk.cx + (moonSide < 0 ? pk.span * 0.11 : -pk.span * 0.08), baseY - pk.h * (moonSide < 0 ? 0.77 : 0.87));
+      g.closePath();
+      g.fillStyle = `rgba(10, 17, 32, ${(0.28 * pk.alpha).toFixed(3)})`;
+      g.fill();
 
       // Moonlit snow cap along peak crest
-      const capH = pk.h * 0.36;
+      const capH = pk.h * 0.38;
       const capY = topY + capH;
-      const capL = pk.cx - pk.span * 0.165;
-      const capR = pk.cx + pk.span * 0.17;
-      ctx.beginPath();
-      ctx.moveTo(pk.cx, topY);
-      ctx.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.86);
-      ctx.lineTo(capL, capY + 2);
-      ctx.lineTo(pk.cx - pk.span * 0.09, capY - 5);
-      ctx.lineTo(pk.cx - pk.span * 0.025, capY + 7);
-      ctx.lineTo(pk.cx + pk.span * 0.045, capY - 4);
-      ctx.lineTo(pk.cx + pk.span * 0.11, capY + 4);
-      ctx.lineTo(capR, capY - 1);
-      ctx.lineTo(pk.cx + pk.span * 0.13, baseY - pk.h * 0.76);
-      ctx.closePath();
+      const capL = pk.cx - pk.span * 0.17;
+      const capR = pk.cx + pk.span * 0.165;
+      g.beginPath();
+      g.moveTo(pk.cx, topY);
+      g.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.87);
+      g.lineTo(capL, capY + 2);
+      g.lineTo(pk.cx - pk.span * 0.095, capY - 6);
+      g.lineTo(pk.cx - pk.span * 0.025, capY + 8);
+      g.lineTo(pk.cx + pk.span * 0.045, capY - 4);
+      g.lineTo(pk.cx + pk.span * 0.105, capY + 5);
+      g.lineTo(capR, capY - 1);
+      g.lineTo(pk.cx + pk.span * 0.11, baseY - pk.h * 0.77);
+      g.closePath();
 
-      const capGrad = ctx.createLinearGradient(pk.cx, topY, pk.cx, capY + 8);
-      capGrad.addColorStop(0, `rgba(235, 246, 255, ${(0.34 * pk.alpha).toFixed(3)})`);
-      capGrad.addColorStop(0.65, `rgba(196, 222, 248, ${(0.22 * pk.alpha).toFixed(3)})`);
+      const capGrad = g.createLinearGradient(pk.cx, topY, pk.cx, capY + 10);
+      capGrad.addColorStop(0, `rgba(240, 249, 255, ${(0.56 * pk.alpha).toFixed(3)})`);
+      capGrad.addColorStop(0.62, `rgba(200, 226, 252, ${(0.36 * pk.alpha).toFixed(3)})`);
       capGrad.addColorStop(1, "rgba(165, 198, 236, 0.04)");
-      ctx.fillStyle = capGrad;
-      ctx.fill();
+      g.fillStyle = capGrad;
+      g.fill();
 
-      ctx.beginPath();
-      ctx.moveTo(pk.cx, topY);
+      // Crisp moonlight rim on the moon-facing shoulder
+      g.beginPath();
+      g.moveTo(pk.cx, topY);
       if (moonSide < 0) {
-        ctx.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.86);
-        ctx.lineTo(capL, capY + 2);
+        g.lineTo(pk.cx - pk.span * 0.08, baseY - pk.h * 0.87);
+        g.lineTo(capL, capY + 2);
       } else {
-        ctx.lineTo(pk.cx + pk.span * 0.13, baseY - pk.h * 0.76);
-        ctx.lineTo(capR, capY - 1);
+        g.lineTo(pk.cx + pk.span * 0.11, baseY - pk.h * 0.77);
+        g.lineTo(capR, capY - 1);
       }
-      ctx.strokeStyle = `rgba(240, 249, 255, ${(0.28 * pk.alpha).toFixed(3)})`;
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      g.strokeStyle = `rgba(242, 250, 255, ${(0.44 * pk.alpha).toFixed(3)})`;
+      g.lineWidth = 1.1;
+      g.stroke();
+
+      // Distant cozy alpine cabin on the main peak's gentle snow shoulder
+      if (pk.hasCabin) {
+        const cabX = pk.cx - pk.span * 0.22;
+        const cabY = baseY - pk.h * 0.455;
+        const flicker = 0.86 + 0.14 * Math.sin(simTime * 5.2) * Math.cos(simTime * 2.7);
+
+        // Emit soft curling chimney smoke puffs drifting into the winter wind
+        if (simTime >= nextSmokeAt) {
+          nextSmokeAt = simTime + 0.42 + Math.random() * 0.28;
+          if (chimneySmoke.length < 24) {
+            chimneySmoke.push({
+              x: cabX + 3.2,
+              y: cabY - 9.8,
+              vx: windX * 10 + 3.5 + (Math.random() - 0.5) * 3,
+              vy: -9.5 - Math.random() * 4.5,
+              r: 1.9 + Math.random() * 1.1,
+              grow: 3.4 + Math.random() * 2.1,
+              life: 2.6 + Math.random() * 1.4,
+              maxLife: 4.0
+            });
+          }
+        }
+
+        // Update & draw billowing chimney smoke behind the cabin roof
+        for (let s = chimneySmoke.length - 1; s >= 0; s--) {
+          const sm = chimneySmoke[s];
+          sm.life -= dt;
+          if (sm.life <= 0) {
+            chimneySmoke.splice(s, 1);
+            continue;
+          }
+          sm.vx += (windX * 8 - sm.vx * 0.22) * dt;
+          sm.x += sm.vx * dt;
+          sm.y += sm.vy * dt;
+          sm.r += sm.grow * dt;
+          const age = 1 - sm.life / sm.maxLife;
+          const a = Math.sin(Math.min(1, age) * Math.PI) * 0.26;
+          const sg = g.createRadialGradient(sm.x, sm.y, sm.r * 0.1, sm.x, sm.y, sm.r);
+          sg.addColorStop(0, `rgba(218, 232, 250, ${a.toFixed(3)})`);
+          sg.addColorStop(1, "rgba(180, 204, 236, 0)");
+          g.fillStyle = sg;
+          g.beginPath();
+          g.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2);
+          g.fill();
+        }
+
+        // Subtle warm snow-slope halo cast by the cabin window
+        const halo = g.createRadialGradient(cabX, cabY - 2, 1, cabX, cabY - 1, 18);
+        halo.addColorStop(0, `rgba(251, 191, 36, ${(0.28 * flicker).toFixed(3)})`);
+        halo.addColorStop(0.55, `rgba(245, 158, 11, ${(0.09 * flicker).toFixed(3)})`);
+        halo.addColorStop(1, "rgba(245, 158, 11, 0)");
+        g.fillStyle = halo;
+        g.beginPath();
+        g.arc(cabX, cabY - 1, 18, 0, Math.PI * 2);
+        g.fill();
+
+        // Tiny snowy shelf under cabin
+        g.fillStyle = "rgba(210, 230, 252, 0.42)";
+        g.beginPath();
+        g.ellipse(cabX, cabY + 1.4, 9.5, 2.1, 0, 0, Math.PI * 2);
+        g.fill();
+
+        // Chimney smokestack
+        g.fillStyle = "rgba(22, 30, 48, 0.92)";
+        g.fillRect(cabX + 2.1, cabY - 9.8, 2.2, 4.6);
+
+        // Cabin timber walls
+        g.fillStyle = "rgba(20, 27, 44, 0.94)";
+        g.fillRect(cabX - 5.2, cabY - 5.0, 10.4, 5.8);
+
+        // Steep snowy pitched roof
+        g.beginPath();
+        g.moveTo(cabX - 6.8, cabY - 4.7);
+        g.lineTo(cabX, cabY - 9.4);
+        g.lineTo(cabX + 6.8, cabY - 4.7);
+        g.closePath();
+        g.fillStyle = "rgba(232, 244, 255, 0.88)";
+        g.fill();
+
+        // Warm glowing amber window
+        g.fillStyle = `rgba(253, 224, 71, ${(0.95 * flicker).toFixed(3)})`;
+        g.fillRect(cabX - 2.3, cabY - 3.6, 3.0, 2.4);
+        g.fillStyle = `rgba(251, 191, 36, ${(0.82 * flicker).toFixed(3)})`;
+        g.fillRect(cabX + 1.8, cabY - 3.4, 1.8, 2.0);
+      }
     }
-    ctx.restore();
+    g.restore();
   }
 
-  // Soft 3D twilight hills behind the transport-bar snowbank for ground plane depth
-  function drawBackgroundSnowField(barLedge) {
+  // Soft 3D twilight hills behind the transport-bar snowbank (rendered on backdrop canvas)
+  function drawBackgroundSnowField(g, barLedge, dt) {
     if (!barLedge) return;
-    drawBackgroundMountains(barLedge);
+    drawBackgroundMountains(g, barLedge, dt);
 
     const baseY = barLedge.top + 1;
     const left = barLedge.left;
     const w = barLedge.width;
 
     // Distant ridge (slower parallax)
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(left, baseY);
+    g.save();
+    g.beginPath();
+    g.moveTo(left, baseY);
     const farShift = parallaxX * -10;
     const steps = 28;
     for (let i = 0; i <= steps; i++) {
@@ -775,19 +1027,19 @@
         Math.sin(t * Math.PI * 2.4 + 0.7 + farShift * 0.008) * 9 +
         Math.cos(t * Math.PI * 5.1 + 1.2) * 4.5;
       const edgeFade = Math.pow(Math.sin(t * Math.PI), 0.35);
-      ctx.lineTo(x, baseY - Math.max(3, h * edgeFade));
+      g.lineTo(x, baseY - Math.max(3, h * edgeFade));
     }
-    ctx.lineTo(left + w, baseY);
-    ctx.closePath();
-    const farGrad = ctx.createLinearGradient(0, baseY - 34, 0, baseY);
-    farGrad.addColorStop(0, "rgba(128, 162, 212, 0.24)");
-    farGrad.addColorStop(1, "rgba(56, 82, 124, 0.04)");
-    ctx.fillStyle = farGrad;
-    ctx.fill();
+    g.lineTo(left + w, baseY);
+    g.closePath();
+    const farGrad = g.createLinearGradient(0, baseY - 34, 0, baseY);
+    farGrad.addColorStop(0, "rgba(128, 162, 212, 0.28)");
+    farGrad.addColorStop(1, "rgba(56, 82, 124, 0.06)");
+    g.fillStyle = farGrad;
+    g.fill();
 
     // Mid-distance snow hill (medium parallax)
-    ctx.beginPath();
-    ctx.moveTo(left, baseY);
+    g.beginPath();
+    g.moveTo(left, baseY);
     const midShift = parallaxX * -20;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
@@ -797,42 +1049,42 @@
         Math.sin(t * Math.PI * 3.1 + 2.3 + midShift * 0.011) * 7.5 +
         Math.cos(t * Math.PI * 6.4 - 0.5) * 3.5;
       const edgeFade = Math.pow(Math.sin(t * Math.PI), 0.3);
-      ctx.lineTo(x, baseY - Math.max(2, h * edgeFade));
+      g.lineTo(x, baseY - Math.max(2, h * edgeFade));
     }
-    ctx.lineTo(left + w, baseY);
-    ctx.closePath();
-    const midGrad = ctx.createLinearGradient(0, baseY - 28, 0, baseY);
-    midGrad.addColorStop(0, "rgba(182, 208, 240, 0.36)");
-    midGrad.addColorStop(1, "rgba(110, 142, 184, 0.08)");
-    ctx.fillStyle = midGrad;
-    ctx.fill();
-    ctx.restore();
+    g.lineTo(left + w, baseY);
+    g.closePath();
+    const midGrad = g.createLinearGradient(0, baseY - 28, 0, baseY);
+    midGrad.addColorStop(0, "rgba(182, 208, 240, 0.4)");
+    midGrad.addColorStop(1, "rgba(110, 142, 184, 0.1)");
+    g.fillStyle = midGrad;
+    g.fill();
+    g.restore();
   }
 
-  function drawSkyAndClouds(dt) {
+  function drawSkyAndClouds(g, dt) {
     // Twinkling multi-depth stars
     for (let i = 0; i < stars.length; i++) {
       const s = stars[i];
       const twinkle = 0.5 + 0.5 * Math.sin(simTime * s.speed + s.phase);
-      const a = 0.14 + 0.38 * twinkle * s.depth;
+      const a = 0.18 + 0.44 * twinkle * s.depth;
       const sx = s.x + parallaxX * -8 * s.depth;
       const sy = s.y;
 
-      ctx.fillStyle = `rgba(226, 240, 255, ${a.toFixed(2)})`;
-      ctx.beginPath();
-      ctx.arc(sx, sy, s.r * 0.65, 0, Math.PI * 2);
-      ctx.fill();
+      g.fillStyle = `rgba(226, 240, 255, ${a.toFixed(2)})`;
+      g.beginPath();
+      g.arc(sx, sy, s.r * 0.65, 0, Math.PI * 2);
+      g.fill();
 
       if (s.sparkle && twinkle > 0.72) {
         const arm = (s.r * 2.4 + 1.4) * (twinkle - 0.55);
-        ctx.strokeStyle = `rgba(235, 246, 255, ${(a * 0.7).toFixed(2)})`;
-        ctx.lineWidth = 0.7;
-        ctx.beginPath();
-        ctx.moveTo(sx - arm, sy);
-        ctx.lineTo(sx + arm, sy);
-        ctx.moveTo(sx, sy - arm);
-        ctx.lineTo(sx, sy + arm);
-        ctx.stroke();
+        g.strokeStyle = `rgba(235, 246, 255, ${(a * 0.7).toFixed(2)})`;
+        g.lineWidth = 0.7;
+        g.beginPath();
+        g.moveTo(sx - arm, sy);
+        g.lineTo(sx + arm, sy);
+        g.moveTo(sx, sy - arm);
+        g.lineTo(sx, sy + arm);
+        g.stroke();
       }
     }
 
@@ -855,9 +1107,9 @@
       if (shootingStar.life <= 0) {
         shootingStar = null;
       } else {
-        const a = Math.sin((shootingStar.life / shootingStar.maxLife) * Math.PI) * 0.78;
-        ctx.save();
-        const grad = ctx.createLinearGradient(
+        const a = Math.sin((shootingStar.life / shootingStar.maxLife) * Math.PI) * 0.82;
+        g.save();
+        const grad = g.createLinearGradient(
           shootingStar.x,
           shootingStar.y,
           shootingStar.x - shootingStar.vx * 0.14,
@@ -865,16 +1117,16 @@
         );
         grad.addColorStop(0, `rgba(242, 249, 255, ${a.toFixed(2)})`);
         grad.addColorStop(1, "rgba(125, 211, 252, 0)");
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(shootingStar.x, shootingStar.y);
-        ctx.lineTo(
+        g.strokeStyle = grad;
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.moveTo(shootingStar.x, shootingStar.y);
+        g.lineTo(
           shootingStar.x - shootingStar.vx * 0.14,
           shootingStar.y - shootingStar.vy * 0.14
         );
-        ctx.stroke();
-        ctx.restore();
+        g.stroke();
+        g.restore();
       }
     }
 
@@ -892,12 +1144,12 @@
       const cx = c.x + parallaxX * -16 * c.depth;
       const cy = c.y;
 
-      ctx.save();
+      g.save();
       for (let p = 0; p < c.puffs.length; p++) {
         const pf = c.puffs[p];
         const px = cx + pf.ox;
         const py = cy + pf.oy;
-        const grad = ctx.createRadialGradient(
+        const grad = g.createRadialGradient(
           px + pf.rx * 0.15,
           py + pf.ry * 0.25,
           pf.ry * 0.15,
@@ -905,20 +1157,20 @@
           py,
           pf.rx
         );
-        grad.addColorStop(0, `rgba(196, 219, 248, ${(c.alpha * 1.15).toFixed(3)})`);
-        grad.addColorStop(0.55, `rgba(132, 162, 206, ${(c.alpha * 0.72).toFixed(3)})`);
+        grad.addColorStop(0, `rgba(196, 219, 248, ${(c.alpha * 1.25).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(132, 162, 206, ${(c.alpha * 0.78).toFixed(3)})`);
         grad.addColorStop(1, "rgba(92, 122, 168, 0)");
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.ellipse(px, py, pf.rx, pf.ry, 0, 0, Math.PI * 2);
-        ctx.fill();
+        g.fillStyle = grad;
+        g.beginPath();
+        g.ellipse(px, py, pf.rx, pf.ry, 0, 0, Math.PI * 2);
+        g.fill();
       }
-      ctx.restore();
+      g.restore();
     }
   }
 
   // Traveling Moon drifting smoothly along a scenic moonrise-to-moonset arc across the sky
-  function drawTravelingMoon(dt) {
+  function drawTravelingMoon(g, dt) {
     moonProgress = (moonProgress + dt / MOON_CYCLE_SEC) % 1;
     if (vw < 420) return;
     const stageEl = document.getElementById("lyrics-stage");
@@ -935,59 +1187,59 @@
 
     const visibility = Math.min(1, Math.max(0.08, arc * 3.2));
 
-    ctx.save();
-    ctx.globalAlpha = visibility * 0.88;
+    g.save();
+    g.globalAlpha = visibility * 0.92;
 
     const haloRadius = r * (2.6 + arc * 0.9);
-    const glow = ctx.createRadialGradient(cx, cy, r * 0.35, cx, cy, haloRadius);
-    glow.addColorStop(0, "rgba(226, 240, 255, 0.24)");
-    glow.addColorStop(0.5, "rgba(182, 214, 250, 0.08)");
+    const glow = g.createRadialGradient(cx, cy, r * 0.35, cx, cy, haloRadius);
+    glow.addColorStop(0, "rgba(226, 240, 255, 0.26)");
+    glow.addColorStop(0.5, "rgba(182, 214, 250, 0.09)");
     glow.addColorStop(1, "rgba(182, 214, 250, 0)");
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(cx, cy, haloRadius, 0, Math.PI * 2);
-    ctx.fill();
+    g.fillStyle = glow;
+    g.beginPath();
+    g.arc(cx, cy, haloRadius, 0, Math.PI * 2);
+    g.fill();
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(16, 22, 36, 0.86)";
-    ctx.fill();
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.fillStyle = "rgba(16, 22, 36, 0.86)";
+    g.fill();
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.clip();
+    g.save();
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.clip();
 
     const waxing = phase <= 0.5;
     const k = Math.cos(phase * Math.PI * 2);
 
-    ctx.fillStyle = "#f4f8ff";
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, waxing ? -Math.PI / 2 : Math.PI / 2, waxing ? Math.PI / 2 : -Math.PI / 2);
-    ctx.fill();
+    g.fillStyle = "#f4f8ff";
+    g.beginPath();
+    g.arc(cx, cy, r, waxing ? -Math.PI / 2 : Math.PI / 2, waxing ? Math.PI / 2 : -Math.PI / 2);
+    g.fill();
 
     const rx = Math.max(0.5, Math.abs(k) * r);
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2);
+    g.beginPath();
+    g.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2);
     const gibbous = phase > 0.25 && phase < 0.75;
-    ctx.fillStyle = gibbous ? "#f4f8ff" : "rgba(16, 22, 36, 0.9)";
-    ctx.fill();
+    g.fillStyle = gibbous ? "#f4f8ff" : "rgba(16, 22, 36, 0.9)";
+    g.fill();
 
-    ctx.fillStyle = "rgba(148, 170, 202, 0.22)";
-    ctx.beginPath();
-    ctx.arc(cx - 4.2, cy - 3.2, 3.3, 0, Math.PI * 2);
-    ctx.arc(cx + 5.1, cy + 4.0, 2.5, 0, Math.PI * 2);
-    ctx.arc(cx + 2.0, cy - 7.2, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    g.fillStyle = "rgba(148, 170, 202, 0.22)";
+    g.beginPath();
+    g.arc(cx - 4.2, cy - 3.2, 3.3, 0, Math.PI * 2);
+    g.arc(cx + 5.1, cy + 4.0, 2.5, 0, Math.PI * 2);
+    g.arc(cx + 2.0, cy - 7.2, 1.8, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(220, 236, 255, 0.34)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    g.beginPath();
+    g.arc(cx, cy, r, 0, Math.PI * 2);
+    g.strokeStyle = "rgba(220, 236, 255, 0.36)";
+    g.lineWidth = 1;
+    g.stroke();
 
-    ctx.restore();
+    g.restore();
   }
 
   function drawSingleIcicle(x, y, len, baseW, angle, glintVal) {
@@ -1202,15 +1454,85 @@
     return { x: fresh.x, y: fresh.y };
   }
 
-  // Snowy Owl that periodically glides in and perches on different spots across the screen
+  function pickHangoutPerch() {
+    const elevated = owlPerches.filter((p) => !p.onSnow);
+    if (!elevated.length) return null;
+    const preferred = elevated.filter((p) => p.key === "search" || p.key.startsWith("card-") || p.key === "brand");
+    const pool = preferred.length ? preferred : elevated;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function pickSafeSnowReturnX(barLedge) {
+    if (!barLedge) return vw * 0.35;
+    const leftSafe = barLedge.left + Math.min(180, barLedge.width * 0.24);
+    const rightSafe = barLedge.right - Math.min(180, barLedge.width * 0.22);
+    if (snowman && Math.abs(leftSafe - snowman.x) > Math.abs(rightSafe - snowman.x)) {
+      return leftSafe;
+    }
+    return rightSafe;
+  }
+
+  // Snowy Owl that glides in, puffs snow clouds on landing/takeoff, and very rarely takes the bunny for a cozy hangout!
   function updateAndDrawSnowOwl(dt, barLedge) {
     if (!owlPerches.length) {
+      if (bunny && (bunny.state === "carried" || bunny.state === "hangout")) {
+        bunny.state = "hop";
+      }
       owl = null;
       return;
     }
 
     if (!owl) {
       if (simTime >= nextOwlAt) {
+        // Very rare wholesome Owl & Bunny Hangout check (~14% chance when bunny is strolling safely on the snowbank)
+        const canHangout =
+          owlVisitCount >= 1 &&
+          simTime >= owlHangoutCooldown &&
+          barLedge &&
+          bunny &&
+          (bunny.state === "hop" || bunny.state === "pause") &&
+          bunny.x > barLedge.left + 90 &&
+          bunny.x < barLedge.right - 90 &&
+          (!snowman || Math.abs(bunny.x - snowman.x) > 70) &&
+          Math.random() < 0.14;
+
+        if (canHangout) {
+          const hangoutPerch = pickHangoutPerch();
+          if (hangoutPerch) {
+            owlVisitCount += 1;
+            owlHangoutCooldown = simTime + 95 + Math.random() * 45;
+            const bGroundY = getSnowYAt(barLedge, bunny.x);
+            const enterFromRight = bunny.x < vw * 0.55;
+            const startX = enterFromRight ? vw + 44 : -44;
+            const startY = Math.max(36, Math.min(vh * 0.28, bGroundY - 210));
+            owl = {
+              state: "pickup_approach", // pickup_approach | carry_to_perch | hangout | carry_return | depart
+              perch: hangoutPerch,
+              carryingBunny: false,
+              x: startX,
+              y: startY,
+              startX,
+              startY,
+              ctrlX: (startX + bunny.x) * 0.5,
+              ctrlY: Math.max(60, bGroundY - 125),
+              returnX: pickSafeSnowReturnX(barLedge),
+              t: 0,
+              dur: 2.15,
+              dir: enterFromRight ? -1 : 1,
+              wingPhase: 0,
+              perchTimer: 0,
+              perchDur: 6.8 + Math.random() * 2.6,
+              blinkTimer: 1.4,
+              blinking: 0,
+              headTilt: 0,
+              headTarget: 0,
+              headTimer: 1.1,
+              exitRight: true
+            };
+            return;
+          }
+        }
+
         const target = pickOwlPerch(barLedge);
         if (!target) return;
         owlVisitCount += 1;
@@ -1222,6 +1544,7 @@
         owl = {
           state: "approach", // approach | perched | depart
           perch: target,
+          carryingBunny: false,
           x: startX,
           y: startY,
           startX,
@@ -1251,7 +1574,184 @@
 
     const liveTarget = resolveOwlPerchCoords(owl.perch, barLedge);
 
-    if (owl.state === "approach") {
+    if (owl.state === "pickup_approach") {
+      if (!bunny || !barLedge) {
+        owl.state = "depart";
+        owl.t = 0;
+        owl.dur = 2.2;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.ctrlX = vw * 0.5;
+        owl.ctrlY = Math.max(30, owl.y - 50);
+      } else {
+        const targetX = bunny.x;
+        const targetY = getSnowYAt(barLedge, bunny.x) - 16;
+        owl.t += dt / owl.dur;
+        const u = Math.min(1, owl.t);
+        const e = 1 - Math.pow(1 - u, 2.2);
+        const inv = 1 - e;
+        const prevX = owl.x;
+        owl.x = inv * inv * owl.startX + 2 * inv * e * owl.ctrlX + e * e * targetX;
+        owl.y = inv * inv * owl.startY + 2 * inv * e * owl.ctrlY + e * e * targetY;
+        owl.dir = owl.x < prevX ? -1 : 1;
+
+        // Pause the bunny gently as the owl swoops down to scoop it up
+        if (u > 0.65 && bunny.state === "hop") {
+          bunny.state = "pause";
+          bunny.pauseTimer = 1.6;
+        }
+
+        owl.wingPhase += dt * (u > 0.72 ? 17 : 11);
+        wingLift = Math.sin(owl.wingPhase) * 13;
+        bodyLean = 0.24;
+
+        if (u >= 1) {
+          spawnOwlSnowCloud(targetX, targetY + 14, 0, barLedge, 1.05);
+          bunny.state = "carried";
+          owl.carryingBunny = true;
+          owl.state = "carry_to_perch";
+          owl.t = 0;
+          owl.dur = 2.55;
+          owl.startX = owl.x;
+          owl.startY = owl.y;
+          const dest = liveTarget || { x: vw * 0.5, y: 58 };
+          owl.ctrlX = (owl.startX + dest.x) * 0.5;
+          owl.ctrlY = Math.max(32, Math.min(owl.startY, dest.y) - 65);
+        }
+      }
+    } else if (owl.state === "carry_to_perch") {
+      const dest = liveTarget;
+      if (!dest || !bunny) {
+        owl.state = "carry_return";
+        owl.t = 0;
+        owl.dur = 2.2;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.ctrlX = (owl.x + (owl.returnX || vw * 0.35)) * 0.5;
+        owl.ctrlY = Math.max(40, owl.y - 45);
+      } else {
+        owl.t += dt / owl.dur;
+        const u = Math.min(1, owl.t);
+        const e = u * u * (3 - 2 * u);
+        const inv = 1 - e;
+        const prevX = owl.x;
+        owl.x = inv * inv * owl.startX + 2 * inv * e * owl.ctrlX + e * e * dest.x;
+        owl.y = inv * inv * owl.startY + 2 * inv * e * owl.ctrlY + e * e * dest.y;
+        owl.dir = owl.x < prevX ? -1 : 1;
+
+        owl.wingPhase += dt * 13.5;
+        wingLift = Math.sin(owl.wingPhase) * 14;
+        bodyLean = 0.16;
+
+        // Draw the dangling bunny gently held beneath the owl's talons!
+        bunny.x = owl.x;
+        bunny.y = owl.y + 18 + Math.sin(owl.wingPhase) * 1.4;
+        bunny.dir = owl.dir;
+
+        if (u >= 1) {
+          owl.state = "hangout";
+          owl.carryingBunny = false;
+          owl.x = dest.x;
+          owl.y = dest.y;
+          owl.perchTimer = 0;
+          const bunnySide = dest.x > vw * 0.62 ? -22 : 22;
+          owl.bunnyOffsetX = bunnySide;
+          owl.dir = bunnySide > 0 ? 1 : -1;
+          bunny.state = "hangout";
+          bunny.x = dest.x + bunnySide;
+          bunny.y = dest.y + 1;
+          bunny.dir = bunnySide > 0 ? -1 : 1;
+          bunny.wiggleTime = 0;
+          spawnOwlSnowCloud(dest.x + bunnySide * 0.4, dest.y + 1, 0, null, 1.15);
+        }
+      }
+    } else if (owl.state === "hangout") {
+      if (!liveTarget || !bunny) {
+        owl.perchTimer = owl.perchDur;
+      } else {
+        owl.x = liveTarget.x;
+        owl.y = liveTarget.y;
+        bunny.x = liveTarget.x + (owl.bunnyOffsetX || 22);
+        bunny.y = liveTarget.y + 1;
+        bunny.wiggleTime += dt;
+      }
+      isFlying = false;
+      owl.perchTimer += dt;
+
+      owl.blinkTimer -= dt;
+      if (owl.blinkTimer <= 0) {
+        owl.blinking = 0.16;
+        owl.blinkTimer = 1.9 + Math.random() * 2.2;
+      }
+      if (owl.blinking > 0) owl.blinking = Math.max(0, owl.blinking - dt);
+
+      owl.headTimer -= dt;
+      if (owl.headTimer <= 0) {
+        // Look fondly over toward the bunny sitting beside it
+        const towardBunny = (owl.bunnyOffsetX || 22) > 0 ? 0.22 : -0.22;
+        owl.headTarget = Math.random() < 0.65 ? towardBunny : (Math.random() - 0.5) * 0.28;
+        owl.headTimer = 1.1 + Math.random() * 1.5;
+      }
+      owl.headTilt += (owl.headTarget - owl.headTilt) * Math.min(1, dt * 5.5);
+
+      if (owl.perchTimer >= owl.perchDur) {
+        spawnOwlSnowCloud(owl.x + (owl.bunnyOffsetX || 22) * 0.4, owl.y + 1, -owl.dir, null, 1.1);
+        if (bunny) bunny.state = "carried";
+        owl.carryingBunny = !!bunny;
+        owl.state = "carry_return";
+        owl.t = 0;
+        owl.dur = 2.45;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.returnX = pickSafeSnowReturnX(barLedge);
+        const retY = barLedge ? getSnowYAt(barLedge, owl.returnX) - 16 : vh - 80;
+        owl.ctrlX = (owl.startX + owl.returnX) * 0.5;
+        owl.ctrlY = Math.max(36, Math.min(owl.startY, retY) - 48);
+      }
+    } else if (owl.state === "carry_return") {
+      const targetX = owl.returnX || vw * 0.35;
+      const targetY = barLedge ? getSnowYAt(barLedge, targetX) - 16 : vh - 80;
+      owl.t += dt / owl.dur;
+      const u = Math.min(1, owl.t);
+      const e = 1 - Math.pow(1 - u, 2.1);
+      const inv = 1 - e;
+      const prevX = owl.x;
+      owl.x = inv * inv * owl.startX + 2 * inv * e * owl.ctrlX + e * e * targetX;
+      owl.y = inv * inv * owl.startY + 2 * inv * e * owl.ctrlY + e * e * targetY;
+      owl.dir = owl.x < prevX ? -1 : 1;
+
+      owl.wingPhase += dt * (u > 0.78 ? 16 : 12.5);
+      wingLift = Math.sin(owl.wingPhase) * 13;
+      bodyLean = 0.18;
+
+      if (bunny && owl.carryingBunny) {
+        bunny.x = owl.x;
+        bunny.y = owl.y + 18 + Math.sin(owl.wingPhase) * 1.2;
+        bunny.dir = owl.dir;
+      }
+
+      if (u >= 1) {
+        spawnOwlSnowCloud(targetX, targetY + 14, 0, barLedge, 1.15);
+        if (bunny) {
+          bunny.x = targetX;
+          bunny.y = undefined;
+          bunny.state = "pause";
+          bunny.pauseTimer = 1.1;
+          bunny.wiggleTime = 0;
+          bunny.interactedSnowman = false;
+        }
+        owl.carryingBunny = false;
+        owl.state = "depart";
+        owl.t = 0;
+        owl.dur = 2.6;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.exitRight = owl.x < vw * 0.55;
+        owl.ctrlX = owl.exitRight ? Math.min(vw - 60, owl.x + vw * 0.36) : Math.max(60, owl.x - vw * 0.36);
+        owl.ctrlY = Math.max(24, owl.y - 110);
+        owl.dir = owl.exitRight ? 1 : -1;
+      }
+    } else if (owl.state === "approach") {
       if (!liveTarget) {
         owl.state = "depart";
         owl.t = 0;
@@ -1281,12 +1781,12 @@
           owl.y = liveTarget.y;
           owl.perchTimer = 0;
           owl.dir = 1;
-          spawnPowderPuff(liveTarget.x, liveTarget.y + 1, 0, 5, 0.55);
+          // Billowing snow-cloud poof on landing!
+          spawnOwlSnowCloud(liveTarget.x, liveTarget.y + 1, 0, owl.perch?.onSnow ? barLedge : null, 1.1);
         }
       }
     } else if (owl.state === "perched") {
       if (!liveTarget) {
-        // Perch scrolled out of view — gracefully take off!
         owl.perchTimer = owl.perchDur;
       } else {
         owl.x = liveTarget.x;
@@ -1319,7 +1819,8 @@
         owl.ctrlX = owl.exitRight ? Math.min(vw - 60, owl.x + vw * 0.36) : Math.max(60, owl.x - vw * 0.36);
         owl.ctrlY = Math.max(18, owl.y - 52);
         owl.dir = owl.exitRight ? 1 : -1;
-        spawnPowderPuff(owl.x, owl.y + 1, -owl.dir, 4, 0.55);
+        // Billowing snow-cloud poof on takeoff!
+        spawnOwlSnowCloud(owl.x, owl.y + 1, -owl.dir, owl.perch?.onSnow ? barLedge : null, 1.05);
       }
     } else if (owl.state === "depart") {
       owl.t += dt / owl.dur;
@@ -1530,6 +2031,27 @@
     }
 
     ctx.restore();
+
+    // Subtle warm friendship sparkle floating between the Owl and Bunny during their rare hangout!
+    if (owl.state === "hangout" && bunny) {
+      const midX = (owl.x + bunny.x) * 0.5;
+      const midY = Math.min(owl.y, bunny.y) - 22 - Math.sin(simTime * 3.2) * 2.5;
+      const pulse = 0.45 + 0.45 * Math.sin(simTime * 4.5);
+      ctx.save();
+      ctx.fillStyle = `rgba(253, 224, 71, ${pulse.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(midX, midY, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(254, 240, 138, ${(pulse * 0.85).toFixed(2)})`;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(midX - 3.6, midY);
+      ctx.lineTo(midX + 3.6, midY);
+      ctx.moveTo(midX, midY - 3.6);
+      ctx.lineTo(midX, midY + 3.6);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function getSnowYAt(barLedge, x) {
@@ -1906,6 +2428,24 @@
       }
     }
 
+    if (bunny.state === "carried" || bunny.state === "hangout") {
+      // Positioned & coordinated by the Snowy Owl during the rare hangout sequence!
+      const bx = bunny.x;
+      const by = typeof bunny.y === "number" ? bunny.y : getSnowYAt(barLedge, bx);
+      const isCarried = bunny.state === "carried";
+      const earWiggle = Math.sin(simTime * (isCarried ? 10 : 8)) * 0.24;
+      const swayRot = isCarried ? Math.sin(simTime * 7.5) * 0.1 : 0;
+      drawBunnySprite(bx, by, bunny.dir, {
+        jumpOffset: isCarried ? 6 : 0,
+        bodyRot: swayRot,
+        dizzyStars: false,
+        earWiggle,
+        hopPhase: isCarried ? 0.5 : 0,
+        showShadow: !isCarried
+      });
+      return;
+    }
+
     if (bunny.state === "pause") {
       bunny.pauseTimer -= dt;
       bunny.wiggleTime += dt;
@@ -2022,16 +2562,30 @@
         ? Math.sin(bunny.wiggleTime * 13) * 0.28
         : -jumpOffset * 0.012;
 
+    drawBunnySprite(bunny.x, by, bunny.dir, {
+      jumpOffset,
+      bodyRot,
+      dizzyStars,
+      earWiggle,
+      hopPhase: bunny.hopPhase,
+      showShadow: true
+    });
+  }
+
+  function drawBunnySprite(bx, by, dir, opts) {
+    const { jumpOffset, bodyRot, dizzyStars, earWiggle, hopPhase, showShadow } = opts;
     ctx.save();
-    ctx.translate(bunny.x, by);
+    ctx.translate(bx, by);
 
-    // Shadow on snow surface
-    ctx.fillStyle = "rgba(96, 126, 168, 0.28)";
-    ctx.beginPath();
-    ctx.ellipse(0, jumpOffset + 1, Math.max(3.5, 8.5 - jumpOffset * 0.12), 2.2, 0, 0, Math.PI * 2);
-    ctx.fill();
+    // Shadow on snow/perch surface
+    if (showShadow) {
+      ctx.fillStyle = "rgba(96, 126, 168, 0.28)";
+      ctx.beginPath();
+      ctx.ellipse(0, jumpOffset + 1, Math.max(3.5, 8.5 - jumpOffset * 0.12), 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    ctx.scale(bunny.dir, 1);
+    ctx.scale(dir, 1);
     if (bodyRot) {
       ctx.translate(0, -7);
       ctx.rotate(bodyRot);
@@ -2058,7 +2612,7 @@
     ctx.fill();
 
     // Cozy matching crimson scarf around the bunny's neck with fluttering trailing tails!
-    const scarfFlutter = Math.sin(simTime * 7.5 + bunny.hopPhase * 5) * 1.9 + (jumpOffset > 2 ? 1.8 : 0);
+    const scarfFlutter = Math.sin(simTime * 7.5 + hopPhase * 5) * 1.9 + (jumpOffset > 2 ? 1.8 : 0);
     ctx.strokeStyle = "#f43f5e";
     ctx.lineWidth = 2.2;
     ctx.lineCap = "round";
@@ -2172,7 +2726,7 @@
 
     if (dizzyStars) {
       ctx.save();
-      ctx.translate(bunny.x, by - 24);
+      ctx.translate(bx, by - 24);
       for (let k = 0; k < 3; k++) {
         const ang = simTime * 6.5 + (k * Math.PI * 2) / 3;
         const sx = Math.cos(ang) * 10;
@@ -2263,21 +2817,30 @@
       windScale;
 
     ctx.clearRect(0, 0, vw, vh);
+    bgCtx.clearRect(0, 0, vw, vh);
 
     const barLedge = ledges.find((l) => l.sel === ".transport-bar");
     const groundClipY = barLedge ? barLedge.top + 2 : vh;
 
-    // Clip the entire winter scene cleanly above the play-button toolbar so zero snow bleeds through it!
+    // ===== LAYER 1: BEHIND-UI BACKDROP CANVAS (Stars, Moon, Clouds, Sculpted Mountains + Cozy Cabin) =====
+    // Strictly behind album artwork, Quick Picks, and cards so mountains NEVER clip UI content!
+    bgCtx.save();
+    bgCtx.beginPath();
+    bgCtx.rect(0, 0, vw, groundClipY);
+    bgCtx.clip();
+    drawSkyAndClouds(bgCtx, dt);
+    drawTravelingMoon(bgCtx, dt);
+    drawBackgroundSnowField(bgCtx, barLedge, dt);
+    bgCtx.restore();
+
+    // ===== LAYER 3: INTERACTIVE FOREGROUND CANVAS (Snow, Ledges, Search Icicles, Snowman, Bunny, Owl) =====
+    // Clip cleanly above the play-button toolbar so zero snow bleeds through it!
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, vw, groundClipY);
     ctx.clip();
 
-    // 1. Sky backdrop: twinkling stars, shooting stars, traveling moon, drifting winter clouds
-    drawSkyAndClouds(dt);
-    drawTravelingMoon(dt);
-
-    // 2. Far background snow layer (lands/stops cleanly at the ground line, never crosses toolbar)
+    // 1. Far background snow layer (stops cleanly at the ground line)
     for (let i = 0; i < flakes.length; i++) {
       const f = flakes[i];
       if (f.layer !== "far") continue;
@@ -2302,10 +2865,7 @@
       drawFlake(f, renderX);
     }
 
-    // 3. Distant snow-capped mountains + 3D twilight hills behind transport bar
-    drawBackgroundSnowField(barLedge);
-
-    // 4. Snow drifts on UI ledges (and deeper ground snowbank above transport bar)
+    // 2. Snow drifts on UI ledges (corner-shedding spindrift on cards + deeper ground snowbank above toolbar)
     for (const ledge of ledges) {
       const isGround = ledge.sel === ".transport-bar";
       relaxAndErode(ledge.bins, ledge.maxH, dt, ledge.left, ledge.top, isGround);
@@ -2318,15 +2878,16 @@
       drawDrift(0, vh, vw, floorBins, 22);
     }
 
-    // 5. Growing, wiggling, breaking icicles + shattering shards
+    // 3. Search-bar-only growing, wiggling, breaking icicles + shattering shards
     updateAndDrawIcicles(dt, barLedge);
 
-    // 6. Snowman & costumed Snow Bunny (hat + scarf) physics on the bottom snowbank
+    // 4. Snowman & winter-bundled Snow Bunny (hat + scarf)
     updateAndDrawSnowman(dt, barLedge);
     updateAndDrawBunny(dt, barLedge);
 
-    // 7. Snowy Owl flying in to perch on different spots across the screen
+    // 5. Snowy Owl + rare Owl & Bunny Hangout + billowing snow-cloud poofs
     updateAndDrawSnowOwl(dt, barLedge);
+    updateAndDrawSnowClouds(dt, groundClipY);
 
     // 8. Midground & Foreground bokeh snow — ALL stop and pile up on the ground snowbank above the toolbar
     for (let i = 0; i < flakes.length; i++) {
@@ -2433,6 +2994,7 @@
     if (!ensureCanvas()) return;
     active = true;
     canvas.classList.add("active");
+    bgCanvas.classList.add("active");
     if (!stars.length) initStars();
     if (!clouds.length) initClouds();
     scanLedges();
@@ -2456,11 +3018,17 @@
     rollingBalls = [];
     fallingIcicles = [];
     iceShards = [];
+    snowClouds = [];
+    chimneySmoke = [];
     shootingStar = null;
     syncTopBarReadout(false);
     if (canvas && ctx) {
       ctx.clearRect(0, 0, vw, vh);
       canvas.classList.remove("active");
+    }
+    if (bgCanvas && bgCtx) {
+      bgCtx.clearRect(0, 0, vw, vh);
+      bgCanvas.classList.remove("active");
     }
   }
 

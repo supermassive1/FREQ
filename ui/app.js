@@ -498,6 +498,7 @@
 
     // Quick Picks
     if (h.quick_picks.length) {
+      const likedIds = new Set((state.liked_tracks || []).map((lt) => lt.video_id).filter(Boolean));
       html += `
         <section class="shelf">
           <div class="shelf-header">
@@ -507,15 +508,40 @@
             </div>
           </div>
           <div class="quick-picks-grid">
-            ${h.quick_picks.map((t, i) => `
+            ${h.quick_picks.map((t, i) => {
+              const artistLabel = cleanArtist(t.artist);
+              const ctxLabel = (t.album && t.album.trim() && t.album.trim().toLowerCase() !== t.title.trim().toLowerCase())
+                ? t.album.trim()
+                : "";
+              const subText = ctxLabel ? `${artistLabel} · ${ctxLabel}` : artistLabel;
+              const isLiked = Boolean(t.video_id && likedIds.has(t.video_id));
+              const durText = t.duration_sec && t.duration_sec > 0 ? fmtTime(t.duration_sec) : "";
+              return `
               <div class="qp-row ${curVid && t.video_id === curVid ? "active" : ""}" data-play-qp="${i}">
-                <div class="qp-art">${artHtml(t.thumbnail_url, t.title, false)}</div>
+                <div class="qp-art">
+                  ${artHtml(t.thumbnail_url, t.title, false)}
+                  <div class="qp-play-overlay" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="6,4 20,12 6,20"></polygon></svg>
+                  </div>
+                </div>
                 <div class="qp-meta">
                   <div class="qp-title">${esc(t.title)}</div>
-                  <div class="qp-sub">${esc(cleanArtist(t.artist))}</div>
+                  <div class="qp-sub">${esc(subText)}</div>
+                </div>
+                <div class="qp-right">
+                  <div class="qp-actions">
+                    <button type="button" class="qp-icon-btn ${isLiked ? "liked" : ""}" data-like-qp="${i}" title="${isLiked ? "Liked" : "Like song"}" aria-label="Like ${esc(t.title)}">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="${isLiked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z"></path><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>
+                    </button>
+                    <button type="button" class="qp-icon-btn" data-mix-qp="${i}" title="Start similar mix" aria-label="Similar mix for ${esc(t.title)}">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"></circle><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"></path></svg>
+                    </button>
+                  </div>
+                  ${durText ? `<span class="qp-dur">${esc(durText)}</span>` : ""}
                 </div>
               </div>
-            `).join("")}
+              `;
+            }).join("")}
           </div>
         </section>
       `;
@@ -672,6 +698,26 @@
       el.addEventListener("click", () => {
         const track = h.quick_picks[Number(el.dataset.playQp)];
         if (track) invoke("play_or_inject_track", { track });
+      });
+    });
+    main.querySelectorAll("[data-like-qp]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const track = h.quick_picks[Number(btn.dataset.likeQp)];
+        if (!track) return;
+        btn.classList.add("liked");
+        invoke("rate_track", { track, rating: "like" });
+      });
+    });
+    main.querySelectorAll("[data-mix-qp]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const track = h.quick_picks[Number(btn.dataset.mixQp)];
+        if (!track) return;
+        invoke("search_and_play", {
+          query: `${cleanArtist(track.artist)} ${track.title} similar songs mix`,
+          label: `Similar to ${track.title}`
+        });
       });
     });
     main.querySelectorAll("[data-play-disc]").forEach((el) => {
