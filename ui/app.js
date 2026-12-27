@@ -279,7 +279,9 @@
 
   function renderTopAndSidebar() {
     if (!state) return;
-    document.body.dataset.theme = state.theme_mode || "Ambient";
+    const activeTheme = state.theme_mode || "Ambient";
+    document.body.dataset.theme = activeTheme;
+    window.FreqWinterSnow?.syncTheme(activeTheme);
     $("app-version").textContent = `v${state.version}`;
     const curT = currentTrack();
     const curVidNow = curT?.video_id || "";
@@ -1025,6 +1027,7 @@
               ${[
                 { id: "Ambient", label: "FREQ Dark" },
                 { id: "FreqStudio", label: "FREQ Studio" },
+                { id: "WinterSnow", label: "Winter Snow ❄" },
                 { id: "Oled", label: "FREQ OLED" },
                 { id: "Light", label: "Studio Light" },
                 { id: "Spotify", label: "Spotify Skin" },
@@ -1289,6 +1292,7 @@
             ${[
               { id: "Ambient", label: "FREQ Dark" },
               { id: "FreqStudio", label: "FREQ Studio" },
+              { id: "WinterSnow", label: "Winter Snow ❄" },
               { id: "Oled", label: "OLED" },
               { id: "Light", label: "Light" },
               { id: "Spotify", label: "Spotify" },
@@ -1934,6 +1938,7 @@
     renderMain();
     if (stageOpen) renderLyricsStage();
     if (launcherOpen) renderLauncher();
+    window.FreqWinterSnow?.rescan();
   }
 
   async function init() {

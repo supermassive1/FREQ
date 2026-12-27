@@ -11,6 +11,7 @@ pub enum ThemeMode {
     #[serde(alias = "StudioDark")]
     Ambient,
     FreqStudio,
+    WinterSnow,
     Oled,
     Light,
     Spotify,

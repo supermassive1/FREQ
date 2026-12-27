@@ -4,6 +4,11 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.34] — 2026-12-26
+### Interactive "Winter Snow" Theme & Cleaner Import Playlist Naming
+* **New "Winter Snow" Interactive Theme:** Select **Winter Snow** in **Settings → Themes & Stage Appearance** (or **Lyrics Stage → Options**) for a dreamy dark winter midnight palette with animated, lightweight snow pixels that drift on gentle wind gusts, pile up naturally on top of album artwork cards, your search bar, active tabs, and the bottom playback bar, and blow across drifts so snow never sits static.
+* **Source-Based Imported Playlist Names:** Imported playlists now default cleanly to **Last.fm Import**, **Spotify Import**, **Apple Import**, or **CSV Import** (auto-detecting Last.fm/Spotify/Apple CSVs) instead of naming the playlist after the first imported artist.
+
 ## [v0.4.33] — 2026-12-26
 ### Smart Batched Discography Importer & Priority Artist/Genre Focus
 * **Transparent YouTube Batching Alert:** When importing large libraries, FREQ clearly lets you know that YouTube enforces daily playlist limits (not FREQ), imports your first wave immediately, and **silently batches the remaining songs in the background over time**.

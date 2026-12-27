@@ -419,9 +419,10 @@ fn fetch_spotify_playlist(url_or_id: &str) -> Result<ImportPreview, String> {
         return Err("No tracks found in that Spotify link. Make sure the playlist is public, or upload a CSV export.".to_string());
     }
 
+    let _ = title;
     Ok(ImportPreview {
         source: "Spotify".to_string(),
-        suggested_title: title,
+        suggested_title: "Spotify Import".to_string(),
         note: format!("Loaded {} tracks from Spotify public playlist.", tracks.len()),
         tracks,
         top_artists,
@@ -522,9 +523,10 @@ fn fetch_apple_music_playlist(url: &str) -> Result<ImportPreview, String> {
         return Err("Apple Music did not expose public tracks for that URL. Ensure the playlist is shared publicly, or upload a CSV export.".to_string());
     }
 
+    let _ = playlist_title;
     Ok(ImportPreview {
         source: "Apple Music".to_string(),
-        suggested_title: playlist_title,
+        suggested_title: "Apple Import".to_string(),
         note: format!("Loaded {} tracks from Apple Music playlist.", tracks.len()),
         tracks,
         top_artists,
@@ -625,9 +627,10 @@ fn fetch_lastfm_profile(username_or_url: &str, mode: &str) -> Result<ImportPrevi
         ));
     }
 
+    let _ = label;
     Ok(ImportPreview {
         source: "Last.fm".to_string(),
-        suggested_title: label,
+        suggested_title: "Last.fm Import".to_string(),
         note: format!("Loaded {} tracks from Last.fm profile '{user}'.", tracks.len()),
         tracks,
         top_artists,
@@ -646,24 +649,38 @@ pub fn preview_import(
         if tracks.is_empty() {
             return Err("Could not detect any tracks in the CSV or text. Make sure your CSV has Track/Title and Artist columns, or use 'Artist - Song' lines.".to_string());
         }
-        let clean_src = match source.to_lowercase().as_str() {
-            "csv" => "CSV",
-            "spotify" => "Spotify",
-            "applemusic" | "apple" => "Apple Music",
-            "lastfm" => "Last.fm",
-            _ => "CSV",
+        let raw_head = raw_text
+            .lines()
+            .take(5)
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let (clean_src, default_pl_name) = match source.to_lowercase().as_str() {
+            "spotify" => ("Spotify", "Spotify Import"),
+            "applemusic" | "apple" => ("Apple Music", "Apple Import"),
+            "lastfm" => ("Last.fm", "Last.fm Import"),
+            _ => {
+                if raw_head.contains("scrobble")
+                    || raw_head.contains("lastfm")
+                    || raw_head.contains("last.fm")
+                    || raw_head.contains("uts")
+                {
+                    ("Last.fm", "Last.fm Import")
+                } else if raw_head.contains("spotify")
+                    || raw_head.contains("exportify")
+                    || raw_head.contains("track uri")
+                {
+                    ("Spotify", "Spotify Import")
+                } else if raw_head.contains("apple") || raw_head.contains("itunes") {
+                    ("Apple Music", "Apple Import")
+                } else {
+                    ("CSV", "CSV Import")
+                }
+            }
         };
-        let top_lead = top_artists
-            .first()
-            .map(|a| format!("{} Mix", a.artist))
-            .unwrap_or_else(|| format!("{clean_src} Imported Playlist"));
         return Ok(ImportPreview {
             source: clean_src.to_string(),
-            suggested_title: if clean_src == "CSV" {
-                format!("FREQ {top_lead}")
-            } else {
-                format!("{clean_src} Imported Playlist")
-            },
+            suggested_title: default_pl_name.to_string(),
             note: format!(
                 "Analyzed {total_raw_rows} rows → {} unique tracks & {} top artists.",
                 tracks.len(),

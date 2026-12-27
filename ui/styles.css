@@ -2495,3 +2495,119 @@ body[data-theme="FreqStudio"] .scrub-fill {
   background: rgba(229, 57, 69, 0.08);
   border: 1px solid rgba(229, 57, 69, 0.28);
 }
+
+/* ================= WINTER SNOW INTERACTIVE THEME ================= */
+.winter-snow-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 165;
+  pointer-events: none;
+  display: none;
+}
+.winter-snow-canvas.active {
+  display: block;
+}
+
+body[data-theme="WinterSnow"] {
+  --bg: #0b0e14;
+  --bg-elevated: #111520;
+  --bg-card: #151a27;
+  --bg-hover: #1e2536;
+  --border: rgba(203, 224, 255, 0.11);
+  --border-subtle: rgba(203, 224, 255, 0.07);
+  --text: #eef4ff;
+  --text-muted: #93a4be;
+  --accent: #7dd3fc;
+  --accent-hover: #bae6fd;
+  --accent-soft: rgba(125, 211, 252, 0.25);
+}
+
+body[data-theme="WinterSnow"] .app-shell {
+  background: radial-gradient(ellipse 85% 55% at 50% -8%, rgba(147, 197, 253, 0.12), #0b0e14 62%);
+}
+body[data-theme="WinterSnow"] .top-bar {
+  background: rgba(13, 17, 25, 0.9);
+  border-bottom: 1px solid rgba(203, 224, 255, 0.1);
+}
+body[data-theme="WinterSnow"] .brand-dot {
+  background: #141925;
+  border-color: #7dd3fc;
+  color: #f0f7ff;
+  box-shadow: 0 0 14px rgba(125, 211, 252, 0.28);
+}
+body[data-theme="WinterSnow"] .brand-name {
+  font-family: "Bahnschrift", "DIN Alternate", "Segoe UI Variable Display", "Inter", system-ui, sans-serif;
+  letter-spacing: 0.16em;
+  color: #f1f6ff;
+}
+body[data-theme="WinterSnow"] .sidebar {
+  background: rgba(14, 18, 27, 0.92);
+  border-right: 1px solid rgba(203, 224, 255, 0.09);
+}
+body[data-theme="WinterSnow"] .nav-item.active {
+  background: rgba(125, 211, 252, 0.13);
+  color: #ffffff;
+  border: 1px solid rgba(186, 230, 253, 0.22);
+}
+body[data-theme="WinterSnow"] .main-view {
+  background: transparent;
+}
+body[data-theme="WinterSnow"] .search-pill {
+  background: rgba(21, 26, 39, 0.92);
+  border: 1px solid rgba(203, 224, 255, 0.15);
+  border-radius: 12px;
+}
+body[data-theme="WinterSnow"] .search-pill:focus-within {
+  border-color: rgba(125, 211, 252, 0.55);
+  box-shadow: 0 0 0 2px rgba(125, 211, 252, 0.18);
+}
+body[data-theme="WinterSnow"] .card {
+  background: rgba(21, 26, 39, 0.88);
+  border: 1px solid rgba(203, 224, 255, 0.11);
+  border-radius: 14px;
+  padding: 12px;
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+body[data-theme="WinterSnow"] .card:hover {
+  background: rgba(30, 38, 56, 0.94);
+  border-color: rgba(186, 230, 253, 0.3);
+  transform: translateY(-2px);
+}
+body[data-theme="WinterSnow"] .panel-box {
+  background: rgba(20, 25, 37, 0.9);
+  border: 1px solid rgba(203, 224, 255, 0.11);
+  border-radius: 14px;
+}
+body[data-theme="WinterSnow"] .mood-chip {
+  background: rgba(25, 31, 46, 0.88);
+  border: 1px solid rgba(203, 224, 255, 0.12);
+  color: #cbd8ec;
+}
+body[data-theme="WinterSnow"] .mood-chip.active {
+  background: #e8f2ff;
+  border-color: #e8f2ff;
+  color: #0b0e14;
+  font-weight: 600;
+}
+body[data-theme="WinterSnow"] .transport-bar {
+  background: rgba(14, 18, 27, 0.94);
+  border-top: 1px solid rgba(203, 224, 255, 0.14);
+}
+body[data-theme="WinterSnow"] .play-btn {
+  background: #e8f2ff;
+  color: #0b0e14;
+  box-shadow: 0 4px 18px rgba(125, 211, 252, 0.32);
+}
+body[data-theme="WinterSnow"] .play-btn:hover {
+  background: #ffffff;
+}
+body[data-theme="WinterSnow"] .scrub-fill {
+  background: linear-gradient(90deg, #7dd3fc, #e0f2fe);
+}
+body[data-theme="WinterSnow"] .btn-primary {
+  background: #38bdf8;
+  color: #08101c;
+}
+body[data-theme="WinterSnow"] .btn-primary:hover {
+  background: #7dd3fc;
+}
