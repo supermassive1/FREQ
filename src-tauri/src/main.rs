@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 use storage::{
     CachedCommunityPlaylist, FreqProfileStore, ScrobbleEntry, StageEffect, ThemeMode, TrackItem,
     UiSkin,

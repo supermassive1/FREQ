@@ -425,7 +425,7 @@ pub fn create_youtube_playlist(
         .send_json(payload)
         .map_err(|e| format_ureq_err("YouTube create playlist failed", e))?;
 
-    let val: Value = resp
+    let val: serde_json::Value = resp
         .into_json()
         .map_err(|e| format!("Invalid create playlist response JSON: {e}"))?;
     val.get("id")

@@ -4,7 +4,7 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
-## [v0.4.28] — 2026-12-26
+## [v0.4.29] — 2026-12-26
 ### Free Playlist Importer (Spotify, Apple Music & Last.fm)
 * **Onboarding Playlist Import Prompt:** New users are now asked right in the startup launcher whether they want to import existing playlists from **Spotify**, **Apple Music**, or **Last.fm** (with a one-click **Yes** or **No, Skip** choice).
 * **Import Anytime from Settings:** Established users can launch the **Playlist Importer** anytime under **Settings → Playlist Import & Transfer**.
