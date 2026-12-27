@@ -58,7 +58,7 @@ jobs:
           # Extract release notes for this version from CHANGELOG.md
           $notesLines = @("Release FREQ v$ver")
           if (Test-Path "CHANGELOG.md") {
-            $allLines = Get-Content "CHANGELOG.md"
+            $allLines = Get-Content "CHANGELOG.md" -Encoding UTF8
             $header = "## [v$ver]"
             $capturing = $false
             $extracted = @()
