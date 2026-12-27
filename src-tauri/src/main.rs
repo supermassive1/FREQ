@@ -18,9 +18,10 @@ use api::{
     fetch_playlist_tracks, fetch_video_comments_with_fallback, rename_youtube_playlist,
     search_music_ranked, ArtistInfo, SearchDropdownResult, TrackCommentsResponse, fetch_subscribed_artists,
     fetch_suggested_music, fetch_user_playlists, now_unix_secs, open_folder_in_file_manager,
-    rate_youtube_video, resolve_track_artist, resolve_video_id_recursive, fetch_local_weather, fetch_vibe_radio_tracks,
-    fetch_vibe_radio_tracks_with_peers, run_oauth_loopback_flow, search_music_ranked_zero_quota,
-    upgrade_artwork_url, FreshRelease, LocalWeather, SubscribedArtist, YouTubePlaylistSummary,
+    open_mailto_url, rate_youtube_video, resolve_track_artist, resolve_video_id_recursive,
+    fetch_local_weather, fetch_vibe_radio_tracks, fetch_vibe_radio_tracks_with_peers,
+    run_oauth_loopback_flow, search_music_ranked_zero_quota, upgrade_artwork_url, FreshRelease,
+    LocalWeather, SubscribedArtist, YouTubePlaylistSummary,
 };
 use lyrics::fetch_lrclib_lyrics;
 use platform::Platform;
@@ -30,9 +31,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use storage::{
-    CachedArtistGraph, PendingPlaylistBatch, PendingPlaylistTrack,
+    CachedArtistGraph, PendingPlaylistBatch, PendingPlaylistTrack, PlaylistFolder,
     CachedCommunityPlaylist, FreqProfileStore, ScrobbleEntry, StageEffect, ThemeMode, TrackItem,
     UiSkin,
 };
@@ -197,10 +198,14 @@ pub struct AppSnapshot {
     pub signed_in: bool,
     pub yt_session_connected: bool,
     pub connected_account: String,
+    pub account_handle: String,
+    pub connected_email: String,
+    pub email_scope_consented: bool,
     pub onboarding_dismissed: bool,
     pub status: String,
     pub tracks: Vec<TrackItem>,
     pub playlists: Vec<YouTubePlaylistSummary>,
+    pub playlist_folders: Vec<PlaylistFolder>,
     pub liked_tracks: Vec<TrackItem>,
     pub subscribed_artists: Vec<SubscribedArtist>,
     pub fresh_releases: Vec<FreshRelease>,
@@ -290,6 +295,7 @@ struct BackendState {
     search_cache: HashMap<String, (u64, SearchDropdownResult)>,
     weather_cache: Option<(u64, LocalWeather)>,
     graph_fetching_artists: HashSet<String>,
+    last_media_action: HashMap<String, Instant>,
 }
 
 type SharedState = Arc<Mutex<BackendState>>;
@@ -1345,10 +1351,14 @@ impl BackendState {
             signed_in: self.is_signed_in(),
             yt_session_connected: self.store.yt_auth.yt_session_connected,
             connected_account: self.store.yt_auth.connected_account.clone(),
+            account_handle: self.store.yt_auth.account_handle.clone(),
+            connected_email: self.store.yt_auth.connected_email.clone(),
+            email_scope_consented: self.store.yt_auth.email_scope_consented,
             onboarding_dismissed: self.store.onboarding_dismissed,
             status: self.status.clone(),
             tracks: self.tracks.clone(),
             playlists: self.playlists.clone(),
+            playlist_folders: self.store.playlist_folders.clone(),
             liked_tracks: self.liked_tracks.clone(),
             subscribed_artists: enriched_subscribed,
             fresh_releases: enriched_fresh,
@@ -1778,8 +1788,14 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
 }
 
 #[tauri::command]
-fn start_google_signin(app: AppHandle, state: State<'_, SharedState>, read_only: Option<bool>) -> Result<(), String> {
+fn start_google_signin(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    read_only: Option<bool>,
+    include_email: Option<bool>,
+) -> Result<(), String> {
     let ro = read_only.unwrap_or(false);
+    let inc_email = include_email.unwrap_or(false);
     let (client_id, client_secret) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         guard.status = if ro {
@@ -1794,8 +1810,8 @@ fn start_google_signin(app: AppHandle, state: State<'_, SharedState>, read_only:
     };
     emit_snapshot(&app, &state);
     let shared = state.inner().clone();
-    thread::spawn(move || match run_oauth_loopback_flow(client_id, client_secret, ro) {
-        Ok((access_token, refresh_token, expires_in, account_label)) => {
+    thread::spawn(move || match run_oauth_loopback_flow(client_id, client_secret, ro, inc_email) {
+        Ok((access_token, refresh_token, expires_in, account_label, account_handle, account_email)) => {
             if let Ok(mut guard) = shared.lock() {
                 guard.store.yt_auth.access_token = access_token;
                 if !refresh_token.is_empty() {
@@ -1803,6 +1819,13 @@ fn start_google_signin(app: AppHandle, state: State<'_, SharedState>, read_only:
                 }
                 guard.store.yt_auth.expires_at_unix = now_unix_secs() + expires_in;
                 guard.store.yt_auth.connected_account = account_label.clone();
+                guard.store.yt_auth.account_handle = account_handle;
+                guard.store.yt_auth.email_scope_consented = inc_email;
+                if inc_email {
+                    guard.store.yt_auth.connected_email = account_email;
+                } else {
+                    guard.store.yt_auth.connected_email.clear();
+                }
                 let _ = guard.store.save();
                 guard.status = format!("Connected Google Library ({account_label})");
             }
@@ -1824,6 +1847,9 @@ fn sign_out_google(app: AppHandle, state: State<'_, SharedState>) -> Result<(), 
         guard.store.yt_auth.refresh_token.clear();
         guard.store.yt_auth.expires_at_unix = 0;
         guard.store.yt_auth.connected_account.clear();
+        guard.store.yt_auth.account_handle.clear();
+        guard.store.yt_auth.connected_email.clear();
+        guard.store.yt_auth.email_scope_consented = false;
         guard.store.yt_auth.yt_session_connected = false;
         guard.playlists.clear();
         guard.selected_playlist_id = None;
@@ -2307,6 +2333,83 @@ fn toggle_mute_internal(app: AppHandle, state: SharedState) {
         let _ = guard.store.save();
     }
     emit_snapshot(&app, &state);
+}
+
+fn seek_relative_internal(app: AppHandle, state: SharedState, delta_sec: f32) {
+    if let Ok(mut guard) = state.lock() {
+        let dur = guard.current_track().duration_sec as f32;
+        let max_pos = if dur > 1.0 { (dur - 1.0).max(0.0) } else { 36000.0 };
+        let next = (guard.position_sec + delta_sec).clamp(0.0, max_pos);
+        guard.position_sec = next;
+        guard.player.seek_to(next);
+    }
+    emit_snapshot(&app, &state);
+}
+
+fn should_fire_media_action(state: &SharedState, key: &str, cooldown_ms: u64) -> bool {
+    if let Ok(mut guard) = state.lock() {
+        let now = Instant::now();
+        if let Some(prev) = guard.last_media_action.get(key) {
+            if now.duration_since(*prev) < Duration::from_millis(cooldown_ms) {
+                return false;
+            }
+        }
+        guard.last_media_action.insert(key.to_string(), now);
+        true
+    } else {
+        true
+    }
+}
+
+fn dispatch_media_action_internal(app: AppHandle, state: SharedState, action: &str) {
+    match action {
+        "play_pause" => {
+            if should_fire_media_action(&state, "play_pause", 180) {
+                toggle_play_pause_internal(app, state);
+            }
+        }
+        "stop" => {
+            if should_fire_media_action(&state, "stop", 180) {
+                pause_playback_internal(app, state);
+            }
+        }
+        "next" => {
+            if should_fire_media_action(&state, "next", 200) {
+                next_track_internal(app, state);
+            }
+        }
+        "prev" => {
+            if should_fire_media_action(&state, "prev", 200) {
+                prev_track_internal(app, state);
+            }
+        }
+        "vol_up" => {
+            if should_fire_media_action(&state, "vol_up", 60) {
+                adjust_volume_internal(app, state, 0.05);
+            }
+        }
+        "vol_down" => {
+            if should_fire_media_action(&state, "vol_down", 60) {
+                adjust_volume_internal(app, state, -0.05);
+            }
+        }
+        "mute" => {
+            if should_fire_media_action(&state, "mute", 180) {
+                toggle_mute_internal(app, state);
+            }
+        }
+        "seek_fwd" => {
+            if should_fire_media_action(&state, "seek_fwd", 120) {
+                seek_relative_internal(app, state, 10.0);
+            }
+        }
+        "seek_back" => {
+            if should_fire_media_action(&state, "seek_back", 120) {
+                seek_relative_internal(app, state, -10.0);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[tauri::command]
@@ -3460,6 +3563,7 @@ fn main() {
         search_cache: HashMap::new(),
         weather_cache: None,
         graph_fetching_artists: HashSet::new(),
+        last_media_action: HashMap::new(),
     }));
 
     let state_for_events = Arc::clone(&shared_state);
@@ -3583,6 +3687,9 @@ fn main() {
                         PlayerEvent::FallbackActive { video_id } => {
                             logger::log_event("FALLBACK", &format!("FallbackActive video_id={video_id}"));
                         }
+                        PlayerEvent::MediaKey { action } => {
+                            dispatch_media_action_internal(app_handle.clone(), Arc::clone(&state_bg), &action);
+                        }
                         PlayerEvent::Error { code, detail } => {
                             let (track_title, track_artist, track_vid) = if let Ok(guard) = state_bg.lock() {
                                 let t = guard.current_track();
@@ -3624,29 +3731,16 @@ fn main() {
                 .name("media-keys-dispatch".to_string())
                 .spawn(move || {
                     while let Ok(action) = media_rx.recv() {
-                        match action {
-                            media_keys::MediaKeyAction::PlayPause => {
-                                toggle_play_pause_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
-                            }
-                            media_keys::MediaKeyAction::Stop => {
-                                pause_playback_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
-                            }
-                            media_keys::MediaKeyAction::NextTrack => {
-                                next_track_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
-                            }
-                            media_keys::MediaKeyAction::PrevTrack => {
-                                prev_track_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
-                            }
-                            media_keys::MediaKeyAction::VolumeUp => {
-                                adjust_volume_internal(app_for_keys.clone(), Arc::clone(&state_for_keys), 0.05);
-                            }
-                            media_keys::MediaKeyAction::VolumeDown => {
-                                adjust_volume_internal(app_for_keys.clone(), Arc::clone(&state_for_keys), -0.05);
-                            }
-                            media_keys::MediaKeyAction::VolumeMute => {
-                                toggle_mute_internal(app_for_keys.clone(), Arc::clone(&state_for_keys));
-                            }
-                        }
+                        let key = match action {
+                            media_keys::MediaKeyAction::PlayPause => "play_pause",
+                            media_keys::MediaKeyAction::Stop => "stop",
+                            media_keys::MediaKeyAction::NextTrack => "next",
+                            media_keys::MediaKeyAction::PrevTrack => "prev",
+                            media_keys::MediaKeyAction::VolumeUp => "vol_up",
+                            media_keys::MediaKeyAction::VolumeDown => "vol_down",
+                            media_keys::MediaKeyAction::VolumeMute => "mute",
+                        };
+                        dispatch_media_action_internal(app_for_keys.clone(), Arc::clone(&state_for_keys), key);
                     }
                 });
 
@@ -3712,7 +3806,17 @@ fn main() {
             get_artist_info,
             browse_playlist_tracks,
             browse_genre_tracks,
-            play_collection_tracks
+            play_collection_tracks,
+            dispatch_media_key,
+            seek_relative,
+            adjust_volume,
+            create_playlist_empty,
+            create_playlist_folder,
+            delete_playlist_folder,
+            assign_playlist_to_folder,
+            close_app,
+            get_diagnostics_bundle,
+            open_mailto_report
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");
@@ -3853,4 +3957,216 @@ fn play_collection_tracks(
     select_track_internal(app, state.inner().clone(), idx);
     Ok(())
 }
+
+#[tauri::command]
+fn dispatch_media_key(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    action: String,
+) -> Result<(), String> {
+    dispatch_media_action_internal(app, state.inner().clone(), action.trim());
+    Ok(())
+}
+
+#[tauri::command]
+fn seek_relative(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    delta_sec: f32,
+) -> Result<(), String> {
+    seek_relative_internal(app, state.inner().clone(), delta_sec);
+    Ok(())
+}
+
+#[tauri::command]
+fn adjust_volume(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    delta: f32,
+) -> Result<(), String> {
+    adjust_volume_internal(app, state.inner().clone(), delta);
+    Ok(())
+}
+
+#[tauri::command]
+fn create_playlist_empty(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playlist_title: String,
+    privacy: String,
+    include_current: Option<bool>,
+) -> Result<(), String> {
+    let clean_title = playlist_title.trim().to_string();
+    if clean_title.is_empty() {
+        return Err("Please enter a name for the new playlist.".to_string());
+    }
+    let (track, mut auth, signed_in) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        (guard.current_track(), guard.store.yt_auth.clone(), guard.is_signed_in())
+    };
+    if !signed_in {
+        emit_toast(&app, "Connect your Google account first to create playlists.".to_string(), true);
+        return Ok(());
+    }
+    let add_cur = include_current.unwrap_or(false);
+    let shared = state.inner().clone();
+    thread::spawn(move || {
+        let token = match ensure_valid_access_token(&mut auth) {
+            Ok(t) => t,
+            Err(err) => {
+                emit_toast(&app, err, true);
+                return;
+            }
+        };
+        let new_id = match create_youtube_playlist(
+            &token,
+            &clean_title,
+            "Created with FREQ Desktop Music Player",
+            &privacy,
+        ) {
+            Ok(id) => id,
+            Err(err) => {
+                emit_toast(&app, err, true);
+                return;
+            }
+        };
+        let mut added_count = 0u32;
+        if add_cur && !track.video_id.trim().is_empty() {
+            if add_video_to_youtube_playlist(&token, &new_id, track.video_id.trim()).is_ok() {
+                added_count = 1;
+            }
+        }
+        let mut next_playlists = fetch_user_playlists(&token).unwrap_or_default();
+        if !next_playlists.iter().any(|p| p.id == new_id) {
+            next_playlists.insert(
+                0,
+                YouTubePlaylistSummary {
+                    id: new_id.clone(),
+                    title: clean_title.clone(),
+                    item_count: added_count,
+                },
+            );
+        }
+        if let Ok(mut guard) = shared.lock() {
+            guard.playlists = next_playlists;
+            guard.store.playlists_created_count = guard.store.playlists_created_count.saturating_add(1);
+            let _ = guard.store.save();
+            guard.status = format!("Created playlist '{clean_title}'");
+        }
+        let _ = app.emit("playlist-created", serde_json::json!({ "id": new_id, "title": clean_title }));
+        emit_snapshot(&app, &shared);
+        emit_toast(&app, format!("Created playlist '{clean_title}'"), false);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn create_playlist_folder(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    name: String,
+) -> Result<PlaylistFolder, String> {
+    let clean = name.trim().to_string();
+    if clean.is_empty() {
+        return Err("Please enter a folder name.".to_string());
+    }
+    let folder = PlaylistFolder {
+        id: format!("folder_{}", now_unix_secs()),
+        name: clean.clone(),
+        playlist_ids: Vec::new(),
+    };
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.playlist_folders.push(folder.clone());
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    emit_toast(&app, format!("Created folder '{clean}'"), false);
+    Ok(folder)
+}
+
+#[tauri::command]
+fn delete_playlist_folder(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    folder_id: String,
+) -> Result<(), String> {
+    let fid = folder_id.trim();
+    if fid.is_empty() {
+        return Ok(());
+    }
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.playlist_folders.retain(|f| f.id != fid);
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    emit_toast(&app, "Playlist folder removed.".to_string(), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn assign_playlist_to_folder(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playlist_id: String,
+    folder_id: Option<String>,
+) -> Result<(), String> {
+    let pid = playlist_id.trim().to_string();
+    if pid.is_empty() {
+        return Ok(());
+    }
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        for f in &mut guard.store.playlist_folders {
+            f.playlist_ids.retain(|id| id != &pid);
+        }
+        if let Some(target_fid) = folder_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(folder) = guard.store.playlist_folders.iter_mut().find(|f| f.id == target_fid) {
+                folder.playlist_ids.push(pid);
+            }
+        }
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+fn close_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[derive(Clone, Serialize)]
+pub struct DiagnosticsBundle {
+    pub version: String,
+    pub os: String,
+    pub arch: String,
+    pub theme: String,
+    pub signed_in: bool,
+    pub yt_session_connected: bool,
+    pub debug_logging: bool,
+    pub recent_logs: String,
+}
+
+#[tauri::command]
+fn get_diagnostics_bundle(state: State<'_, SharedState>) -> Result<DiagnosticsBundle, String> {
+    let guard = state.lock().map_err(|e| e.to_string())?;
+    Ok(DiagnosticsBundle {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+        theme: format!("{:?}", guard.store.theme_mode),
+        signed_in: guard.is_signed_in(),
+        yt_session_connected: guard.store.yt_auth.yt_session_connected,
+        debug_logging: guard.store.debug_logging,
+        recent_logs: logger::read_recent_sanitized_log(25),
+    })
+}
+
+#[tauri::command]
+fn open_mailto_report(mailto_url: String) -> Result<(), String> {
+    open_mailto_url(&mailto_url)
+}
+
 

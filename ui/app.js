@@ -40,7 +40,14 @@
   let activeSearchContext = "";
   let fontFilterQuery = "";
   let fontCatalogInjected = false;
-  const loadedFonts = new Set(["Plus Jakarta Sans", "Outfit", "Manrope", "DM Sans"]);
+  const loadedFonts = new Set(["Plus Jakarta Sans", "Outfit", "Manrope", "DM Sans", "Open Sans"]);
+  let helpSubTab = "shortcuts"; // "shortcuts" | "account" | "troubleshoot"
+  let showAccountEmailPlain = false;
+  let openMenuName = null;
+  let collapsedFolderIds = new Set();
+  let selectedFolderId = null;
+  let cachedDiagnostics = null;
+  const DEV_SUPPORT_EMAIL = "IanPeterson.Edu@gmail.com";
 
   // Nested Artist Info state (never added to sidebar!)
   let artistInfoName = "";
@@ -865,10 +872,31 @@
       btn.classList.toggle("active", btn.dataset.tab === sidebarTab);
     });
 
-    // Sidebar playlists (clicking browses the playlist without interrupting current playback)
+    // Sidebar playlists & playlist folders (clicking browses the playlist without interrupting current playback)
     const plWrap = $("sidebar-playlists");
     const browsingLiked = activeTab === "collection" && collectionView?.kind === "liked";
     const browsingSuggested = activeTab === "collection" && collectionView?.kind === "suggested";
+    const folders = Array.isArray(state.playlist_folders) ? state.playlist_folders : [];
+    const plById = new Map((state.playlists || []).map((p) => [p.id, p]));
+    const assignedPlIds = new Set();
+    for (const f of folders) {
+      for (const pid of (f.playlist_ids || [])) {
+        if (plById.has(pid)) assignedPlIds.add(pid);
+      }
+    }
+
+    const renderPlBtn = (pl) => {
+      const isBrowsing = activeTab === "collection" && collectionView?.kind === "playlist" && collectionView?.id === pl.id;
+      const isAct = isBrowsing || (activeTab !== "collection" && state.selected_playlist_id === pl.id);
+      const isFresh = newlyCreatedPlaylistIds.has(pl.id);
+      return `
+        <button class="pl-row ${isAct ? "active" : ""} ${isFresh ? "pl-new-glow" : ""}" data-pl-id="${esc(pl.id)}" data-pl-title="${esc(pl.title)}" title="Click to browse · Right-click to rename, organize, or play">
+          <div class="pl-title">${esc(pl.title)}</div>
+          <div class="pl-sub">Playlist • ${pl.item_count} items</div>
+        </button>
+      `;
+    };
+
     let html = `
       <button class="pl-row ${browsingLiked ? "active" : ""}" id="sb-liked">
         <div class="pl-title">Liked Music</div>
@@ -879,16 +907,33 @@
         <div class="pl-sub">Auto playlist</div>
       </button>
     `;
-    for (const pl of state.playlists) {
-      const isBrowsing = activeTab === "collection" && collectionView?.kind === "playlist" && collectionView?.id === pl.id;
-      const isAct = isBrowsing || (activeTab !== "collection" && state.selected_playlist_id === pl.id);
-      const isFresh = newlyCreatedPlaylistIds.has(pl.id);
+
+    for (const folder of folders) {
+      const isCollapsed = collapsedFolderIds.has(folder.id);
+      const isSel = selectedFolderId === folder.id;
+      const folderPls = (folder.playlist_ids || []).map((id) => plById.get(id)).filter(Boolean);
       html += `
-        <button class="pl-row ${isAct ? "active" : ""} ${isFresh ? "pl-new-glow" : ""}" data-pl-id="${esc(pl.id)}" data-pl-title="${esc(pl.title)}" title="Click to browse · Right-click to rename or play">
-          <div class="pl-title">${esc(pl.title)}</div>
-          <div class="pl-sub">Playlist • ${pl.item_count} items</div>
-        </button>
+        <div class="sb-folder-group">
+          <div class="sb-folder-head ${isSel ? "active" : ""}" data-folder-toggle="${esc(folder.id)}" role="button" tabindex="0" title="Click to expand/collapse · Press Delete when selected to remove folder">
+            <span class="sb-folder-left">
+              <span style="opacity:.7;font-size:10px">${isCollapsed ? "▸" : "▾"}</span>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span class="sb-folder-name">${esc(folder.name)}</span>
+            </span>
+            <button type="button" class="sb-folder-del" data-folder-del="${esc(folder.id)}" title="Delete folder (playlists remain in your library)" aria-label="Delete folder ${esc(folder.name)}">✕</button>
+          </div>
+          ${isCollapsed ? "" : `
+            <div class="sb-folder-items">
+              ${folderPls.length ? folderPls.map(renderPlBtn).join("") : `<div class="sb-folder-empty">Right-click a playlist to move it here</div>`}
+            </div>
+          `}
+        </div>
       `;
+    }
+
+    for (const pl of state.playlists) {
+      if (assignedPlIds.has(pl.id)) continue;
+      html += renderPlBtn(pl);
     }
     plWrap.innerHTML = html;
 
@@ -904,9 +949,28 @@
       const seed = t?.artist ? resolveTrackArtist(t.artist, t.title).artist : ((state.taste_seeds && state.taste_seeds[0]) || "Synthwave");
       openGenreView(`Suggested (${seed})`, `${seed} mix official audio`, currentOriginTab || "library", "AUTO PLAYLIST", "suggested");
     });
+    plWrap.querySelectorAll("[data-folder-toggle]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-folder-del]")) return;
+        const fid = el.dataset.folderToggle;
+        selectedFolderId = fid;
+        if (collapsedFolderIds.has(fid)) collapsedFolderIds.delete(fid);
+        else collapsedFolderIds.add(fid);
+        renderTopAndSidebar();
+      });
+    });
+    plWrap.querySelectorAll("[data-folder-del]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const fid = btn.dataset.folderDel;
+        if (selectedFolderId === fid) selectedFolderId = null;
+        invoke?.("delete_playlist_folder", { folderId: fid });
+      });
+    });
     plWrap.querySelectorAll("[data-pl-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
         hidePlaylistContextMenu();
+        selectedFolderId = null;
         if (newlyCreatedPlaylistIds.has(btn.dataset.plId)) {
           newlyCreatedPlaylistIds.delete(btn.dataset.plId);
         }
@@ -3556,9 +3620,13 @@
           <span style="color:${state.signed_in ? "var(--green)" : "var(--text-muted)"};font-weight:600">${state.signed_in ? "Connected" : "Not connected"}</span>
         </div>
         <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Syncs your playlists, liked music, subscribed artists, and Home shelves. Google groups playlist &amp; like editing under its generic "Manage your YouTube account" wording—FREQ never posts comments or deletes videos.</p>
-        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:12px;cursor:pointer;line-height:1.4">
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:8px;cursor:pointer;line-height:1.4">
           <input type="checkbox" id="m-oauth-readonly" style="margin-top:2px" />
           <span><strong>Read-Only Mode</strong> <span style="color:var(--text-muted)">(View-only access — syncs your library without write permissions; disables creating/renaming playlists or liking tracks from FREQ)</span></span>
+        </label>
+        <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:12px;cursor:pointer;line-height:1.4">
+          <input type="checkbox" id="m-oauth-email" style="margin-top:2px" ${state.email_scope_consented ? "checked" : ""} />
+          <span><strong>Show my Google email in Help → Account Info (Optional Consent)</strong> <span style="color:var(--text-muted)">— Off by default. Requests read-only Google email scope and stores it strictly locally on your device.</span></span>
         </label>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button id="m-oauth" class="btn-primary">${state.signed_in ? "Reconnect Google OAuth" : "Sign in with Google"}</button>
@@ -3585,7 +3653,8 @@
     $("modal-backdrop").classList.remove("hidden");
     $("m-oauth").onclick = () => {
       const readOnly = !!$("m-oauth-readonly")?.checked;
-      invoke("start_google_signin", { readOnly });
+      const includeEmail = !!$("m-oauth-email")?.checked;
+      invoke("start_google_signin", { readOnly, includeEmail });
     };
     $("m-signout")?.addEventListener("click", () => invoke("sign_out_google"));
     $("m-sess").onclick = () => invoke("open_session_login");
@@ -3604,6 +3673,17 @@
   function openPlaylistContextMenu(clientX, clientY, playlistId, playlistTitle) {
     const menu = $("playlist-context-menu");
     if (!menu) return;
+    const folders = Array.isArray(state?.playlist_folders) ? state.playlist_folders : [];
+    const currentFolder = folders.find((f) => (f.playlist_ids || []).includes(playlistId));
+    const folderItemsHtml = folders.length
+      ? `<div class="mb-sep"></div>` +
+        folders.map((f) => `
+          <button type="button" class="ctx-menu-item" data-ctx-move-folder="${esc(f.id)}">
+            <span>${currentFolder?.id === f.id ? "✓ " : "↳ "}Move to ${esc(f.name)}</span>
+          </button>
+        `).join("") +
+        (currentFolder ? `<button type="button" class="ctx-menu-item" data-ctx-move-folder=""><span>Remove from Folder</span></button>` : "")
+      : "";
     menu.innerHTML = `
       <div class="ctx-menu-header">${esc(playlistTitle)}</div>
       <button type="button" class="ctx-menu-item" id="ctx-pl-rename">
@@ -3614,10 +3694,11 @@
         <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
         <span>Play Playlist</span>
       </button>
+      ${folderItemsHtml}
     `;
     menu.classList.remove("hidden");
-    const menuW = 200;
-    const menuH = 112;
+    const menuW = 220;
+    const menuH = 120 + folders.length * 36;
     const x = Math.min(window.innerWidth - menuW - 10, Math.max(8, clientX));
     const y = Math.min(window.innerHeight - menuH - 10, Math.max(8, clientY));
     menu.style.left = `${x}px`;
@@ -3633,6 +3714,13 @@
       activeTab = "library";
       renderAll();
     };
+    menu.querySelectorAll("[data-ctx-move-folder]").forEach((btn) => {
+      btn.onclick = () => {
+        hidePlaylistContextMenu();
+        const targetFid = btn.dataset.ctxMoveFolder || null;
+        invoke?.("assign_playlist_to_folder", { playlistId, folderId: targetFid });
+      };
+    });
   }
 
   function openRenamePlaylistModal(playlistId, currentTitle) {
@@ -3803,6 +3891,442 @@
     $("m-pl-close").onclick = closeModal;
   }
 
+  function maskEmailForPrivacy(email) {
+    const e = String(email || "").trim();
+    const at = e.indexOf("@");
+    if (at <= 1) return e ? "***" : "";
+    return `${e.slice(0, 2)}${"*".repeat(Math.min(6, Math.max(2, at - 2)))}${e.slice(at)}`;
+  }
+
+  function openCreatePlaylistModal() {
+    const t = currentTrack();
+    const card = $("modal-card");
+    card.style.maxWidth = "460px";
+    card.innerHTML = `
+      <div class="modal-header" style="margin-bottom:10px">
+        <h2 style="font-size:18px;margin:0">New Playlist</h2>
+        <button class="icon-btn" id="m-np-x" aria-label="Close">✕</button>
+      </div>
+      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">Create a new playlist directly on your connected YouTube Music account (Ctrl+N).</p>
+      <div class="imp-field" style="margin-bottom:10px">
+        <label for="m-np-name">Playlist Name</label>
+        <input id="m-np-name" class="imp-input" type="text" maxlength="150" placeholder="e.g., Late Night Instrumentals" />
+      </div>
+      <div class="imp-field" style="margin-bottom:10px">
+        <label for="m-np-privacy">Visibility</label>
+        <select id="m-np-privacy" class="imp-input">
+          <option value="private">Private</option>
+          <option value="unlisted">Unlisted</option>
+          <option value="public">Public</option>
+        </select>
+      </div>
+      ${t && t.video_id ? `
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;margin-bottom:14px;cursor:pointer">
+          <input type="checkbox" id="m-np-addcur" />
+          <span>Add currently playing song (${esc(t.title)})</span>
+        </label>
+      ` : ""}
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button id="m-np-cancel" class="btn-secondary">Cancel</button>
+        <button id="m-np-save" class="btn-primary">Create Playlist</button>
+      </div>
+    `;
+    $("modal-backdrop").classList.remove("hidden");
+    const input = $("m-np-name");
+    setTimeout(() => input?.focus(), 30);
+
+    const closeModal = () => {
+      card.style.maxWidth = "";
+      $("modal-backdrop").classList.add("hidden");
+    };
+    const submit = async () => {
+      const title = (input?.value || "").trim();
+      if (!title) {
+        showToast("Enter a playlist name.", true);
+        input?.focus();
+        return;
+      }
+      const privacy = $("m-np-privacy")?.value || "private";
+      const includeCurrent = !!$("m-np-addcur")?.checked;
+      const btn = $("m-np-save");
+      if (btn) { btn.disabled = true; btn.textContent = "Creating..."; }
+      try {
+        await invoke?.("create_playlist_empty", { playlistTitle: title, privacy, includeCurrent });
+        closeModal();
+      } catch (err) {
+        showToast(String(err), true);
+        if (btn) { btn.disabled = false; btn.textContent = "Create Playlist"; }
+      }
+    };
+    $("m-np-save").onclick = submit;
+    $("m-np-cancel").onclick = closeModal;
+    $("m-np-x").onclick = closeModal;
+    input?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); submit(); }
+    });
+  }
+
+  function openCreateFolderModal() {
+    const card = $("modal-card");
+    card.style.maxWidth = "440px";
+    card.innerHTML = `
+      <div class="modal-header" style="margin-bottom:10px">
+        <h2 style="font-size:18px;margin:0">New Playlist Folder</h2>
+        <button class="icon-btn" id="m-nf-x" aria-label="Close">✕</button>
+      </div>
+      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">Organize your sidebar playlists into custom folders (Ctrl+Shift+N). Right-click any playlist to move it into a folder.</p>
+      <div class="imp-field" style="margin-bottom:14px">
+        <label for="m-nf-name">Folder Name</label>
+        <input id="m-nf-name" class="imp-input" type="text" maxlength="80" placeholder="e.g., Focus, Workout, Road Trips" />
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button id="m-nf-cancel" class="btn-secondary">Cancel</button>
+        <button id="m-nf-save" class="btn-primary">Create Folder</button>
+      </div>
+    `;
+    $("modal-backdrop").classList.remove("hidden");
+    const input = $("m-nf-name");
+    setTimeout(() => input?.focus(), 30);
+
+    const closeModal = () => {
+      card.style.maxWidth = "";
+      $("modal-backdrop").classList.add("hidden");
+    };
+    const submit = async () => {
+      const name = (input?.value || "").trim();
+      if (!name) {
+        showToast("Enter a folder name.", true);
+        input?.focus();
+        return;
+      }
+      try {
+        await invoke?.("create_playlist_folder", { name });
+        closeModal();
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    };
+    $("m-nf-save").onclick = submit;
+    $("m-nf-cancel").onclick = closeModal;
+    $("m-nf-x").onclick = closeModal;
+    input?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); submit(); }
+    });
+  }
+
+  function renderHelp() {
+    const main = $("main-view");
+    const acctName = state.signed_in ? (state.connected_account || "Connected YouTube Account") : "Not signed in";
+    const acctHandle = state.account_handle || "";
+    const rawEmail = state.connected_email || "";
+    const emailDisplay = !rawEmail
+      ? (state.signed_in ? "Not shared (consent not enabled)" : "Not signed in")
+      : (showAccountEmailPlain ? rawEmail : maskEmailForPrivacy(rawEmail));
+
+    main.innerHTML = `
+      <div class="shelf-header">
+        <div>
+          <div class="shelf-kicker">COMMAND REFERENCE &amp; SUPPORT</div>
+          <h1 class="shelf-title">Help &amp; Troubleshooting</h1>
+        </div>
+      </div>
+
+      <div class="help-page">
+        <div class="help-tabs" role="tablist">
+          <button type="button" class="help-tab-btn ${helpSubTab === "shortcuts" ? "active" : ""}" data-help-tab="shortcuts">Keyboard Commands</button>
+          <button type="button" class="help-tab-btn ${helpSubTab === "account" ? "active" : ""}" data-help-tab="account">Account Information</button>
+          <button type="button" class="help-tab-btn ${helpSubTab === "troubleshoot" ? "active" : ""}" data-help-tab="troubleshoot">Troubleshooting &amp; Report Issue</button>
+        </div>
+
+        ${helpSubTab === "shortcuts" ? `
+          <div class="panel-box">
+            <div class="settings-section-head">
+              <h3>Keyboard &amp; Multimedia Shortcuts</h3>
+              <span class="settings-section-meta">All shortcuts work across FREQ</span>
+            </div>
+            <div class="shortcut-grid">
+              <div class="shortcut-card">
+                <h4>File &amp; Application</h4>
+                <div class="shortcut-row"><span>New Playlist</span><kbd class="shortcut-kbd">Ctrl + N</kbd></div>
+                <div class="shortcut-row"><span>New Playlist Folder</span><kbd class="shortcut-kbd">Ctrl + Shift + N</kbd></div>
+                <div class="shortcut-row"><span>Open Preferences / Settings</span><kbd class="shortcut-kbd">Ctrl + P</kbd></div>
+                <div class="shortcut-row"><span>Reset / Reload Application</span><kbd class="shortcut-kbd">Ctrl + Shift + R</kbd></div>
+                <div class="shortcut-row"><span>Close FREQ</span><kbd class="shortcut-kbd">Alt + F4</kbd></div>
+              </div>
+
+              <div class="shortcut-card">
+                <h4>Edit &amp; Search</h4>
+                <div class="shortcut-row"><span>Search Library &amp; YouTube</span><kbd class="shortcut-kbd">Ctrl + F</kbd></div>
+                <div class="shortcut-row"><span>Cut</span><kbd class="shortcut-kbd">Ctrl + Y</kbd></div>
+                <div class="shortcut-row"><span>Copy (Selection or Track)</span><kbd class="shortcut-kbd">Ctrl + C</kbd></div>
+                <div class="shortcut-row"><span>Paste</span><kbd class="shortcut-kbd">Ctrl + V</kbd></div>
+                <div class="shortcut-row"><span>Delete</span><kbd class="shortcut-kbd">Delete</kbd></div>
+                <div class="shortcut-row"><span>Select All</span><kbd class="shortcut-kbd">Ctrl + A</kbd></div>
+              </div>
+
+              <div class="shortcut-card">
+                <h4>Playback &amp; Seeking</h4>
+                <div class="shortcut-row"><span>Play / Pause</span><kbd class="shortcut-kbd">Space</kbd></div>
+                <div class="shortcut-row"><span>Previous Track</span><kbd class="shortcut-kbd">Ctrl + ←</kbd></div>
+                <div class="shortcut-row"><span>Next Track</span><kbd class="shortcut-kbd">Ctrl + →</kbd></div>
+                <div class="shortcut-row"><span>Seek Forward 10 Seconds</span><kbd class="shortcut-kbd">Shift + →</kbd></div>
+                <div class="shortcut-row"><span>Seek Backward 10 Seconds</span><kbd class="shortcut-kbd">Shift + ←</kbd></div>
+                <div class="shortcut-row"><span>Toggle Shuffle</span><kbd class="shortcut-kbd">Ctrl + S</kbd></div>
+                <div class="shortcut-row"><span>Toggle Repeat</span><kbd class="shortcut-kbd">Ctrl + R</kbd></div>
+              </div>
+
+              <div class="shortcut-card">
+                <h4>Volume &amp; Hardware Multimedia Keys</h4>
+                <div class="shortcut-row"><span>Volume Up (+5%)</span><kbd class="shortcut-kbd">Ctrl + ↑</kbd></div>
+                <div class="shortcut-row"><span>Volume Down (-5%)</span><kbd class="shortcut-kbd">Ctrl + ↓</kbd></div>
+                <div class="shortcut-row"><span>Mute / Unmute</span><kbd class="shortcut-kbd">M</kbd></div>
+                <div class="shortcut-row"><span>Keyboard Play / Pause Key</span><kbd class="shortcut-kbd">Media Play/Pause</kbd></div>
+                <div class="shortcut-row"><span>Keyboard Previous / Next Keys</span><kbd class="shortcut-kbd">Media Prev / Next</kbd></div>
+                <div class="shortcut-row"><span>Keyboard Mute &amp; Volume Keys</span><kbd class="shortcut-kbd">Vol Mute / Up / Down</kbd></div>
+              </div>
+            </div>
+          </div>
+        ` : ""}
+
+        ${helpSubTab === "account" ? `
+          <div class="panel-box">
+            <div class="settings-section-head">
+              <h3>Connected YouTube / Google Account</h3>
+              <span class="settings-section-meta">Stored locally on your device only</span>
+            </div>
+            <div class="privacy-notice-box">
+              <strong>Privacy First:</strong> FREQ stores your account profile strictly in your local app data folder and never uploads it to third-party servers. Your Google email address is only requested if you explicitly opt in during sign-in.
+            </div>
+            <div class="acct-info-grid">
+              <div class="acct-field">
+                <div class="acct-field-label">Account Nickname</div>
+                <div class="acct-field-val">${esc(acctName)}</div>
+              </div>
+              <div class="acct-field">
+                <div class="acct-field-label">YouTube Handle</div>
+                <div class="acct-field-val">${acctHandle ? esc(acctHandle) : (state.signed_in ? "Not set on channel" : "—")}</div>
+              </div>
+              <div class="acct-field">
+                <div class="acct-field-label">Google Email Address</div>
+                <div class="acct-field-val" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                  <span>${esc(emailDisplay)}</span>
+                  ${rawEmail ? `<button type="button" id="help-toggle-email" class="btn-secondary" style="padding:4px 8px;font-size:11px">${showAccountEmailPlain ? "Hide" : "Reveal"}</button>` : ""}
+                </div>
+              </div>
+              <div class="acct-field">
+                <div class="acct-field-label">Library &amp; Audio Session</div>
+                <div class="acct-field-val">${state.signed_in ? "Library Synced" : "Disconnected"} · ${state.yt_session_connected ? "Ad-Free Active" : "Audio Session Pending"}</div>
+              </div>
+              <div class="acct-field">
+                <div class="acct-field-label">FREQ Version</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.41")}</div>
+              </div>
+              <div class="acct-field">
+                <div class="acct-field-label">Synced Playlists &amp; Folders</div>
+                <div class="acct-field-val">${(state.playlists || []).length} playlists · ${(state.playlist_folders || []).length} folders</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+              <button type="button" id="help-manage-account" class="btn-primary">Manage / Reconnect Account</button>
+              ${state.signed_in && !rawEmail ? `<button type="button" id="help-consent-email" class="btn-secondary">Opt In &amp; Sync Email Address</button>` : ""}
+            </div>
+          </div>
+        ` : ""}
+
+        ${helpSubTab === "troubleshoot" ? `
+          <div class="panel-box">
+            <div class="settings-section-head">
+              <h3>Quick Troubleshooting Tools</h3>
+              <span class="settings-section-meta">Local diagnostics &amp; recovery</span>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap">
+              <button type="button" id="help-reload-app" class="btn-primary">Reload Application (Ctrl+Shift+R)</button>
+              <button type="button" id="help-open-logs" class="btn-secondary">Open Logs Folder</button>
+              <button type="button" id="help-toggle-debug" class="btn-secondary">${state.debug_logging ? "Disable Debug Logging" : "Enable Debug Logging"}</button>
+              <button type="button" id="help-check-updates" class="btn-secondary">Check for Updates</button>
+            </div>
+          </div>
+
+          <div class="panel-box">
+            <div class="settings-section-head">
+              <h3>Report a Bug or Issue</h3>
+              <span class="settings-section-meta">Opens your email client to ${esc(DEV_SUPPORT_EMAIL)}</span>
+            </div>
+            <div class="privacy-notice-box" style="margin-bottom:12px">
+              <strong>Your Consent Matters:</strong> Nothing is ever sent automatically in the background. Review the exact message below, choose what optional context to share, and send it from your own email app.
+            </div>
+            <div class="imp-field" style="margin-bottom:10px">
+              <label for="issue-category">Issue Area</label>
+              <select id="issue-category" class="imp-input">
+                <option value="Playback / Audio">Playback / Audio</option>
+                <option value="Multimedia Keys / Hotkeys">Multimedia Keys / Hotkeys</option>
+                <option value="Account / Sign-In">Account / Sign-In</option>
+                <option value="Visuals / Themes / Lyrics">Visuals / Themes / Lyrics</option>
+                <option value="Installer / Updates">Installer / Updates</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div class="imp-field" style="margin-bottom:10px">
+              <label for="issue-summary">Short Summary</label>
+              <input id="issue-summary" class="imp-input" type="text" placeholder="Briefly describe what happened..." />
+            </div>
+            <div class="imp-field" style="margin-bottom:12px">
+              <label for="issue-details">Steps to Reproduce / Details</label>
+              <textarea id="issue-details" class="issue-textarea" placeholder="What were you doing when the issue occurred?"></textarea>
+            </div>
+
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12.5px;margin-bottom:8px;cursor:pointer">
+              <input type="checkbox" id="issue-inc-diag" checked style="margin-top:2px" />
+              <span>Include basic technical diagnostics (FREQ version, OS, active theme)</span>
+            </label>
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12.5px;margin-bottom:8px;cursor:pointer">
+              <input type="checkbox" id="issue-inc-logs" style="margin-top:2px" />
+              <span>Include sanitized recent log excerpt (tokens, emails, and user folder paths automatically stripped)</span>
+            </label>
+            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12.5px;margin-bottom:12px;cursor:pointer">
+              <input type="checkbox" id="issue-inc-acct" style="margin-top:2px" />
+              <span><strong>Consent:</strong> Include my account nickname${rawEmail ? " &amp; email" : ""} so the developer can follow up (optional — off by default)</span>
+            </label>
+
+            <div style="font-size:11.5px;color:var(--text-muted);font-weight:600;margin-bottom:4px">Exact Email Draft Preview</div>
+            <pre id="issue-preview" class="issue-preview"></pre>
+
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
+              <button type="button" id="issue-send-email" class="btn-primary">Compose Bug Report Email</button>
+              <button type="button" id="issue-copy-text" class="btn-secondary">Copy Report to Clipboard</button>
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+
+    main.querySelectorAll("[data-help-tab]").forEach((btn) => {
+      btn.onclick = () => {
+        helpSubTab = btn.dataset.helpTab;
+        renderHelp();
+      };
+    });
+
+    $("help-toggle-email")?.addEventListener("click", () => {
+      showAccountEmailPlain = !showAccountEmailPlain;
+      renderHelp();
+    });
+    $("help-manage-account")?.addEventListener("click", () => openAccountModal());
+    $("help-consent-email")?.addEventListener("click", () => {
+      invoke?.("start_google_signin", { readOnly: false, includeEmail: true });
+    });
+
+    $("help-reload-app")?.addEventListener("click", () => window.location.reload());
+    $("help-open-logs")?.addEventListener("click", () => invoke?.("open_logs_folder"));
+    $("help-toggle-debug")?.addEventListener("click", () => {
+      invoke?.("update_settings", { patch: { debug_logging: !state.debug_logging } });
+    });
+    $("help-check-updates")?.addEventListener("click", () => invoke?.("check_for_updates", { manual: true }));
+
+    if (helpSubTab === "troubleshoot") {
+      const buildDraft = () => {
+        const cat = $("issue-category")?.value || "Other";
+        const sum = ($("issue-summary")?.value || "").trim() || "Bug Report";
+        const det = ($("issue-details")?.value || "").trim() || "(Describe the issue here)";
+        const incDiag = !!$("issue-inc-diag")?.checked;
+        const incLogs = !!$("issue-inc-logs")?.checked;
+        const incAcct = !!$("issue-inc-acct")?.checked;
+
+        const lines = [
+          `FREQ Issue Report — ${cat}`,
+          `Summary: ${sum}`,
+          "",
+          "Details:",
+          det,
+        ];
+        if (incDiag) {
+          const d = cachedDiagnostics || {
+            version: state.version || "0.4.41",
+            os: navigator.platform || "Windows",
+            arch: "x64",
+            theme: state.theme_mode || "WinterSnow",
+            signed_in: !!state.signed_in,
+            yt_session_connected: !!state.yt_session_connected,
+          };
+          lines.push(
+            "",
+            "--- Technical Diagnostics ---",
+            `FREQ Version: v${d.version}`,
+            `OS / Platform: ${d.os}${d.arch ? ` (${d.arch})` : ""}`,
+            `Theme: ${d.theme}`,
+            `Library Connected: ${d.signed_in ? "Yes" : "No"} | Audio Session: ${d.yt_session_connected ? "Yes" : "No"}`
+          );
+        }
+        if (incAcct) {
+          lines.push(
+            "",
+            "--- Account Info (User Consented) ---",
+            `Account Nickname: ${state.connected_account || "Not signed in"}`,
+            ...(state.account_handle ? [`YouTube Handle: ${state.account_handle}`] : []),
+            ...(state.connected_email ? [`Contact Email: ${state.connected_email}`] : [])
+          );
+        }
+        if (incLogs && cachedDiagnostics?.recent_logs) {
+          lines.push(
+            "",
+            "--- Sanitized Recent Log Excerpt ---",
+            cachedDiagnostics.recent_logs.slice(-1400)
+          );
+        }
+        return {
+          subject: `[FREQ v${state.version || "0.4.41"}] ${cat}: ${sum}`,
+          body: lines.join("\n"),
+        };
+      };
+
+      const refreshPreview = () => {
+        const prev = $("issue-preview");
+        if (!prev) return;
+        const draft = buildDraft();
+        prev.textContent = `To: ${DEV_SUPPORT_EMAIL}\nSubject: ${draft.subject}\n\n${draft.body}`;
+      };
+
+      if (invoke && !cachedDiagnostics) {
+        invoke("get_diagnostics_bundle")
+          .then((b) => { cachedDiagnostics = b; refreshPreview(); })
+          .catch(() => refreshPreview());
+      } else {
+        refreshPreview();
+      }
+
+      ["issue-category", "issue-summary", "issue-details", "issue-inc-diag", "issue-inc-logs", "issue-inc-acct"].forEach((id) => {
+        $(id)?.addEventListener("input", refreshPreview);
+        $(id)?.addEventListener("change", refreshPreview);
+      });
+
+      $("issue-send-email")?.addEventListener("click", async () => {
+        const draft = buildDraft();
+        const mailto = `mailto:${DEV_SUPPORT_EMAIL}?subject=${encodeURIComponent(draft.subject)}&body=${encodeURIComponent(draft.body)}`;
+        try {
+          if (invoke) {
+            await invoke("open_mailto_report", { mailtoUrl: mailto });
+          } else {
+            window.location.href = mailto;
+          }
+          showToast("Opened issue report in your email client.", false);
+        } catch (err) {
+          showToast("Could not open email client — click 'Copy Report to Clipboard' instead.", true);
+        }
+      });
+
+      $("issue-copy-text")?.addEventListener("click", async () => {
+        const draft = buildDraft();
+        const full = `To: ${DEV_SUPPORT_EMAIL}\nSubject: ${draft.subject}\n\n${draft.body}`;
+        try {
+          await navigator.clipboard.writeText(full);
+          showToast("Bug report copied to clipboard.", false);
+        } catch {
+          showToast("Select and copy the preview box manually.", true);
+        }
+      });
+    }
+  }
+
   function renderMain() {
     if (!state) return;
     if (activeTab === "home") renderHome();
@@ -3813,6 +4337,7 @@
     else if (activeTab === "stats") renderStats();
     else if (activeTab === "artist-info") renderArtistInfo();
     else if (activeTab === "settings") renderSettings();
+    else if (activeTab === "help") renderHelp();
   }
 
   function renderAll() {
@@ -4101,21 +4626,330 @@
     $("stage-btn-history").onclick = () => { stageDrawer = stageDrawer === "history" ? null : "history"; renderStageDrawers(); };
     $("stage-btn-upnext").onclick = () => { stageDrawer = stageDrawer === "upnext" ? null : "upnext"; renderStageDrawers(); };
 
+    function closeAllMenus() {
+      openMenuName = null;
+      document.querySelectorAll("#app-menubar .mb-group").forEach((g) => {
+        g.classList.remove("open");
+        g.querySelector(".mb-trigger")?.setAttribute("aria-expanded", "false");
+        g.querySelector(".mb-dropdown")?.classList.add("hidden");
+      });
+    }
+
+    function openMenu(name) {
+      closeAllMenus();
+      const g = document.querySelector(`#app-menubar .mb-group[data-menu="${name}"]`);
+      if (!g) return;
+      openMenuName = name;
+      g.classList.add("open");
+      g.querySelector(".mb-trigger")?.setAttribute("aria-expanded", "true");
+      g.querySelector(".mb-dropdown")?.classList.remove("hidden");
+    }
+
+    function performCut() {
+      const el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+        const s = el.selectionStart ?? 0;
+        const end = el.selectionEnd ?? 0;
+        if (end > s) {
+          const text = el.value.slice(s, end);
+          navigator.clipboard?.writeText(text).catch(() => {});
+          el.setRangeText("", s, end, "end");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          return;
+        }
+      }
+      try { document.execCommand("cut"); } catch {}
+    }
+
+    function performCopy() {
+      const el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+        const s = el.selectionStart ?? 0;
+        const end = el.selectionEnd ?? 0;
+        if (end > s) {
+          navigator.clipboard?.writeText(el.value.slice(s, end)).catch(() => {});
+          showToast("Copied to clipboard.", false);
+          return;
+        }
+      }
+      const sel = window.getSelection()?.toString()?.trim();
+      if (sel) {
+        navigator.clipboard?.writeText(sel).catch(() => {});
+        showToast("Copied selection.", false);
+        return;
+      }
+      const t = currentTrack();
+      if (t) {
+        const { artist } = resolveTrackArtist(t.artist, t.title);
+        navigator.clipboard?.writeText(`${artist} — ${t.title}`).catch(() => {});
+        showToast(`Copied "${artist} — ${t.title}"`, false);
+      }
+    }
+
+    async function performPaste() {
+      let target = document.activeElement;
+      if (!target || (target.tagName !== "INPUT" && target.tagName !== "TEXTAREA")) {
+        target = $("search-input");
+        target?.focus();
+      }
+      if (!target) return;
+      try {
+        const txt = await navigator.clipboard.readText();
+        if (!txt) return;
+        const s = target.selectionStart ?? target.value.length;
+        const end = target.selectionEnd ?? target.value.length;
+        target.setRangeText(txt, s, end, "end");
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+      } catch {
+        try { document.execCommand("paste"); } catch {}
+      }
+    }
+
+    function performDelete() {
+      const el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+        const s = el.selectionStart ?? 0;
+        const end = el.selectionEnd ?? 0;
+        if (end > s) {
+          el.setRangeText("", s, end, "end");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        } else if (s < el.value.length) {
+          el.setRangeText("", s, s + 1, "end");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        return;
+      }
+      if (selectedFolderId) {
+        const fid = selectedFolderId;
+        selectedFolderId = null;
+        invoke?.("delete_playlist_folder", { folderId: fid });
+      }
+    }
+
+    function performSelectAll() {
+      const el = document.activeElement;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA")) {
+        el.select();
+        return;
+      }
+      const mainEl = $("main-view");
+      if (mainEl && window.getSelection) {
+        const range = document.createRange();
+        range.selectNodeContents(mainEl);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    }
+
+    function openHelpSection(sub) {
+      helpSubTab = sub;
+      if (stageOpen) closeLyricsStage();
+      activeTab = "help";
+      renderAll();
+    }
+
+    function runAppCommand(cmd) {
+      closeAllMenus();
+      switch (cmd) {
+        case "new-playlist": openCreatePlaylistModal(); break;
+        case "new-folder": openCreateFolderModal(); break;
+        case "preferences":
+          if (stageOpen) closeLyricsStage();
+          activeTab = "settings";
+          renderAll();
+          break;
+        case "reload-app": window.location.reload(); break;
+        case "exit-app": invoke?.("close_app"); break;
+        case "edit-cut": performCut(); break;
+        case "edit-copy": performCopy(); break;
+        case "edit-paste": performPaste(); break;
+        case "edit-delete": performDelete(); break;
+        case "edit-select-all": performSelectAll(); break;
+        case "edit-search": {
+          const inp = $("search-input");
+          inp?.focus();
+          inp?.select();
+          break;
+        }
+        case "pb-play-pause": invoke?.("dispatch_media_key", { action: "play_pause" }); break;
+        case "pb-prev": invoke?.("dispatch_media_key", { action: "prev" }); break;
+        case "pb-next": invoke?.("dispatch_media_key", { action: "next" }); break;
+        case "pb-seek-fwd": invoke?.("seek_relative", { deltaSec: 10 }); break;
+        case "pb-seek-back": invoke?.("seek_relative", { deltaSec: -10 }); break;
+        case "pb-vol-up": invoke?.("adjust_volume", { delta: 0.05 }); break;
+        case "pb-vol-down": invoke?.("adjust_volume", { delta: -0.05 }); break;
+        case "pb-mute": invoke?.("dispatch_media_key", { action: "mute" }); break;
+        case "pb-shuffle": invoke?.("toggle_shuffle"); break;
+        case "pb-repeat": invoke?.("toggle_repeat"); break;
+        case "help-shortcuts": openHelpSection("shortcuts"); break;
+        case "help-account": openHelpSection("account"); break;
+        case "help-troubleshoot": openHelpSection("troubleshoot"); break;
+        case "help-updates": invoke?.("check_for_updates", { manual: true }); break;
+        case "help-changelog": openReleaseNotesModal(false); break;
+      }
+    }
+
+    document.querySelectorAll("#app-menubar .mb-group").forEach((group) => {
+      const name = group.dataset.menu;
+      const trig = group.querySelector(".mb-trigger");
+      trig?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (openMenuName === name) closeAllMenus();
+        else openMenu(name);
+      });
+      trig?.addEventListener("mouseenter", () => {
+        if (openMenuName && openMenuName !== name) openMenu(name);
+      });
+    });
+    document.querySelectorAll("#app-menubar .mb-item").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        runAppCommand(btn.dataset.cmd);
+      });
+    });
+
     document.addEventListener("click", (e) => {
       if (!e.target.closest("#playlist-context-menu")) {
         hidePlaylistContextMenu();
       }
+      if (!e.target.closest("#app-menubar")) {
+        closeAllMenus();
+      }
     });
-    window.addEventListener("blur", hidePlaylistContextMenu);
-    window.addEventListener("resize", hidePlaylistContextMenu);
+    window.addEventListener("blur", () => { hidePlaylistContextMenu(); closeAllMenus(); });
+    window.addEventListener("resize", () => { hidePlaylistContextMenu(); closeAllMenus(); });
 
-    // Keyboard accessibility
+    // Complete Desktop Hotkey & Multimedia Key Engine
     window.addEventListener("keydown", (e) => {
-      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-      if (e.code === "Space") { e.preventDefault(); invoke("toggle_play_pause"); }
-      else if (e.key === "m" || e.key === "M") { e.preventDefault(); invoke("toggle_mute"); }
-      else if (e.key === "/") { e.preventDefault(); $("search-input").focus(); }
+      const isInput = e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable;
+      const ctrl = e.ctrlKey || e.metaKey;
+      const k = (e.key || "").toLowerCase();
+
+      // 1. Hardware multimedia keys (fallback/complement to Windows hook & SMTC; Rust dedups within 180ms)
+      if (e.key === "MediaPlayPause") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "play_pause" }); return; }
+      if (e.key === "MediaTrackNext") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "next" }); return; }
+      if (e.key === "MediaTrackPrevious") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "prev" }); return; }
+      if (e.key === "MediaStop") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "stop" }); return; }
+      if (e.key === "AudioVolumeMute") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "mute" }); return; }
+      if (e.key === "AudioVolumeUp") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "vol_up" }); return; }
+      if (e.key === "AudioVolumeDown") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "vol_down" }); return; }
+
+      // 2. Window & File commands (work everywhere)
+      if (e.altKey && e.key === "F4") {
+        e.preventDefault();
+        runAppCommand("exit-app");
+        return;
+      }
+      if (ctrl && e.shiftKey && k === "r") {
+        e.preventDefault();
+        runAppCommand("reload-app");
+        return;
+      }
+      if (ctrl && e.shiftKey && k === "n") {
+        e.preventDefault();
+        runAppCommand("new-folder");
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && k === "n") {
+        e.preventDefault();
+        runAppCommand("new-playlist");
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && k === "p") {
+        e.preventDefault();
+        runAppCommand("preferences");
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && k === "f") {
+        e.preventDefault();
+        runAppCommand("edit-search");
+        return;
+      }
+
+      // 3. Edit shortcuts (Ctrl+Y = Cut per user spec, Ctrl+C, Ctrl+V, Ctrl+A, Delete)
+      if (ctrl && !e.shiftKey && !e.altKey && k === "y") {
+        e.preventDefault();
+        performCut();
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && k === "c" && !isInput) {
+        const sel = window.getSelection()?.toString()?.trim();
+        if (!sel) {
+          e.preventDefault();
+          performCopy();
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && k === "v" && !isInput) {
+        e.preventDefault();
+        performPaste();
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && k === "a" && !isInput) {
+        e.preventDefault();
+        performSelectAll();
+        return;
+      }
+      if (e.key === "Delete" && !isInput) {
+        if (selectedFolderId) {
+          e.preventDefault();
+          performDelete();
+          return;
+        }
+      }
+
+      // 4. Playback & Volume shortcuts (Ctrl+Arrows, Ctrl+S, Ctrl+R, Shift+Arrows)
+      if (ctrl && !e.shiftKey && !e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        runAppCommand("pb-prev");
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        runAppCommand("pb-next");
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && e.key === "ArrowUp") {
+        e.preventDefault();
+        runAppCommand("pb-vol-up");
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && e.key === "ArrowDown") {
+        e.preventDefault();
+        runAppCommand("pb-vol-down");
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && k === "s") {
+        e.preventDefault();
+        runAppCommand("pb-shuffle");
+        return;
+      }
+      if (ctrl && !e.shiftKey && !e.altKey && k === "r") {
+        e.preventDefault();
+        runAppCommand("pb-repeat");
+        return;
+      }
+
+      if (isInput) return;
+
+      // 5. Seek forward / backward 10 seconds (Shift+Right / Shift+Left)
+      if (e.shiftKey && !ctrl && !e.altKey && e.key === "ArrowRight") {
+        e.preventDefault();
+        runAppCommand("pb-seek-fwd");
+        return;
+      }
+      if (e.shiftKey && !ctrl && !e.altKey && e.key === "ArrowLeft") {
+        e.preventDefault();
+        runAppCommand("pb-seek-back");
+        return;
+      }
+
+      if (e.code === "Space") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "play_pause" }); }
+      else if (k === "m" && !ctrl && !e.altKey) { e.preventDefault(); invoke?.("dispatch_media_key", { action: "mute" }); }
+      else if (e.key === "/") { e.preventDefault(); $("search-input")?.focus(); }
       else if (e.key === "Escape") {
+        closeAllMenus();
         hidePlaylistContextMenu();
         if (!$("modal-backdrop").classList.contains("hidden")) $("modal-backdrop").classList.add("hidden");
         else if (stageOpen) closeLyricsStage();

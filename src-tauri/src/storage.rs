@@ -100,6 +100,12 @@ pub struct YouTubeAuthState {
     pub expires_at_unix: u64,
     pub connected_account: String,
     #[serde(default)]
+    pub account_handle: String,
+    #[serde(default)]
+    pub connected_email: String,
+    #[serde(default)]
+    pub email_scope_consented: bool,
+    #[serde(default)]
     pub yt_session_connected: bool,
 }
 
@@ -112,9 +118,20 @@ impl Default for YouTubeAuthState {
             refresh_token: String::new(),
             expires_at_unix: 0,
             connected_account: String::new(),
+            account_handle: String::new(),
+            connected_email: String::new(),
+            email_scope_consented: false,
             yt_session_connected: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaylistFolder {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub playlist_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -267,6 +284,8 @@ pub struct FreqProfileStore {
     pub lyrics_stage_opens: u32,
     #[serde(default)]
     pub cabin_visits_triggered: u32,
+    #[serde(default)]
+    pub playlist_folders: Vec<PlaylistFolder>,
 }
 
 impl Default for FreqProfileStore {
@@ -308,6 +327,7 @@ impl Default for FreqProfileStore {
             playlists_created_count: 0,
             lyrics_stage_opens: 0,
             cabin_visits_triggered: 0,
+            playlist_folders: Vec::new(),
         }
     }
 }

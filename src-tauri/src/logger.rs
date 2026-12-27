@@ -295,3 +295,41 @@ pub fn log_dir_path() -> PathBuf {
     let _ = fs::create_dir_all(&dir);
     dir
 }
+
+fn redact_emails_and_paths(line: &str) -> String {
+    let mut cleaned = redact_sensitive(line);
+    // Strip Windows/Unix user profile paths so local usernames are never exposed in reports
+    for env_key in ["USERPROFILE", "HOME", "USERNAME", "USER"] {
+        if let Ok(val) = std::env::var(env_key) {
+            let trimmed = val.trim();
+            if trimmed.len() >= 3 {
+                cleaned = cleaned.replace(trimmed, "[USER]");
+            }
+        }
+    }
+    // Redact any email-looking token
+    let mut parts: Vec<String> = Vec::new();
+    for word in cleaned.split_whitespace() {
+        if word.contains('@') && word.contains('.') && word.len() >= 6 {
+            parts.push("[REDACTED_EMAIL]".to_string());
+        } else {
+            parts.push(word.to_string());
+        }
+    }
+    parts.join(" ")
+}
+
+pub fn read_recent_sanitized_log(max_lines: usize) -> String {
+    let file_path = LOG_PATH.get_or_init(resolve_log_path).clone();
+    let Ok(raw) = fs::read_to_string(&file_path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = raw.lines().collect();
+    let start = lines.len().saturating_sub(max_lines.max(1));
+    lines[start..]
+        .iter()
+        .map(|l| redact_emails_and_paths(l))
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+

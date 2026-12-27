@@ -4,6 +4,22 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.41] — 2026-12-26
+### Spotify-Style Dark Fluent Installer, Pure-Black Open Sans `F` Icon, Desktop Menu Bar, Full Hotkeys, Fixed Media Keys & Help Center
+* **Pure-Black Rounded-Square Open Sans `F` Icon Everywhere:**
+  * Restored and unified the brand mark across the Windows desktop app icon (`icon.ico` multi-res 16–256px + PNGs), installer badge, Startup Platform Launcher, and top application title bar using a pure black (`#000000`) rounded square with a crisp white **Open Sans Bold `F`**.
+* **Spotify / Microsoft Store-Style Compact Dark Windows Installer (`FREQ-v0.4.41-Setup.exe`):**
+  * Built a dedicated native Win32 dark Fluent installer (`freq/installer`) matching the sleek compact Microsoft Store / Spotify dark card (`#202020` card surface, `#191919` footer strip, rounded Windows 11 corners, pure-black `F` icon, live status text, `#35a1ff` progress bar, version/privacy badge, and `Cancel` / `Launch FREQ` action button), plus matching dark Fluent NSIS & WiX installer bitmaps.
+* **Desktop Menu Bar (`File`, `Edit`, `Playback`, `Help`) & Complete Hotkey Support:**
+  * **File:** New Playlist (`Ctrl+N`), New Playlist Folder (`Ctrl+Shift+N`), Preferences (`Ctrl+P`), Reload Application (`Ctrl+Shift+R`), Exit FREQ (`Alt+F4`).
+  * **Edit:** Cut (`Ctrl+Y`), Copy (`Ctrl+C`), Paste (`Ctrl+V`), Delete (`Delete`), Select All (`Ctrl+A`), Search (`Ctrl+F`).
+  * **Playback:** Play/Pause (`Space`), Previous (`Ctrl+Left`), Next (`Ctrl+Right`), Seek +10s (`Shift+Right`), Seek -10s (`Shift+Left`), Volume Up (`Ctrl+Up`), Volume Down (`Ctrl+Down`), Mute (`M`), Shuffle (`Ctrl+S`), Repeat (`Ctrl+R`).
+  * **Playlist Folders:** Create folders (`Ctrl+Shift+N`) and organize sidebar playlists into collapsible folders via right-click context menu.
+* **Fixed Keyboard Multimedia Keys:**
+  * Repaired hardware Play/Pause, Previous, Next, Stop, and Mute keys across Windows low-level keyboard hook (`GetModuleHandleW(null)` + `GetAncestor` root-window foreground detection for WebView2), Windows SMTC / `navigator.mediaSession` action handlers inside the audio engine, and WebView DOM key listeners with 180ms backend deduplication.
+* **New Help Center (Keyboard Commands, Connected Account Info & Privacy-First Issue Reporter):**
+  * Added a dedicated **Help** page with a complete keyboard & multimedia shortcut reference, connected YouTube/Google Account Information (nickname, `@handle`, and **opt-in** Google email address masked by default with Reveal toggle), and a Troubleshooting & Bug Report composer targeting `IanPeterson.Edu@gmail.com` with live preview, sanitized diagnostic logs, clipboard copy, and explicit user-consent controls.
+
 ## [v0.4.40] — 2026-12-26
 ### Interactive 3D OAuth Confirmation Transition & Subwoofer Q Easter Egg
 * **Grungy 3D Concrete Slam, Sinkhole Collapse & Power-Strip Blackout OAuth Page:**

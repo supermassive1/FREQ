@@ -498,7 +498,43 @@ fn extract_query_param(target: &str, key: &str) -> Option<String> {
     None
 }
 
-pub fn run_oauth_loopback_flow(client_id: String, client_secret: String, read_only: bool) -> Result<(String, String, u64, String), String> {
+pub fn open_mailto_url(mailto: &str) -> Result<(), String> {
+    let trimmed = mailto.trim();
+    if !trimmed.to_lowercase().starts_with("mailto:") {
+        return Err("Only mailto: links are permitted for issue reports.".to_string());
+    }
+    open_external_url(trimmed)
+}
+
+#[derive(Deserialize)]
+struct ChannelSnippetSelf {
+    title: Option<String>,
+    #[serde(rename = "customUrl")]
+    custom_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ChannelResourceSelf {
+    snippet: ChannelSnippetSelf,
+}
+
+#[derive(Deserialize)]
+struct ChannelListSelfResponse {
+    items: Option<Vec<ChannelResourceSelf>>,
+}
+
+#[derive(Deserialize)]
+struct GoogleUserInfoResponse {
+    email: Option<String>,
+    name: Option<String>,
+}
+
+pub fn run_oauth_loopback_flow(
+    client_id: String,
+    client_secret: String,
+    read_only: bool,
+    include_email: bool,
+) -> Result<(String, String, u64, String, String, String), String> {
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Local callback server error: {e}"))?;
     let port = server.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| "Unable to read local callback port".to_string())?;
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
@@ -507,10 +543,16 @@ pub fn run_oauth_loopback_flow(client_id: String, client_secret: String, read_on
     // - We intentionally omit `youtube.force-ssl` (public comments are fetched without OAuth).
     // - Read-only mode uses `youtube.readonly` (sync playlists/likes/subscriptions only).
     // - Standard mode uses `youtube` (Google's minimum scope required to create/rename playlists & rate tracks).
-    let scope = if read_only {
+    // - `userinfo.email` is ONLY requested when the user explicitly opts in via consent checkbox.
+    let base_scope = if read_only {
         "https://www.googleapis.com/auth/youtube.readonly"
     } else {
         "https://www.googleapis.com/auth/youtube"
+    };
+    let scope = if include_email {
+        format!("{base_scope} https://www.googleapis.com/auth/userinfo.email")
+    } else {
+        base_scope.to_string()
     };
     let csrf_state = {
         use std::collections::hash_map::DefaultHasher;
@@ -526,7 +568,7 @@ pub fn run_oauth_loopback_flow(client_id: String, client_secret: String, read_on
         "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&access_type=offline&prompt=consent",
         urlencoding::encode(&client_id),
         urlencoding::encode(&redirect_uri),
-        urlencoding::encode(scope),
+        urlencoding::encode(&scope),
         urlencoding::encode(&csrf_state),
     );
 
@@ -610,23 +652,79 @@ pub fn run_oauth_loopback_flow(client_id: String, client_secret: String, read_on
 
     let agent = http_agent();
     let mut account_label = "Connected YouTube Account".to_string();
-    if let Ok(pl_resp) = agent
-        .get("https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=1")
+    let mut account_handle = String::new();
+    let mut account_email = String::new();
+
+    // 1. Fetch YouTube channel display nickname & @handle (works even with 0 playlists)
+    if let Ok(ch_resp) = agent
+        .get("https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true")
         .set("Authorization", &format!("Bearer {access_token}"))
         .call()
     {
-        if let Ok(pl_json) = pl_resp.into_json::<PlaylistListResponse>() {
-            if let Some(first) = pl_json.items.and_then(|v| v.into_iter().next()) {
-                if let Some(ch) = first.snippet.channel_title {
-                    if !ch.trim().is_empty() {
-                        account_label = decode_html_entities(&ch);
+        if let Ok(ch_json) = ch_resp.into_json::<ChannelListSelfResponse>() {
+            if let Some(first) = ch_json.items.and_then(|v| v.into_iter().next()) {
+                if let Some(title) = first.snippet.title {
+                    let clean = decode_html_entities(&title);
+                    if !clean.is_empty() {
+                        account_label = clean;
+                    }
+                }
+                if let Some(handle) = first.snippet.custom_url {
+                    let clean_h = decode_html_entities(&handle);
+                    if !clean_h.is_empty() {
+                        account_handle = clean_h;
                     }
                 }
             }
         }
     }
 
-    Ok((access_token, refresh_token, expires_in, account_label))
+    // Fallback to playlist snippet channel title if channel snippet was empty
+    if account_label == "Connected YouTube Account" {
+        if let Ok(pl_resp) = agent
+            .get("https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=1")
+            .set("Authorization", &format!("Bearer {access_token}"))
+            .call()
+        {
+            if let Ok(pl_json) = pl_resp.into_json::<PlaylistListResponse>() {
+                if let Some(first) = pl_json.items.and_then(|v| v.into_iter().next()) {
+                    if let Some(ch) = first.snippet.channel_title {
+                        if !ch.trim().is_empty() {
+                            account_label = decode_html_entities(&ch);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Only fetch Google email when user explicitly consented to the optional email scope
+    if include_email {
+        if let Ok(ui_resp) = agent
+            .get("https://www.googleapis.com/oauth2/v2/userinfo")
+            .set("Authorization", &format!("Bearer {access_token}"))
+            .call()
+        {
+            if let Ok(info) = ui_resp.into_json::<GoogleUserInfoResponse>() {
+                if let Some(em) = info.email {
+                    let clean_em = em.trim().to_string();
+                    if !clean_em.is_empty() {
+                        account_email = clean_em;
+                    }
+                }
+                if account_label == "Connected YouTube Account" {
+                    if let Some(nm) = info.name {
+                        let clean_nm = nm.trim().to_string();
+                        if !clean_nm.is_empty() {
+                            account_label = clean_nm;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok((access_token, refresh_token, expires_in, account_label, account_handle, account_email))
 }
 
 pub fn ensure_valid_access_token(auth: &mut YouTubeAuthState) -> Result<String, String> {

@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -25,7 +29,7 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.40"
+            $ver = "0.4.41"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
@@ -75,6 +79,15 @@ jobs:
         working-directory: src-tauri
         run: cargo tauri build
 
+      - name: Build Compact Dark Fluent Setup Installer (FREQ-Setup.exe)
+        id: fluent_setup
+        shell: pwsh
+        run: |
+          cargo build --release --manifest-path installer/Cargo.toml
+          $setupName = "FREQ-v${{ steps.meta.outputs.version }}-Setup.exe"
+          Copy-Item "installer/target/release/freq-setup.exe" -Destination $setupName -Force
+          echo "setup_exe=$setupName" >> $env:GITHUB_OUTPUT
+
       - name: Package portable Windows ZIP
         id: pkg
         shell: pwsh
@@ -85,13 +98,14 @@ jobs:
           Compress-Archive -Path $filesToZip -DestinationPath $zipName -Force
           echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
 
-      - name: Publish GitHub Release (Portable ZIP, MSI, Setup.exe, Changelog & Auto-Updater Binary)
+      - name: Publish GitHub Release (Fluent Setup.exe, Portable ZIP, MSI, NSIS & Auto-Updater Binary)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: FREQ ${{ steps.meta.outputs.tag }}
           body_path: release-notes.md
           files: |
+            ${{ steps.fluent_setup.outputs.setup_exe }}
             src-tauri/target/release/freq.exe
             ${{ steps.pkg.outputs.zip_name }}
             src-tauri/target/release/bundle/msi/*.msi

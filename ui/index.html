@@ -3,14 +3,75 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FREQ v0.4.40</title>
+  <title>FREQ v0.4.41</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='13' fill='%23000000' stroke='%23282828' stroke-width='2'/%3E%3Cpath d='M21 14H45V20.5H29V29.5H42.5V36H29V50H21Z' fill='%23ffffff'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&family=Open+Sans:wght@400;600;700;800&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-theme="WinterSnow">
   <div id="app" class="app-shell">
+    <!-- DESKTOP MENU BAR (FILE / EDIT / PLAYBACK / HELP) -->
+    <nav id="app-menubar" class="app-menubar" role="menubar" aria-label="Application menu">
+      <div class="mb-group" data-menu="file">
+        <button type="button" class="mb-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">File</button>
+        <div class="mb-dropdown hidden" role="menu">
+          <button type="button" class="mb-item" data-cmd="new-playlist"><span>New Playlist...</span><kbd>Ctrl+N</kbd></button>
+          <button type="button" class="mb-item" data-cmd="new-folder"><span>New Playlist Folder...</span><kbd>Ctrl+Shift+N</kbd></button>
+          <div class="mb-sep"></div>
+          <button type="button" class="mb-item" data-cmd="preferences"><span>Preferences</span><kbd>Ctrl+P</kbd></button>
+          <button type="button" class="mb-item" data-cmd="reload-app"><span>Reload Application</span><kbd>Ctrl+Shift+R</kbd></button>
+          <div class="mb-sep"></div>
+          <button type="button" class="mb-item danger" data-cmd="exit-app"><span>Exit FREQ</span><kbd>Alt+F4</kbd></button>
+        </div>
+      </div>
+
+      <div class="mb-group" data-menu="edit">
+        <button type="button" class="mb-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Edit</button>
+        <div class="mb-dropdown hidden" role="menu">
+          <button type="button" class="mb-item" data-cmd="edit-cut"><span>Cut</span><kbd>Ctrl+Y</kbd></button>
+          <button type="button" class="mb-item" data-cmd="edit-copy"><span>Copy</span><kbd>Ctrl+C</kbd></button>
+          <button type="button" class="mb-item" data-cmd="edit-paste"><span>Paste</span><kbd>Ctrl+V</kbd></button>
+          <button type="button" class="mb-item" data-cmd="edit-delete"><span>Delete</span><kbd>Del</kbd></button>
+          <div class="mb-sep"></div>
+          <button type="button" class="mb-item" data-cmd="edit-select-all"><span>Select All</span><kbd>Ctrl+A</kbd></button>
+          <button type="button" class="mb-item" data-cmd="edit-search"><span>Search</span><kbd>Ctrl+F</kbd></button>
+        </div>
+      </div>
+
+      <div class="mb-group" data-menu="playback">
+        <button type="button" class="mb-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Playback</button>
+        <div class="mb-dropdown hidden" role="menu">
+          <button type="button" class="mb-item" data-cmd="pb-play-pause"><span>Play / Pause</span><kbd>Space</kbd></button>
+          <button type="button" class="mb-item" data-cmd="pb-prev"><span>Previous Track</span><kbd>Ctrl+←</kbd></button>
+          <button type="button" class="mb-item" data-cmd="pb-next"><span>Next Track</span><kbd>Ctrl+→</kbd></button>
+          <div class="mb-sep"></div>
+          <button type="button" class="mb-item" data-cmd="pb-seek-fwd"><span>Seek Forward 10s</span><kbd>Shift+→</kbd></button>
+          <button type="button" class="mb-item" data-cmd="pb-seek-back"><span>Seek Backward 10s</span><kbd>Shift+←</kbd></button>
+          <div class="mb-sep"></div>
+          <button type="button" class="mb-item" data-cmd="pb-vol-up"><span>Volume Up</span><kbd>Ctrl+↑</kbd></button>
+          <button type="button" class="mb-item" data-cmd="pb-vol-down"><span>Volume Down</span><kbd>Ctrl+↓</kbd></button>
+          <button type="button" class="mb-item" data-cmd="pb-mute"><span>Mute / Unmute</span><kbd>M</kbd></button>
+          <div class="mb-sep"></div>
+          <button type="button" class="mb-item" data-cmd="pb-shuffle"><span>Toggle Shuffle</span><kbd>Ctrl+S</kbd></button>
+          <button type="button" class="mb-item" data-cmd="pb-repeat"><span>Toggle Repeat</span><kbd>Ctrl+R</kbd></button>
+        </div>
+      </div>
+
+      <div class="mb-group" data-menu="help">
+        <button type="button" class="mb-trigger" role="menuitem" aria-haspopup="true" aria-expanded="false">Help</button>
+        <div class="mb-dropdown hidden" role="menu">
+          <button type="button" class="mb-item" data-cmd="help-shortcuts"><span>Keyboard Commands</span><kbd></kbd></button>
+          <button type="button" class="mb-item" data-cmd="help-account"><span>Account Information</span><kbd></kbd></button>
+          <button type="button" class="mb-item" data-cmd="help-troubleshoot"><span>Troubleshooting &amp; Report Issue</span><kbd></kbd></button>
+          <div class="mb-sep"></div>
+          <button type="button" class="mb-item" data-cmd="help-updates"><span>Check for Updates</span><kbd></kbd></button>
+          <button type="button" class="mb-item" data-cmd="help-changelog"><span>What's New</span><kbd></kbd></button>
+        </div>
+      </div>
+    </nav>
+
     <!-- UPDATE AVAILABLE BANNER -->
     <div id="update-banner" class="update-banner hidden" role="status" aria-live="polite">
       <span id="update-banner-text">An update is available.</span>
@@ -29,8 +90,9 @@
           </svg>
         </button>
         <div class="brand" id="btn-brand-home" role="button" tabindex="0" aria-label="Go to Home">
+          <span class="brand-f-badge" aria-hidden="true">F</span>
           <span class="brand-name">FREQ</span>
-          <span class="brand-ver" id="app-version">v0.4.40</span>
+          <span class="brand-ver" id="app-version">v0.4.41</span>
         </div>
       </div>
 
@@ -97,6 +159,10 @@
           <button class="nav-item" data-tab="settings">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             <span class="nav-label">Settings</span>
+          </button>
+          <button class="nav-item" data-tab="help">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            <span class="nav-label">Help</span>
           </button>
         </nav>
 
@@ -227,11 +293,9 @@
       <div class="launcher-header">
         <div class="launcher-kicker">DESKTOP MUSIC ENGINE</div>
         <div class="launcher-brand">
-          <span class="brand-dot lg" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M6.5 4h11v3.2h-7.4v4h6.2v3.1h-6.2V20H6.5V4z"/></svg>
-          </span>
+          <span class="brand-f-badge lg" aria-hidden="true">F</span>
           <span class="launcher-title">FREQ</span>
-          <span class="launcher-ver" id="launcher-version">v0.4.40</span>
+          <span class="launcher-ver" id="launcher-version">v0.4.41</span>
         </div>
         <p class="launcher-sub">Select your streaming platform to begin listening</p>
       </div>

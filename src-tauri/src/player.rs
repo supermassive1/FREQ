@@ -260,6 +260,25 @@ const PLAYER_HTML: &str = r##"<!DOCTYPE html>
       }
     };
 
+    // Bind Windows SMTC / MediaSession hardware keys (Play/Pause, Prev, Next, Stop, Seek)
+    function bindFreqMediaSession() {
+      if (!("mediaSession" in navigator)) return;
+      var handlers = [
+        ["play", function () { postIpc({ type: "media_key", action: "play_pause" }); }],
+        ["pause", function () { postIpc({ type: "media_key", action: "play_pause" }); }],
+        ["previoustrack", function () { postIpc({ type: "media_key", action: "prev" }); }],
+        ["nexttrack", function () { postIpc({ type: "media_key", action: "next" }); }],
+        ["stop", function () { postIpc({ type: "media_key", action: "stop" }); }],
+        ["seekbackward", function () { postIpc({ type: "media_key", action: "seek_back" }); }],
+        ["seekforward", function () { postIpc({ type: "media_key", action: "seek_fwd" }); }]
+      ];
+      for (var i = 0; i < handlers.length; i++) {
+        try { navigator.mediaSession.setActionHandler(handlers[i][0], handlers[i][1]); } catch (e) {}
+      }
+    }
+    bindFreqMediaSession();
+    setInterval(bindFreqMediaSession, 4000);
+
     var tag = document.createElement('script');
     tag.src = "https://www.youtube.com/iframe_api";
     tag.onerror = function () { logJs("Failed to load https://www.youtube.com/iframe_api"); };
@@ -634,6 +653,24 @@ const FALLBACK_BRIDGE_JS: &str = r##"
     }
   };
 
+  function bindFallbackMediaSession() {
+    if (!("mediaSession" in navigator)) return;
+    var handlers = [
+      ["play", function () { postIpc({ type: "media_key", action: "play_pause" }); }],
+      ["pause", function () { postIpc({ type: "media_key", action: "play_pause" }); }],
+      ["previoustrack", function () { postIpc({ type: "media_key", action: "prev" }); }],
+      ["nexttrack", function () { postIpc({ type: "media_key", action: "next" }); }],
+      ["stop", function () { postIpc({ type: "media_key", action: "stop" }); }],
+      ["seekbackward", function () { postIpc({ type: "media_key", action: "seek_back" }); }],
+      ["seekforward", function () { postIpc({ type: "media_key", action: "seek_fwd" }); }]
+    ];
+    for (var i = 0; i < handlers.length; i++) {
+      try { navigator.mediaSession.setActionHandler(handlers[i][0], handlers[i][1]); } catch (e) {}
+    }
+  }
+  bindFallbackMediaSession();
+  setInterval(bindFallbackMediaSession, 3500);
+
   setInterval(function () {
     var v = getVideo();
     if (!v) return;
@@ -716,6 +753,9 @@ pub enum PlayerEvent {
         category: String,
         message: String,
     },
+    MediaKey {
+        action: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -729,6 +769,7 @@ struct RawIpcMessage {
     detail: Option<String>,
     category: Option<String>,
     message: Option<String>,
+    action: Option<String>,
 }
 
 fn webview_data_dir() -> Option<PathBuf> {
@@ -877,6 +918,11 @@ pub fn run_engine_process() {
                         });
                     }
                     "ended" => emit_event_stdout(&PlayerEvent::Ended),
+                    "media_key" => {
+                        if let Some(act) = msg.action {
+                            emit_event_stdout(&PlayerEvent::MediaKey { action: act });
+                        }
+                    }
                     "error" => emit_event_stdout(&PlayerEvent::Error {
                         code: msg.code.unwrap_or(-1),
                         detail: msg.detail.unwrap_or_default(),
