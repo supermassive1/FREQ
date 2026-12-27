@@ -1,4 +1,5 @@
-use crate::api::decode_html_entities;
+use crate::api::{decode_html_entities, infer_genres_from_metadata, now_unix_secs};
+use crate::storage::{SpotifyImportedPlaylist, SpotifyTrackItem};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -427,6 +428,177 @@ fn fetch_spotify_playlist(url_or_id: &str) -> Result<ImportPreview, String> {
         tracks,
         top_artists,
         total_raw_rows,
+    })
+}
+
+pub fn fetch_spotify_playlist_native(url_or_id: &str) -> Result<SpotifyImportedPlaylist, String> {
+    let pid = extract_spotify_playlist_id(url_or_id).ok_or_else(|| {
+        "Paste a valid public Spotify playlist URL (open.spotify.com/playlist/...) or URI.".to_string()
+    })?;
+
+    let embed_url = format!("https://open.spotify.com/embed/playlist/{pid}");
+    let html = web_agent()
+        .get(&embed_url)
+        .call()
+        .map_err(|e| format!("Could not reach Spotify playlist page: {e}"))?
+        .into_string()
+        .map_err(|e| format!("Failed reading Spotify response: {e}"))?;
+
+    let marker = "id=\"__NEXT_DATA__\"";
+    let script_start = html.find(marker).ok_or_else(|| {
+        "Spotify playlist is private or unavailable. Set it to Public on Spotify, or import a CSV export.".to_string()
+    })?;
+    let after_tag = &html[script_start..];
+    let json_start = after_tag
+        .find('>')
+        .ok_or_else(|| "Could not parse Spotify playlist payload.".to_string())?
+        + 1;
+    let json_end = after_tag[json_start..]
+        .find("</script>")
+        .ok_or_else(|| "Could not locate Spotify playlist data.".to_string())?;
+    let json_str = &after_tag[json_start..json_start + json_end];
+
+    let val: Value = serde_json::from_str(json_str)
+        .map_err(|e| format!("Failed to parse Spotify playlist JSON: {e}"))?;
+
+    let entity = val
+        .pointer("/props/pageProps/state/data/entity")
+        .ok_or_else(|| {
+            "Spotify playlist metadata was empty. Make sure the playlist is Public.".to_string()
+        })?;
+
+    let title = entity
+        .get("name")
+        .and_then(|v| v.as_str())
+        .or_else(|| entity.get("title").and_then(|v| v.as_str()))
+        .map(|s| decode_html_entities(s.trim()))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Spotify Playlist".to_string());
+
+    let cover_url = entity
+        .pointer("/coverArt/sources/0/url")
+        .and_then(|v| v.as_str())
+        .or_else(|| entity.pointer("/visualIdentity/image/0/url").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let mut tracks: Vec<SpotifyTrackItem> = Vec::new();
+    if let Some(arr) = entity.get("trackList").and_then(|v| v.as_array()) {
+        for (idx, item) in arr.iter().enumerate() {
+            let t_title = decode_html_entities(
+                item.get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim(),
+            );
+            let t_artist = decode_html_entities(
+                item.get("subtitle")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .replace('\u{00a0}', " ")
+                    .trim(),
+            );
+            if t_title.is_empty() {
+                continue;
+            }
+            let uri = item
+                .get("uri")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let dur_ms = item.get("duration").and_then(|v| v.as_u64()).unwrap_or(0);
+            let duration_sec = if dur_ms >= 1000 {
+                (dur_ms / 1000) as u32
+            } else {
+                210
+            };
+            let preview_url = item
+                .pointer("/audioPreview/url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let inferred = infer_genres_from_metadata(&t_artist, &t_title, "");
+            let genre = inferred.into_iter().next().unwrap_or_default();
+            let track_id = if !uri.is_empty() {
+                uri.clone()
+            } else {
+                format!("sp:{pid}:{idx}")
+            };
+            tracks.push(SpotifyTrackItem {
+                id: track_id,
+                spotify_uri: uri,
+                title: t_title,
+                artist: t_artist,
+                album: title.clone(),
+                genre,
+                thumbnail_url: cover_url.clone(),
+                duration_sec,
+                preview_url,
+            });
+        }
+    }
+
+    if tracks.is_empty() {
+        return Err("No tracks found in that Spotify playlist link. Ensure it is Public or use a CSV export.".to_string());
+    }
+
+    Ok(SpotifyImportedPlaylist {
+        id: format!("sp_pl_{pid}"),
+        title,
+        source_url: format!("https://open.spotify.com/playlist/{pid}"),
+        cover_url,
+        tracks,
+        imported_at: now_unix_secs(),
+    })
+}
+
+pub fn parse_spotify_csv_native(title: &str, raw_text: &str) -> Result<SpotifyImportedPlaylist, String> {
+    let (parsed, _artists, _raw) = parse_raw_tracklist(raw_text);
+    if parsed.is_empty() {
+        return Err("No valid tracks found in that Spotify CSV file.".to_string());
+    }
+    let clean_title = if title.trim().is_empty() {
+        "Imported Spotify Playlist".to_string()
+    } else {
+        title.trim().to_string()
+    };
+    let now = now_unix_secs();
+    let tracks: Vec<SpotifyTrackItem> = parsed
+        .into_iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let genre = if !t.genre.trim().is_empty() {
+                t.genre
+            } else {
+                infer_genres_from_metadata(&t.artist, &t.title, "")
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default()
+            };
+            SpotifyTrackItem {
+                id: format!("sp_csv_{now}_{i}"),
+                spotify_uri: String::new(),
+                title: t.title,
+                artist: t.artist,
+                album: clean_title.clone(),
+                genre,
+                thumbnail_url: String::new(),
+                duration_sec: 210,
+                preview_url: String::new(),
+            }
+        })
+        .collect();
+
+    Ok(SpotifyImportedPlaylist {
+        id: format!("sp_csv_{now}"),
+        title: clean_title,
+        source_url: String::new(),
+        cover_url: String::new(),
+        tracks,
+        imported_at: now,
     })
 }
 

@@ -362,6 +362,15 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   max-width: 210px;
   pointer-events: none;
   user-select: none;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+.winter-sky-readout.weather-clickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.winter-sky-readout.weather-clickable:hover {
+  background: rgba(24, 38, 64, 0.78);
+  border-color: rgba(186, 218, 255, 0.36);
 }
 .winter-sky-readout.hidden {
   display: none;
@@ -1123,6 +1132,54 @@ body[data-theme="AppleMusic"] .qp-icon-btn:hover {
 }
 
 /* EXPLORE & HOME CENTERED 5-ITEM SPOTLIGHT MODULES */
+.explore-genre-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -6px 0 18px;
+}
+.explore-genre-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 13px 16px;
+  margin-bottom: 22px;
+  border-radius: 12px;
+  background: rgba(14, 20, 32, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(10px);
+}
+body[data-theme="Light"] .explore-genre-banner,
+body[data-theme="AppleMusic"] .explore-genre-banner {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+.explore-genre-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.explore-genre-banner-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.explore-genre-banner-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+.explore-genre-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .explore-header-actions {
   display: flex;
   align-items: center;
@@ -1544,9 +1601,18 @@ body[data-theme="AppleMusic"] .qp-icon-btn:hover {
   max-width: 780px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   text-align: center;
-  padding: 24px 16px 64px;
+  padding: 24px 16px 88px;
   font-family: var(--font-light);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.92) 7%, #000 18%, #000 50%, rgba(0, 0, 0, 0.48) 74%, rgba(0, 0, 0, 0.12) 90%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.92) 7%, #000 18%, #000 50%, rgba(0, 0, 0, 0.48) 74%, rgba(0, 0, 0, 0.12) 90%, transparent 100%);
+}
+.stage-lyrics-list::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 .lyric-line {
   padding: 10px 14px;
@@ -3418,6 +3484,562 @@ body[data-theme="WinterSnow"] .btn-primary {
 }
 body[data-theme="WinterSnow"] .btn-primary:hover {
   background: #7dd3fc;
+}
+
+/* ================= ISLAND LIFE INTERACTIVE BEACHFRONT THEME ================= */
+.island-life-bg-canvas {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+  display: none;
+}
+.island-life-bg-canvas.active {
+  display: block;
+}
+.island-life-bg-canvas.in-stage {
+  z-index: 99;
+}
+.island-life-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 165;
+  pointer-events: none;
+  display: none;
+}
+.island-life-canvas.active {
+  display: none;
+}
+
+body[data-theme="IslandLife"] {
+  --bg: #10263c;
+  --sidebar-bg: #122c46;
+  --surface: rgba(125, 211, 252, 0.08);
+  --surface-hover: rgba(125, 211, 252, 0.15);
+  --surface-active: rgba(56, 189, 248, 0.22);
+  --bg-elevated: #163350;
+  --bg-card: rgba(14, 36, 58, 0.46);
+  --card-bg: rgba(14, 36, 58, 0.46);
+  --bg-hover: rgba(20, 49, 78, 0.62);
+  --border: rgba(186, 230, 253, 0.18);
+  --border-subtle: rgba(186, 230, 253, 0.12);
+  --text: #f2f9ff;
+  --text-muted: #bddcf5;
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.18);
+  --np-glow-bg: rgba(56, 189, 248, 0.18);
+  --np-glow-shadow: rgba(56, 189, 248, 0.34);
+  --np-glow-line: linear-gradient(90deg, transparent, #38bdf8, #bae6fd, #38bdf8, transparent);
+  --np-glow-text: #bae6fd;
+  background: linear-gradient(180deg, #163858 0%, #102840 60%, #0b1c2e 100%);
+  color: #f2f9ff;
+}
+
+/* Living Island Life Platform Launcher — Night-Comfortable Dusk Sky-Blue Glass */
+body[data-theme="IslandLife"].launcher-open .app-shell {
+  opacity: 0;
+  pointer-events: none;
+}
+body[data-theme="IslandLife"] .launcher-screen {
+  z-index: 150;
+  background: transparent;
+}
+body[data-theme="IslandLife"] .launcher-bg {
+  background:
+    radial-gradient(ellipse 70% 45% at 78% 12%, rgba(186, 230, 253, 0.14), transparent 62%),
+    radial-gradient(ellipse 68% 40% at 50% 106%, rgba(12, 34, 58, 0.24), transparent 68%);
+}
+body[data-theme="IslandLife"] .launcher-inner {
+  background: linear-gradient(180deg, rgba(18, 46, 74, 0.72) 0%, rgba(11, 29, 48, 0.80) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  box-shadow: 0 26px 76px rgba(4, 16, 30, 0.50), inset 0 1px 0 rgba(224, 242, 254, 0.16);
+  backdrop-filter: blur(14px);
+  color: #f2f9ff;
+}
+body[data-theme="IslandLife"] .launcher-kicker {
+  color: #7dd3fc;
+}
+body[data-theme="IslandLife"] .brand-dot.lg {
+  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  border-color: rgba(224, 242, 254, 0.55);
+  color: #ffffff;
+  box-shadow: 0 8px 24px rgba(2, 132, 199, 0.32);
+}
+body[data-theme="IslandLife"] .launcher-title {
+  color: #f8fcff;
+  text-shadow: 0 2px 12px rgba(4, 18, 34, 0.45);
+}
+body[data-theme="IslandLife"] .launcher-ver {
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(125, 211, 252, 0.30);
+}
+body[data-theme="IslandLife"] .launcher-sub {
+  color: #c5e2f8;
+}
+body[data-theme="IslandLife"] .platform-card {
+  background: linear-gradient(180deg, rgba(22, 54, 84, 0.62) 0%, rgba(13, 34, 56, 0.68) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.18);
+  color: #f2f9ff;
+}
+body[data-theme="IslandLife"] .platform-card.active-platform:hover {
+  background: linear-gradient(180deg, rgba(28, 68, 106, 0.78) 0%, rgba(16, 42, 68, 0.84) 100%);
+  border-color: #7dd3fc;
+  box-shadow: 0 14px 32px rgba(4, 20, 38, 0.36);
+}
+body[data-theme="IslandLife"] .launcher-import-step {
+  background: rgba(16, 42, 68, 0.74);
+  border-color: rgba(186, 230, 253, 0.20);
+}
+
+/* Night-Friendly Coastal Dusk Sky-Blue Frame (Calm on the eyes day & night) */
+body[data-theme="IslandLife"] .app-shell {
+  background: transparent;
+  position: relative;
+  z-index: 1;
+}
+body[data-theme="IslandLife"] .app-menubar {
+  background: linear-gradient(180deg, #173a5c 0%, #13314f 100%);
+  border-bottom: 1px solid rgba(186, 230, 253, 0.14);
+  color: #e6f4ff;
+}
+body[data-theme="IslandLife"] .mb-trigger {
+  color: #dff1ff;
+}
+body[data-theme="IslandLife"] .mb-trigger:hover,
+body[data-theme="IslandLife"] .mb-group.open .mb-trigger {
+  background: rgba(125, 211, 252, 0.16);
+  color: #ffffff;
+}
+body[data-theme="IslandLife"] .mb-dropdown,
+body[data-theme="IslandLife"] .ctx-menu,
+body[data-theme="IslandLife"] .search-dropdown,
+body[data-theme="IslandLife"] .modal-card,
+body[data-theme="IslandLife"] .pl-create-box {
+  background: linear-gradient(180deg, rgba(19, 47, 74, 0.95) 0%, rgba(12, 31, 50, 0.97) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.20);
+  color: #f0f8ff;
+  box-shadow: 0 18px 44px rgba(3, 14, 26, 0.56);
+}
+body[data-theme="IslandLife"] .mb-item,
+body[data-theme="IslandLife"] .ctx-menu-item {
+  color: #e6f4ff;
+}
+body[data-theme="IslandLife"] .mb-item:hover,
+body[data-theme="IslandLife"] .ctx-menu-item:hover {
+  background: rgba(125, 211, 252, 0.15);
+  color: #ffffff;
+}
+body[data-theme="IslandLife"] .top-bar {
+  background: linear-gradient(180deg, #1b436a 0%, #153554 100%);
+  border-bottom: 1px solid rgba(186, 230, 253, 0.14);
+  color: #f0f8ff;
+}
+body[data-theme="IslandLife"] .winter-sky-readout {
+  background: rgba(14, 38, 62, 0.56);
+  border: 1px solid rgba(186, 230, 253, 0.18);
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+body[data-theme="IslandLife"] .winter-sky-readout.weather-clickable,
+body[data-theme="IslandLife"] .winter-sky-readout.il-weather-clickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+body[data-theme="IslandLife"] .winter-sky-readout.weather-clickable:hover,
+body[data-theme="IslandLife"] .winter-sky-readout.il-weather-clickable:hover {
+  background: rgba(20, 52, 84, 0.78);
+  border-color: rgba(125, 211, 252, 0.42);
+}
+
+.settings-weather-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.settings-weather-select {
+  width: auto;
+  min-width: 240px;
+  max-width: 300px;
+  height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.settings-weather-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+  flex: 1 1 260px;
+}
+body[data-theme="IslandLife"] .ws-sky-primary {
+  color: #f0f8ff;
+}
+body[data-theme="IslandLife"] .ws-sky-secondary {
+  color: #7dd3fc;
+}
+body[data-theme="IslandLife"] .brand-dot,
+body[data-theme="IslandLife"] .brand-f-badge {
+  background: linear-gradient(135deg, #0284c7, #38bdf8);
+  border-color: rgba(224, 242, 254, 0.50);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.34);
+}
+body[data-theme="IslandLife"] .brand-name {
+  letter-spacing: 0.14em;
+  color: #f5fbff;
+}
+body[data-theme="IslandLife"] .brand-ver {
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(125, 211, 252, 0.24);
+}
+body[data-theme="IslandLife"] .sidebar {
+  background: linear-gradient(180deg, #183c5f 0%, #13304d 54%, #0f263e 100%);
+  border-right: 1px solid rgba(186, 230, 253, 0.14);
+  color: #e6f4ff;
+}
+body[data-theme="IslandLife"] .nav-item,
+body[data-theme="IslandLife"] .playlist-item,
+body[data-theme="IslandLife"] .icon-btn,
+body[data-theme="IslandLife"] .ctl-btn {
+  color: #c8e3f8;
+}
+body[data-theme="IslandLife"] .nav-item:hover,
+body[data-theme="IslandLife"] .playlist-item:hover,
+body[data-theme="IslandLife"] .icon-btn:hover,
+body[data-theme="IslandLife"] .ctl-btn:hover {
+  background: rgba(125, 211, 252, 0.14);
+  color: #ffffff;
+}
+body[data-theme="IslandLife"] .nav-item.active {
+  background: rgba(56, 189, 248, 0.20);
+  color: #ffffff;
+  font-weight: 600;
+  border: 1px solid rgba(125, 211, 252, 0.28);
+}
+body[data-theme="IslandLife"] .main-view {
+  background: transparent;
+  box-shadow: inset 1px 1px 0 rgba(186, 230, 253, 0.14);
+}
+body[data-theme="IslandLife"] .search-pill {
+  background: rgba(12, 33, 54, 0.62);
+  border: 1px solid rgba(186, 230, 253, 0.20);
+  border-radius: 12px;
+  color: #f0f8ff;
+}
+body[data-theme="IslandLife"] .search-pill input {
+  color: #f0f8ff;
+}
+body[data-theme="IslandLife"] .search-pill input::placeholder {
+  color: #9dc6e6;
+}
+body[data-theme="IslandLife"] .search-pill:focus-within {
+  border-color: #7dd3fc;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
+}
+body[data-theme="IslandLife"] .account-pill {
+  background: rgba(12, 33, 54, 0.56);
+  border-color: rgba(186, 230, 253, 0.20);
+  color: #edf7ff;
+}
+body[data-theme="IslandLife"] .account-pill:hover {
+  background: rgba(20, 50, 80, 0.72);
+  border-color: rgba(125, 211, 252, 0.36);
+}
+body[data-theme="IslandLife"] .transport-bar {
+  background: linear-gradient(180deg, #153554 0%, #102840 100%);
+  border-top: 1px solid rgba(186, 230, 253, 0.16);
+  color: #f0f8ff;
+}
+body[data-theme="IslandLife"] .pill-btn {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  color: #eef7ff;
+}
+body[data-theme="IslandLife"] .pill-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+
+/* Happy-Medium Softly Fading Dusk Sky-Blue Glass — Lets the Living Beach Shine Through Day & Night */
+body[data-theme="IslandLife"] .shelf-header-left {
+  display: inline-flex;
+  flex-direction: column;
+  padding: 6px 14px 7px 12px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, rgba(11, 30, 50, 0.52) 0%, rgba(11, 30, 50, 0.28) 68%, rgba(11, 30, 50, 0.04) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.10);
+  backdrop-filter: blur(5px);
+}
+body[data-theme="IslandLife"] .shelf-kicker {
+  color: #9bdbfa;
+  text-shadow: 0 1px 4px rgba(5, 18, 34, 0.60);
+}
+body[data-theme="IslandLife"] .shelf-title {
+  color: #f6fbff;
+  text-shadow: 0 1px 6px rgba(5, 18, 34, 0.65);
+}
+body[data-theme="IslandLife"] .media-card {
+  width: 198px;
+  padding: 10px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(12, 33, 56, 0.44) 0%, rgba(12, 33, 56, 0.26) 72%, rgba(12, 33, 56, 0.10) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.14);
+  box-shadow: 0 6px 18px rgba(4, 18, 34, 0.18);
+  backdrop-filter: blur(6px);
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+body[data-theme="IslandLife"] .media-card:hover {
+  background: linear-gradient(180deg, rgba(16, 44, 72, 0.64) 0%, rgba(12, 33, 56, 0.44) 100%);
+  border-color: rgba(125, 211, 252, 0.42);
+  box-shadow: 0 10px 26px rgba(4, 18, 34, 0.28);
+  transform: translateY(-2px);
+}
+body[data-theme="IslandLife"] .media-card .card-title,
+body[data-theme="IslandLife"] .card-title,
+body[data-theme="IslandLife"] .qp-title,
+body[data-theme="IslandLife"] .track-title,
+body[data-theme="IslandLife"] .explore-spot-title,
+body[data-theme="IslandLife"] .sd-title,
+body[data-theme="IslandLife"] .comment-author {
+  color: #f6fbff;
+  text-shadow: 0 1px 4px rgba(4, 16, 30, 0.65);
+}
+body[data-theme="IslandLife"] .media-card .card-sub,
+body[data-theme="IslandLife"] .card-sub,
+body[data-theme="IslandLife"] .qp-sub,
+body[data-theme="IslandLife"] .track-sub,
+body[data-theme="IslandLife"] .explore-spot-sub,
+body[data-theme="IslandLife"] .track-dur,
+body[data-theme="IslandLife"] .comment-text {
+  color: #d2e9fb;
+  text-shadow: 0 1px 3px rgba(4, 16, 30, 0.55);
+}
+body[data-theme="IslandLife"] .qp-row,
+body[data-theme="IslandLife"] .track-row,
+body[data-theme="IslandLife"] .explore-spot-card {
+  background: linear-gradient(180deg, rgba(12, 33, 56, 0.44) 0%, rgba(12, 33, 56, 0.26) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.13);
+  box-shadow: 0 4px 12px rgba(4, 16, 30, 0.16);
+  backdrop-filter: blur(6px);
+  color: #f2f9ff;
+}
+body[data-theme="IslandLife"] .qp-row:hover,
+body[data-theme="IslandLife"] .track-row:hover,
+body[data-theme="IslandLife"] .explore-spot-card:hover {
+  background: linear-gradient(180deg, rgba(18, 48, 78, 0.64) 0%, rgba(14, 38, 62, 0.48) 100%);
+  border-color: rgba(125, 211, 252, 0.36);
+}
+body[data-theme="IslandLife"] .qp-footer {
+  border-top-color: rgba(186, 230, 253, 0.14);
+}
+body[data-theme="IslandLife"] .qp-icon-btn {
+  color: #c8e3f8;
+}
+body[data-theme="IslandLife"] .qp-icon-btn:hover {
+  background: rgba(125, 211, 252, 0.18);
+  color: #ffffff;
+}
+body[data-theme="IslandLife"] .home-welcome,
+body[data-theme="IslandLife"] .collection-hero,
+body[data-theme="IslandLife"] .artist-hero {
+  background: linear-gradient(180deg, rgba(13, 35, 58, 0.52) 0%, rgba(13, 35, 58, 0.26) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.16);
+  border-radius: 16px;
+  padding: 18px 22px;
+  box-shadow: 0 8px 24px rgba(4, 16, 30, 0.22);
+  backdrop-filter: blur(8px);
+  color: #f4faff;
+}
+body[data-theme="IslandLife"] .card {
+  background: linear-gradient(180deg, rgba(12, 33, 56, 0.46) 0%, rgba(12, 33, 56, 0.26) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.14);
+  border-radius: 14px;
+  padding: 12px;
+  color: #f2f9ff;
+  backdrop-filter: blur(6px);
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
+}
+body[data-theme="IslandLife"] .card:hover {
+  background: linear-gradient(180deg, rgba(18, 48, 78, 0.64) 0%, rgba(14, 38, 62, 0.48) 100%);
+  border-color: rgba(125, 211, 252, 0.36);
+  transform: translateY(-2px);
+}
+body[data-theme="IslandLife"] .panel-box {
+  background: linear-gradient(180deg, rgba(13, 36, 60, 0.62) 0%, rgba(10, 28, 48, 0.44) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.16);
+  border-radius: 14px;
+  color: #f2f9ff;
+  box-shadow: 0 8px 24px rgba(4, 16, 30, 0.24);
+  backdrop-filter: blur(10px);
+}
+body[data-theme="IslandLife"] .mood-chip {
+  background: rgba(13, 35, 58, 0.48);
+  border: 1px solid rgba(186, 230, 253, 0.18);
+  color: #e8f5ff;
+  backdrop-filter: blur(6px);
+}
+body[data-theme="IslandLife"] .mood-chip:hover {
+  background: rgba(22, 56, 90, 0.68);
+  border-color: rgba(125, 211, 252, 0.36);
+}
+body[data-theme="IslandLife"] .mood-chip.active {
+  background: rgba(14, 165, 233, 0.85);
+  border-color: #7dd3fc;
+  color: #ffffff;
+  font-weight: 600;
+}
+body[data-theme="IslandLife"] .carousel-btn {
+  background: rgba(13, 36, 60, 0.68);
+  border-color: rgba(186, 230, 253, 0.24);
+  color: #f0f8ff;
+  box-shadow: 0 4px 12px rgba(4, 16, 30, 0.28);
+}
+body[data-theme="IslandLife"] .carousel-btn:hover:not(:disabled) {
+  background: rgba(20, 54, 88, 0.88);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+body[data-theme="IslandLife"] .play-btn {
+  background: #0284c7;
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(2, 132, 199, 0.38);
+}
+body[data-theme="IslandLife"] .play-btn:hover {
+  background: #0ea5e9;
+}
+body[data-theme="IslandLife"] .scrub-fill {
+  background: linear-gradient(90deg, #38bdf8, #bae6fd);
+}
+body[data-theme="IslandLife"] .btn-primary {
+  background: #0284c7;
+  color: #ffffff;
+}
+body[data-theme="IslandLife"] .btn-primary:hover {
+  background: #0ea5e9;
+}
+body[data-theme="IslandLife"] .btn-secondary {
+  background: rgba(18, 48, 78, 0.64);
+  color: #eef7ff;
+  border-color: rgba(186, 230, 253, 0.24);
+}
+body[data-theme="IslandLife"] .btn-secondary:hover {
+  background: rgba(26, 66, 106, 0.82);
+  border-color: #7dd3fc;
+}
+body[data-theme="IslandLife"] .text-input,
+body[data-theme="IslandLife"] .select-input {
+  background: rgba(10, 28, 48, 0.72);
+  color: #f2f9ff;
+  border-color: rgba(186, 230, 253, 0.24);
+}
+body[data-theme="IslandLife"] .np-rate-group,
+body[data-theme="IslandLife"] .np-chip-btn {
+  background: rgba(13, 36, 60, 0.56);
+  border-color: rgba(186, 230, 253, 0.18);
+  color: #eef7ff;
+}
+
+/* Living Beachfront Lyrics Stage — Pure Open Beach with ONLY Album Artwork & Lower-Fading Lyrics */
+body[data-theme="IslandLife"] .lyrics-stage {
+  background: transparent;
+  color: #f8fcff;
+}
+body[data-theme="IslandLife"] .stage-backdrop {
+  display: none;
+}
+body[data-theme="IslandLife"] .stage-scrim {
+  background: linear-gradient(180deg, rgba(7, 22, 40, 0.26) 0%, rgba(7, 22, 40, 0.10) 42%, rgba(7, 22, 40, 0.0) 100%);
+}
+/* Keep navigation whisper-faded at the top edge unless hovered so no UI chrome clutters the beach scene */
+body[data-theme="IslandLife"] .stage-topbar {
+  opacity: 0.14;
+  transition: opacity 0.24s ease;
+}
+body[data-theme="IslandLife"] .stage-topbar:hover,
+body[data-theme="IslandLife"] .stage-topbar:focus-within {
+  opacity: 0.96;
+}
+body[data-theme="IslandLife"] .stage-pill-group {
+  background: rgba(12, 33, 56, 0.56);
+  border: 1px solid rgba(186, 230, 253, 0.20);
+  box-shadow: 0 6px 20px rgba(4, 16, 30, 0.24);
+  backdrop-filter: blur(12px);
+}
+body[data-theme="IslandLife"] .stage-pill-btn {
+  color: #dff1ff;
+}
+body[data-theme="IslandLife"] .stage-pill-btn:hover,
+body[data-theme="IslandLife"] .stage-pill-btn.active {
+  background: rgba(56, 189, 248, 0.24);
+  color: #ffffff;
+}
+/* Hide extra in-scene cards & buttons so ONLY album artwork + playing lyrics float over the beach */
+body[data-theme="IslandLife"] .stage-hud,
+body[data-theme="IslandLife"] .stage-more-info-btn {
+  display: none;
+}
+body[data-theme="IslandLife"] .stage-content {
+  padding: 0 32px 18px;
+}
+body[data-theme="IslandLife"] .stage-hero {
+  padding: 0;
+  margin-bottom: 12px;
+  background: transparent;
+  border: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+body[data-theme="IslandLife"] .stage-art {
+  box-shadow: 0 18px 42px rgba(4, 18, 34, 0.44);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+body[data-theme="IslandLife"] .stage-title {
+  color: #ffffff;
+  text-shadow: 0 2px 10px rgba(4, 18, 34, 0.72);
+}
+body[data-theme="IslandLife"] .stage-sub {
+  color: #dff1ff;
+  text-shadow: 0 1px 7px rgba(4, 18, 34, 0.68);
+}
+body[data-theme="IslandLife"] .stage-lyrics-list {
+  background: transparent;
+  border: none;
+  backdrop-filter: none;
+  box-shadow: none;
+  padding: 16px 18px 110px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.90) 6%, #000 16%, #000 42%, rgba(0, 0, 0, 0.52) 64%, rgba(0, 0, 0, 0.16) 82%, transparent 98%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.90) 6%, #000 16%, #000 42%, rgba(0, 0, 0, 0.52) 64%, rgba(0, 0, 0, 0.16) 82%, transparent 98%);
+}
+body[data-theme="IslandLife"] .lyric-line {
+  color: rgba(244, 250, 255, 0.74);
+  text-shadow: 0 2px 10px rgba(4, 18, 34, 0.66);
+}
+body[data-theme="IslandLife"] .lyric-line:hover {
+  color: #ffffff;
+}
+body[data-theme="IslandLife"] .lyric-line.past {
+  color: rgba(224, 242, 254, 0.42);
+}
+body[data-theme="IslandLife"] .lyric-line.active {
+  color: #ffffff;
+  font-weight: 600;
+}
+body[data-theme="IslandLife"] .lyric-line.active.glow {
+  text-shadow: 0 2px 14px rgba(4, 18, 34, 0.78), 0 0 22px rgba(125, 211, 252, 0.48);
+}
+body[data-theme="IslandLife"] .stage-drawer {
+  background: linear-gradient(180deg, rgba(16, 42, 68, 0.92) 0%, rgba(10, 28, 48, 0.96) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.22);
+  color: #f2f9ff;
+  box-shadow: 0 18px 44px rgba(3, 14, 26, 0.54);
+}
+body[data-theme="IslandLife"] .drawer-row:hover {
+  background: rgba(125, 211, 252, 0.14);
 }
 
 /* ================= PLAYLIST CONTEXT MENU & QUICK CREATE ================= */
@@ -5631,6 +6253,24 @@ body[data-theme="Light"] .lh-row.is-active {
 }
 body[data-theme="WinterSnow"] .lh-panel {
   background: rgba(13, 21, 34, 0.52);
+}
+body[data-theme="IslandLife"] .lh-panel {
+  background: linear-gradient(180deg, rgba(13, 36, 60, 0.62) 0%, rgba(10, 28, 48, 0.44) 100%);
+  color: #f2f9ff;
+}
+body[data-theme="IslandLife"] .lh-mode-switch,
+body[data-theme="IslandLife"] .lh-kpi-strip {
+  background: rgba(10, 28, 48, 0.44);
+}
+body[data-theme="IslandLife"] .lh-donut-track,
+body[data-theme="IslandLife"] .lh-row-bar-track,
+body[data-theme="IslandLife"] .lh-hour-bar {
+  stroke: rgba(186, 230, 253, 0.18);
+  background: rgba(186, 230, 253, 0.18);
+}
+body[data-theme="IslandLife"] .lh-row:hover,
+body[data-theme="IslandLife"] .lh-row.is-active {
+  background: rgba(125, 211, 252, 0.12);
 }
 
 /* ================= SPOTIFY IN-DEVELOPMENT MODAL ================= */

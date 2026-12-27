@@ -1462,6 +1462,342 @@ pub fn search_tracks_zero_quota(query: &str, max_items: usize) -> Vec<TrackItem>
     }
 }
 
+pub fn genre_family_for_label(raw: &str) -> Option<&'static str> {
+    let low = format!(" {} ", raw.trim().to_lowercase());
+    if low.trim().is_empty() {
+        return None;
+    }
+    if low.contains("podcast") || low.contains("episode") || low.contains("interview") {
+        return Some("podcast");
+    }
+    if low.contains("hip-hop")
+        || low.contains("hip hop")
+        || low.contains("hiphop")
+        || low.contains(" rap ")
+        || low.contains("(rap)")
+        || low.contains("[rap]")
+        || low.contains("/rap ")
+        || low.contains(" rap/")
+        || low.contains("mf doom")
+        || low.contains("a$ap rocky")
+        || low.contains("asap rocky")
+        || low.contains("boom bap")
+        || low.contains(" trap ")
+        || low.contains("trap music")
+        || low.contains("trap rap")
+        || low.contains(" drill ")
+        || low.contains("uk drill")
+        || low.contains("grime")
+        || low.contains("cypher")
+        || low.contains("freestyle")
+    {
+        return Some("hiphop");
+    }
+    if low.contains("hardstyle")
+        || low.contains("rawstyle")
+        || low.contains("frenchcore")
+        || low.contains("uptempo")
+        || low.contains("gabber")
+        || low.contains("happy hardcore")
+        || low.contains("hardcore techno")
+    {
+        return Some("electronic_hard");
+    }
+    if low.contains("metal")
+        || low.contains("deathcore")
+        || low.contains("metalcore")
+        || low.contains("djent")
+        || low.contains("post-hardcore")
+        || low.contains("hardcore punk")
+        || low.contains(" hardcore ")
+        || low.contains("thrash")
+        || low.contains("melodeath")
+        || low.contains("grindcore")
+        || low.contains("sludge")
+        || low.contains("doom metal")
+    {
+        return Some("metal");
+    }
+    if low.contains("drum & bass")
+        || low.contains("drum and bass")
+        || low.contains("drum n bass")
+        || low.contains(" dnb ")
+        || low.contains(" d&b ")
+        || low.contains("neurofunk")
+        || low.contains("dubstep")
+        || low.contains("riddim")
+        || low.contains("phonk")
+        || low.contains("uk garage")
+        || low.contains("bass music")
+    {
+        return Some("electronic_bass");
+    }
+    if low.contains("synthwave")
+        || low.contains("retrowave")
+        || low.contains("darksynth")
+        || low.contains("darkwave")
+        || low.contains("outrun")
+        || low.contains("vaporwave")
+        || low.contains("synthpop")
+    {
+        return Some("synthwave");
+    }
+    if low.contains("techno")
+        || low.contains("trance")
+        || low.contains("psytrance")
+        || low.contains("house")
+        || low.contains(" edm ")
+        || low.contains("electronic")
+        || low.contains("electro ")
+    {
+        return Some("electronic_club");
+    }
+    if low.contains("lo-fi")
+        || low.contains("lofi")
+        || low.contains("chillhop")
+        || low.contains("ambient")
+        || low.contains("downtempo")
+        || low.contains("neoclassical")
+    {
+        return Some("chill_ambient");
+    }
+    if low.contains("r&b")
+        || low.contains(" rnb ")
+        || low.contains("neo-soul")
+        || low.contains(" soul ")
+        || low.contains(" funk ")
+    {
+        return Some("rnb_soul");
+    }
+    if low.contains("punk")
+        || low.contains("shoegaze")
+        || low.contains("dream pop")
+        || low.contains("indie rock")
+        || low.contains("indie folk")
+        || low.contains("indie pop")
+        || low.contains(" indie ")
+        || low.contains("alt rock")
+        || low.contains("alternative")
+        || low.contains("grunge")
+        || low.contains(" rock ")
+        || low.contains("/rock ")
+        || low.contains(" rock/")
+    {
+        return Some("rock_indie");
+    }
+    if low.contains("country") || low.contains("folk") || low.contains("americana") || low.contains("bluegrass") {
+        return Some("country_folk");
+    }
+    if low.contains("jazz") || low.contains("blues") || low.contains("classical") {
+        return Some("jazz_classical");
+    }
+    if low.contains(" pop ") || low.contains("k-pop") || low.contains("j-pop") || low.contains("hyperpop") || low.contains("electropop") {
+        return Some("pop");
+    }
+    None
+}
+
+pub fn curated_peers_for_family(family: &str) -> &'static [&'static str] {
+    match family {
+        "hiphop" => &[
+            "Kendrick Lamar", "JID", "Freddie Gibbs", "Denzel Curry", "MF DOOM",
+            "Joey Bada$$", "Pusha T", "Nas", "OutKast", "A$AP Rocky",
+            "Run The Jewels", "Schoolboy Q", "Vince Staples", "Big K.R.I.T.",
+        ],
+        "metal" => &[
+            "Architects", "Spiritbox", "Currents", "Polaris", "Erra",
+            "Veil of Maya", "After the Burial", "Knocked Loose", "Whitechapel",
+            "Lorna Shore", "Gojira", "Periphery", "Invent Animate", "Northlane",
+        ],
+        "electronic_hard" => &[
+            "Headhunterz", "Sub Zero Project", "Wildstylez", "Brennan Heart",
+            "D-Block & S-te-Fan", "Da Tweekaz", "Phuture Noize", "Sound Rush",
+            "Rebelion", "Vertile",
+        ],
+        "electronic_bass" => &[
+            "Pendulum", "Sub Focus", "Dimension", "Chase & Status", "Wilkinson",
+            "Netsky", "Hybrid Minds", "Camo & Krooked", "Noisia", "Metrik",
+        ],
+        "electronic_club" => &[
+            "Fred again..", "Disclosure", "Dom Dolla", "Charlotte de Witte",
+            "Anyma", "Deadmau5", "RUFUS DU SOL", "Bicep", "Four Tet", "Lane 8",
+        ],
+        "synthwave" => &[
+            "The Midnight", "FM-84", "Timecop1983", "GUNSHIP", "Kavinsky",
+            "Kalax", "Carpenter Brut", "Perturbator", "Trevor Something", "Lazerhawk",
+        ],
+        "rock_indie" => &[
+            "Tame Impala", "Arctic Monkeys", "Beach House", "The Strokes",
+            "Men I Trust", "Turnstile", "Fontaines D.C.", "Radiohead",
+            "Alvvays", "Khruangbin",
+        ],
+        "rnb_soul" => &[
+            "Frank Ocean", "SZA", "Brent Faiyaz", "Daniel Caesar",
+            "Anderson .Paak", "Kaytranada", "Steve Lacy", "Solange",
+        ],
+        "chill_ambient" => &[
+            "Tycho", "Bonobo", "Nujabes", "Boards of Canada",
+            "Olafur Arnalds", "Nils Frahm", "Jinsang", "Emancipator",
+        ],
+        "country_folk" => &[
+            "Zach Bryan", "Tyler Childers", "Sturgill Simpson",
+            "Chris Stapleton", "Bon Iver", "Fleet Foxes", "Billy Strings",
+        ],
+        "jazz_classical" => &[
+            "Kamasi Washington", "Robert Glasper", "Miles Davis",
+            "Bill Evans", "BadBadNotGood", "Yussef Dayes",
+        ],
+        "pop" => &[
+            "Magdalena Bay", "Caroline Polachek", "Dua Lipa",
+            "Charli XCX", "Chvrches", "Carly Rae Jepsen", "The Weeknd",
+        ],
+        _ => &[],
+    }
+}
+
+pub fn is_junk_discovery_title(title: &str, allow_podcast: bool) -> bool {
+    let low = title.to_lowercase();
+    let junk_always = [
+        "reaction",
+        "reacts to",
+        "album review",
+        "track review",
+        "ranking every",
+        "tier list",
+        "top 10 ",
+        "top 20 ",
+        "top 50 ",
+        "1 hour",
+        "2 hours",
+        "3 hours",
+        "full album",
+        "compilation",
+        "best of 20",
+        "megamix",
+        "guitar cover",
+        "drum cover",
+        "piano cover",
+        "bass cover",
+        "vocal cover",
+        "karaoke",
+        "tutorial",
+        "how to make",
+        "behind the scenes",
+        "documentary",
+    ];
+    if junk_always.iter().any(|k| low.contains(k)) {
+        return true;
+    }
+    if !allow_podcast && (low.contains("podcast") || low.contains("full interview") || low.contains("interview")) {
+        return true;
+    }
+    false
+}
+
+pub fn detect_track_genre_families(
+    artist: &str,
+    title: &str,
+    album: &str,
+    explicit_genre: &str,
+) -> Vec<&'static str> {
+    let mut fams: Vec<&'static str> = Vec::new();
+    let mut push_fam = |f: &'static str| {
+        if !fams.contains(&f) {
+            fams.push(f);
+        }
+    };
+    if let Some(f) = genre_family_for_label(explicit_genre) {
+        push_fam(f);
+    }
+    for g in infer_genres_from_metadata(artist, title, album) {
+        if let Some(f) = genre_family_for_label(&g) {
+            push_fam(f);
+        }
+    }
+    fams
+}
+
+pub fn track_coherence_score(
+    track: &TrackItem,
+    target_family: &str,
+    known_artist_genres: Option<&[String]>,
+    allow_podcast: bool,
+) -> Option<i32> {
+    if is_junk_discovery_title(&track.title, allow_podcast) {
+        return None;
+    }
+    if !allow_podcast {
+        if track.duration_sec > 780 || (track.duration_sec > 0 && track.duration_sec < 45) {
+            return None;
+        }
+    }
+    let clean_art = clean_artist_name(&track.artist);
+    let mut detected = detect_track_genre_families(&clean_art, &track.title, "", &track.genre);
+    if let Some(graph_genres) = known_artist_genres {
+        for g in graph_genres {
+            if let Some(f) = genre_family_for_label(g) {
+                if !detected.contains(&f) {
+                    detected.push(f);
+                }
+            }
+        }
+    }
+    if target_family.is_empty() || target_family == "podcast" {
+        return Some(20);
+    }
+    if detected.is_empty() {
+        // Unknown / emerging artist returned from a tight genre-scoped search: keep, ranked behind verified matches
+        return Some(18);
+    }
+    if detected.contains(&target_family) {
+        return Some(100);
+    }
+    // Strictly reject confirmed conflicting genre families (e.g., Metal inside Hip-Hop/Rap, Hardstyle inside Rock)
+    None
+}
+
+pub fn filter_tracks_for_genre_coherence(
+    tracks: Vec<TrackItem>,
+    target_context: &str,
+    artist_graphs: Option<&HashMap<String, CachedArtistGraph>>,
+    max_per_artist: usize,
+) -> Vec<TrackItem> {
+    let target_family = genre_family_for_label(target_context).unwrap_or("");
+    let allow_podcast = target_family == "podcast";
+    let cap_per_artist = max_per_artist.max(1);
+
+    let mut scored: Vec<(i32, usize, TrackItem)> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut artist_counts: HashMap<String, usize> = HashMap::new();
+
+    for (idx, tr) in tracks.into_iter().enumerate() {
+        let vid = tr.video_id.trim().to_string();
+        if vid.len() != 11 || !seen_ids.insert(vid) {
+            continue;
+        }
+        let clean_art = clean_artist_name(&tr.artist);
+        let art_key = clean_art.to_lowercase();
+        let known_genres = artist_graphs
+            .and_then(|map| map.get(&art_key))
+            .map(|g| g.genres.as_slice());
+
+        let Some(score) = track_coherence_score(&tr, target_family, known_genres, allow_podcast) else {
+            continue;
+        };
+        if !art_key.is_empty() {
+            let cnt = artist_counts.entry(art_key).or_insert(0);
+            if *cnt >= cap_per_artist {
+                continue;
+            }
+            *cnt += 1;
+        }
+        scored.push((score, idx, tr));
+    }
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, tr)| tr).collect()
+}
+
 pub fn fetch_vibe_radio_tracks(
     artist: &str,
     title: &str,
@@ -1473,49 +1809,92 @@ pub fn fetch_vibe_radio_tracks(
     let clean_title = title.trim();
     let clean_mood = mood_context.trim();
 
+    let inferred_seed_genre = infer_genres_from_metadata(&clean_artist, clean_title, "")
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let effective_genre = if !clean_mood.is_empty() {
+        clean_mood.to_string()
+    } else {
+        inferred_seed_genre
+    };
+    let target_family = genre_family_for_label(&effective_genre).unwrap_or("");
+    let allow_podcast = target_family == "podcast";
+
     let mut queries: Vec<String> = Vec::new();
-    if !clean_mood.is_empty() && !clean_artist.is_empty() && !clean_artist.eq_ignore_ascii_case("YouTube Music") {
-        queries.push(format!("{clean_mood} {clean_artist} mix official audio"));
+    if !effective_genre.is_empty()
+        && !clean_artist.is_empty()
+        && !clean_artist.eq_ignore_ascii_case("YouTube Music")
+    {
+        queries.push(format!("{clean_artist} {effective_genre} official audio"));
     }
-    if !clean_mood.is_empty() {
-        queries.push(format!("{clean_mood} playlist mix official audio"));
+    // Seed directly from curated genre-locked peer artists so discovery radio never drifts across genres
+    if !target_family.is_empty() {
+        let curated = curated_peers_for_family(target_family);
+        if !curated.is_empty() {
+            let start_off = (now_unix_secs() as usize / 60) % curated.len();
+            for step in 0..curated.len().min(4) {
+                let peer = curated[(start_off + step) % curated.len()];
+                if !peer.eq_ignore_ascii_case(&clean_artist) {
+                    queries.push(format!("{peer} official audio"));
+                }
+            }
+        }
     }
-    if !clean_artist.is_empty() && !clean_artist.eq_ignore_ascii_case("YouTube Music") {
-        queries.push(format!("similar artists to {clean_artist} radio mix"));
-        queries.push(format!("{clean_artist} {clean_title} radio mix"));
-    } else if !clean_title.is_empty() {
-        queries.push(format!("{clean_title} similar songs mix"));
+    if !effective_genre.is_empty() {
+        queries.push(format!("{effective_genre} official audio song"));
+    }
+    if queries.is_empty() && !clean_artist.is_empty() && !clean_artist.eq_ignore_ascii_case("YouTube Music") {
+        queries.push(format!("similar artists to {clean_artist} official audio"));
+        queries.push(format!("{clean_artist} {clean_title} official audio"));
+    } else if queries.is_empty() && !clean_title.is_empty() {
+        queries.push(format!("{clean_title} official audio"));
     }
 
-    let mut out: Vec<TrackItem> = Vec::new();
+    let mut candidates: Vec<(i32, usize, TrackItem)> = Vec::new();
     let mut seen: std::collections::HashSet<String> = exclude_ids.clone();
+    let mut artist_counts: HashMap<String, usize> = HashMap::new();
+    let mut seq = 0usize;
 
     for q in queries {
-        if out.len() >= max_items {
+        if candidates.len() >= max_items * 2 {
             break;
         }
-        let found = search_tracks_zero_quota(&q, 12);
+        let found = search_tracks_zero_quota(&q, 8);
         for mut tr in found {
             let vid = tr.video_id.trim().to_string();
             if vid.len() != 11 || !seen.insert(vid) {
                 continue;
             }
-            if tr.duration_sec > 900 {
+            let Some(score) = track_coherence_score(&tr, target_family, None, allow_podcast) else {
                 continue;
+            };
+            let art_key = clean_artist_name(&tr.artist).to_lowercase();
+            if !art_key.is_empty() {
+                let cnt = artist_counts.entry(art_key).or_insert(0);
+                if *cnt >= 2 {
+                    continue;
+                }
+                *cnt += 1;
             }
-            if !clean_mood.is_empty() {
-                tr.album = format!("Vibe Radio • {clean_mood}");
-                tr.genre = clean_mood.to_string();
+            if !effective_genre.is_empty() {
+                tr.album = format!("Discover Radio • {effective_genre}");
+                if tr.genre.trim().is_empty() {
+                    tr.genre = effective_genre.clone();
+                }
             } else if !clean_artist.is_empty() {
                 tr.album = format!("Vibe Radio • {clean_artist}");
             }
-            out.push(tr);
-            if out.len() >= max_items {
-                break;
-            }
+            candidates.push((score, seq, tr));
+            seq += 1;
         }
     }
-    out
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    candidates
+        .into_iter()
+        .take(max_items)
+        .map(|(_, _, tr)| tr)
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1542,26 +1921,41 @@ fn wmo_code_to_condition(code: i64) -> (&'static str, bool) {
     }
 }
 
-pub fn fetch_local_weather() -> Result<LocalWeather, String> {
+pub fn resolve_weather_region(code: &str) -> Option<(&'static str, f64, f64)> {
+    match code.trim() {
+        "us_northeast" => Some(("US Northeast", 42.36, -71.06)),
+        "us_southeast" => Some(("US Southeast", 33.75, -84.39)),
+        "us_midwest" => Some(("US Midwest", 41.88, -87.63)),
+        "us_south" => Some(("US South Central", 32.78, -96.80)),
+        "us_mountain" => Some(("US Mountain West", 39.74, -104.99)),
+        "us_southwest" => Some(("US Southwest", 33.45, -112.07)),
+        "us_pacific_nw" => Some(("US Pacific NW", 47.61, -122.33)),
+        "us_west_coast" => Some(("US West Coast", 34.05, -118.24)),
+        "us_alaska" => Some(("Alaska", 61.22, -149.90)),
+        "us_hawaii" => Some(("Hawaii & Pacific", 21.31, -157.86)),
+        "ca_east" => Some(("Canada — East", 43.65, -79.38)),
+        "ca_west" => Some(("Canada — West", 49.28, -123.12)),
+        "caribbean" => Some(("Caribbean", 18.47, -66.11)),
+        "uk_ireland" => Some(("UK & Ireland", 51.51, -0.13)),
+        "eu_west" => Some(("Western Europe", 48.86, 2.35)),
+        "eu_central" => Some(("Central Europe", 52.52, 13.41)),
+        "eu_north" => Some(("Northern Europe", 59.33, 18.07)),
+        "eu_south" => Some(("Southern Europe", 41.90, 12.50)),
+        "asia_east" => Some(("East Asia", 35.68, 139.65)),
+        "asia_se" => Some(("Southeast Asia", 1.35, 103.82)),
+        "au_nz" => Some(("Australia & NZ", -33.87, 151.21)),
+        "south_america" => Some(("South America", -23.55, -46.63)),
+        _ => None,
+    }
+}
+
+pub fn fetch_local_weather(region_code: &str) -> Result<LocalWeather, String> {
+    let (region_label, lat, lon) = resolve_weather_region(region_code)
+        .ok_or_else(|| "Regional weather is turned off in Settings.".to_string())?;
     let agent = metadata_agent();
 
-    let (city, lat, lon) = match agent
-        .get("http://ip-api.com/json/?fields=status,city,regionName,lat,lon")
-        .call()
-        .ok()
-        .and_then(|r| r.into_json::<serde_json::Value>().ok())
-    {
-        Some(v) if v.get("status").and_then(|s| s.as_str()) == Some("success") => {
-            let c = v.get("city").and_then(|s| s.as_str()).unwrap_or("Local").to_string();
-            let la = v.get("lat").and_then(|n| n.as_f64()).unwrap_or(43.6591);
-            let lo = v.get("lon").and_then(|n| n.as_f64()).unwrap_or(-70.2568);
-            (c, la, lo)
-        }
-        _ => ("Local".to_string(), 43.6591, -70.2568),
-    };
-
     let wx_url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,weather_code,wind_speed_10m,is_day&temperature_unit=fahrenheit&wind_speed_unit=mph"
+        "https://api.open-meteo.com/v1/forecast?latitude={lat:.2}&longitude={lon:.2}&current=temperature_2m,weather_code,wind_speed_10m,is_day&temperature_unit=fahrenheit&wind_speed_unit=mph"
     );
     let resp = agent
         .get(&wx_url)
@@ -1577,7 +1971,7 @@ pub fn fetch_local_weather() -> Result<LocalWeather, String> {
     let temp_f = cur
         .get("temperature_2m")
         .and_then(|v| v.as_f64())
-        .unwrap_or(28.0)
+        .unwrap_or(68.0)
         .round() as i32;
     let code = cur
         .get("weather_code")
@@ -1587,11 +1981,11 @@ pub fn fetch_local_weather() -> Result<LocalWeather, String> {
         .get("wind_speed_10m")
         .and_then(|v| v.as_f64())
         .unwrap_or(5.0) as f32;
-    let is_day = cur.get("is_day").and_then(|v| v.as_i64()).unwrap_or(0) == 1;
+    let is_day = cur.get("is_day").and_then(|v| v.as_i64()).unwrap_or(1) == 1;
     let (cond_str, is_snowing) = wmo_code_to_condition(code);
 
     Ok(LocalWeather {
-        city,
+        city: region_label.to_string(),
         temp_f,
         condition: cond_str.to_string(),
         wind_mph,
@@ -1665,9 +2059,12 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
     if effective_seed.is_empty() {
         effective_seed = "youtube music mix".to_string();
     }
-    let zq = search_tracks_zero_quota(&effective_seed, 15);
+    let zq = search_tracks_zero_quota(&effective_seed, 22);
     if !zq.is_empty() {
-        return Ok(zq);
+        let filtered = filter_tracks_for_genre_coherence(zq, &effective_seed, None, 2);
+        if !filtered.is_empty() {
+            return Ok(filtered.into_iter().take(16).collect());
+        }
     }
 
     let low = effective_seed.to_lowercase();
@@ -1675,7 +2072,7 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
     let cat_param = if is_podcast { "" } else { "&videoCategoryId=10" };
 
     let url = format!(
-        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video{cat_param}&videoEmbeddable=true&maxResults=15&q={}",
+        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video{cat_param}&videoEmbeddable=true&maxResults=20&q={}",
         urlencoding::encode(effective_seed.trim())
     );
     let resp = http_agent()
@@ -1686,7 +2083,7 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
 
     let data: SearchListResponse = resp.into_json().map_err(|e| format!("Search parse error: {e}"))?;
     let items = data.items.unwrap_or_default();
-    let tracks: Vec<TrackItem> = items
+    let raw_tracks: Vec<TrackItem> = items
         .into_iter()
         .filter_map(|it| {
             let vid = it.id.video_id.unwrap_or_default();
@@ -1706,7 +2103,8 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
                 .map(|t| t.best_url())
                 .unwrap_or_default();
             let thumbnail_url = upgrade_artwork_url(&raw_thumb, &vid);
-            let inferred_genre = infer_genres_from_metadata(&artist, &title, &effective_seed).into_iter().next().unwrap_or_default();
+            // Infer strictly from real artist & title metadata (never blindly copy search seed!)
+            let inferred_genre = infer_genres_from_metadata(&artist, &title, "").into_iter().next().unwrap_or_default();
             Some(TrackItem {
                 id: vid.clone(),
                 video_id: vid,
@@ -1721,10 +2119,11 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
         })
         .collect();
 
+    let tracks = filter_tracks_for_genre_coherence(raw_tracks, &effective_seed, None, 2);
     if tracks.is_empty() {
-        return Err("No suggested tracks returned.".to_string());
+        return Err("No genre-matched tracks returned.".to_string());
     }
-    Ok(tracks)
+    Ok(tracks.into_iter().take(16).collect())
 }
 
 pub fn fetch_channel_tracks(token: &str, channel_id: &str, channel_name: &str) -> Result<Vec<TrackItem>, String> {
@@ -2508,7 +2907,7 @@ pub fn infer_genres_from_metadata(artist: &str, title: &str, album: &str) -> Vec
         (&["djent", "prog metal", "progressive metal", "meshuggah", "animals as leaders", "tesseract", "tool ", "dream theater", "between the buried"], "Progressive Metal"),
         (&["post-hardcore", "post hardcore", "dance gavin dance", "pierce the veil", "silverstein", "underøath", "underoath", "alexisonfire", "thrice", "saosin", "circasurvive"], "Post-Hardcore"),
         (&["phonk", "drift phonk", "kordhell", "ghostface playa", "dxrk"], "Phonk"),
-        (&["hip-hop", "hip hop", " rap ", "(rap", "[rap", "freestyle", "cypher", "worldstar", "lyrical lemonade", "kendrick lamar", "j. cole", "eminem", "drake", "travis scott", "kanye west", "metro boomin", "21 savage", "future ", "playboi carti", "lil uzi", "denzel curry", "jid", "mf doom", "nas ", "tupac", "2pac", "notorious b.i.g", "wu-tang", "a$ap rocky", "tyler, the creator", "suicideboys", "$uicideboy$", "bones ", "freddie gibbs", "pusha t", "baby keem", "yeat", "ken carson", "don toliver", "lil wayne", "snoop dogg", "ice cube", "outkast", "mac miller", "nf ", "logic ", "joyner lucas"], "Hip-Hop / Rap"),
+        (&["hip-hop", "hip hop", " rap ", "(rap", "[rap", "freestyle", "cypher", "worldstar", "lyrical lemonade", "boom bap", "kendrick lamar", "j. cole", "eminem", "drake", "travis scott", "kanye west", "metro boomin", "21 savage", "future ", "playboi carti", "lil uzi", "denzel curry", "jid", "mf doom", "nas ", "tupac", "2pac", "notorious b.i.g", "wu-tang", "a$ap rocky", "tyler, the creator", "suicideboys", "$uicideboy$", "bones ", "freddie gibbs", "pusha t", "baby keem", "yeat", "ken carson", "don toliver", "lil wayne", "snoop dogg", "ice cube", "outkast", "mac miller", "nf ", "logic ", "joyner lucas", "joey bada$$", "run the jewels", "schoolboy q", "vince staples", "big k.r.i.t", "gang starr", "mos def", "black thought", "jay-z", "ludacris", "pharoahe monch", "griselda", "westside gunn", "benny the butcher", "conway the machine", "earl sweatshirt", "danny brown", "jpegmafia", "killer mike", "action bronson", "mobb deep", "a tribe called quest", "biggie", "nipsey hussle", "lil baby", "gunna", "young thug", "pop smoke", "juice wrld", "xxxtentacion", "ski mask", "cordae", "isaiah rashad", "ab-soul", "meek mill", "rick ross", "50 cent", "dr. dre", "cypress hill", "tech n9ne", "hopsin"], "Hip-Hop / Rap"),
         (&["dubstep", "riddim", "excision", "subtronics", "skrillex", "svdden death", "wooli", "illenium", "seven lions", "zeds dead", "virtual riot", "marauda"], "Dubstep"),
         (&["techno", "charlotte de witte", "amelie lens", "i hate models", "nico moreno", "sara landry", "anyma"], "Techno"),
         (&["trance", "psytrance", "armin van buuren", "tiesto", "above & beyond", "infected mushroom", "vini vici"], "Trance"),
@@ -2920,6 +3319,15 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
     ranked.sort_by(|a, b| b.1.cmp(&a.1));
 
     let primary_genre = genres.first().cloned().unwrap_or_default();
+    let seed_family = genres
+        .iter()
+        .find_map(|g| genre_family_for_label(g))
+        .or_else(|| {
+            infer_genres_from_metadata(&clean_seed, "", "")
+                .into_iter()
+                .find_map(|g| genre_family_for_label(&g))
+        })
+        .unwrap_or("");
 
     // Verify top peer & affiliated artists exist as real playable tracks on YouTube
     // using ZERO YouTube Data API search quota (public YouTube search parser only).
@@ -2928,14 +3336,28 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
     let mut verified_peers: Vec<String> = Vec::new();
     let mut unverified_peers: Vec<String> = Vec::new();
 
-    for (peer_name, _score, is_aff) in ranked.iter().take(12) {
+    for (peer_name, _score, is_aff) in ranked.iter().take(14) {
+        // Reject cross-genre feature bleed when we know both seed & peer belong to conflicting genre families
+        if !seed_family.is_empty() {
+            let peer_fams = detect_track_genre_families(peer_name, "", "", "");
+            if !peer_fams.is_empty() && !peer_fams.contains(&seed_family) {
+                continue;
+            }
+        }
         if verified_peers.len() < 5 && verified_tracks.len() < 10 {
-            let query = format!("{peer_name} official audio");
+            let query = if !primary_genre.is_empty() {
+                format!("{peer_name} {primary_genre} official audio")
+            } else {
+                format!("{peer_name} official audio")
+            };
             let found = search_tracks_zero_quota(&query, 5);
             let mut matched_for_peer = 0usize;
             for mut tr in found {
                 let vid = tr.video_id.trim().to_string();
                 if vid.len() != 11 || !track_matches_artist_name(&tr, peer_name) {
+                    continue;
+                }
+                if is_junk_discovery_title(&tr.title, false) {
                     continue;
                 }
                 if tr.duration_sec > 720 || (tr.duration_sec > 0 && tr.duration_sec < 45) {
@@ -3031,27 +3453,61 @@ pub fn fetch_vibe_radio_tracks_with_peers(
 ) -> Vec<TrackItem> {
     let mut out: Vec<TrackItem> = Vec::new();
     let mut seen: HashSet<String> = exclude_ids.clone();
+    let mut artist_counts: HashMap<String, usize> = HashMap::new();
     let clean_seed = clean_artist_name(artist);
+    let clean_mood = mood_context.trim();
+    let target_family = genre_family_for_label(clean_mood)
+        .or_else(|| {
+            infer_genres_from_metadata(&clean_seed, title, "")
+                .into_iter()
+                .find_map(|g| genre_family_for_label(&g))
+        })
+        .unwrap_or("");
+    let allow_podcast = target_family == "podcast";
 
-    // First pull verified tracks directly from real graph peer artists (zero YouTube API quota!)
-    for peer in peer_artists.iter().take(4) {
+    // First pull verified tracks directly from genre-compatible peer artists (zero YouTube API quota!)
+    for peer in peer_artists.iter().take(6) {
         if out.len() >= max_items {
             break;
         }
-        let found = search_tracks_zero_quota(&format!("{peer} official audio"), 3);
+        if !target_family.is_empty() {
+            let pfams = detect_track_genre_families(peer, "", "", "");
+            if !pfams.is_empty() && !pfams.contains(&target_family) {
+                continue;
+            }
+        }
+        let q = if !clean_mood.is_empty() {
+            format!("{peer} {clean_mood} official audio")
+        } else {
+            format!("{peer} official audio")
+        };
+        let found = search_tracks_zero_quota(&q, 4);
         for mut tr in found {
             let vid = tr.video_id.trim().to_string();
             if vid.len() != 11 || !seen.insert(vid) {
                 continue;
             }
-            if tr.duration_sec > 900 {
+            if track_coherence_score(&tr, target_family, None, allow_podcast).is_none() {
                 continue;
             }
-            tr.album = if !clean_seed.is_empty() {
+            let art_key = clean_artist_name(&tr.artist).to_lowercase();
+            if !art_key.is_empty() {
+                let cnt = artist_counts.entry(art_key).or_insert(0);
+                if *cnt >= 2 {
+                    continue;
+                }
+                *cnt += 1;
+            }
+            tr.album = if !clean_mood.is_empty() {
+                format!("Discover Radio • {clean_mood}")
+            } else if !clean_seed.is_empty() {
                 format!("Scene Radio • {clean_seed}")
             } else {
                 "Scene Radio".to_string()
             };
+            if !clean_mood.is_empty() && tr.genre.trim().is_empty() {
+                tr.genre = clean_mood.to_string();
+            }
             out.push(tr);
             if out.len() >= max_items {
                 break;

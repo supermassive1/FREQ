@@ -12,6 +12,7 @@ pub enum ThemeMode {
     Ambient,
     FreqStudio,
     WinterSnow,
+    IslandLife,
     Oled,
     Light,
     Spotify,
@@ -157,6 +158,39 @@ pub struct SpotifyAuthState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpotifyTrackItem {
+    pub id: String,
+    #[serde(default)]
+    pub spotify_uri: String,
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub genre: String,
+    #[serde(default)]
+    pub thumbnail_url: String,
+    #[serde(default)]
+    pub duration_sec: u32,
+    #[serde(default)]
+    pub preview_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpotifyImportedPlaylist {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub source_url: String,
+    #[serde(default)]
+    pub cover_url: String,
+    #[serde(default)]
+    pub tracks: Vec<SpotifyTrackItem>,
+    #[serde(default)]
+    pub imported_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaylistFolder {
     pub id: String,
     pub name: String,
@@ -277,6 +311,8 @@ pub struct FreqProfileStore {
     #[serde(default)]
     pub ui_font: String,
     #[serde(default)]
+    pub weather_region: String,
+    #[serde(default)]
     pub display_name: String,
     #[serde(default)]
     pub fps_cap: FpsCap,
@@ -293,6 +329,10 @@ pub struct FreqProfileStore {
     pub yt_auth: YouTubeAuthState,
     #[serde(default)]
     pub spotify_auth: SpotifyAuthState,
+    #[serde(default)]
+    pub spotify_playlists: Vec<SpotifyImportedPlaylist>,
+    #[serde(default)]
+    pub spotify_liked_tracks: Vec<SpotifyTrackItem>,
     #[serde(default)]
     pub last_youtube_theme: Option<ThemeMode>,
     pub scrobbles: Vec<ScrobbleEntry>,
@@ -345,6 +385,7 @@ impl Default for FreqProfileStore {
             ui_skin: UiSkin::Glass,
             lyric_font: LyricFont::Sans,
             ui_font: String::new(),
+            weather_region: String::new(),
             display_name: String::new(),
             fps_cap: FpsCap::Fps60,
             word_highlight: true,
@@ -354,6 +395,8 @@ impl Default for FreqProfileStore {
             github_token: String::new(),
             yt_auth: YouTubeAuthState::default(),
             spotify_auth: SpotifyAuthState::default(),
+            spotify_playlists: Vec::new(),
+            spotify_liked_tracks: Vec::new(),
             last_youtube_theme: None,
             scrobbles: Vec::new(),
             artist_counts: HashMap::new(),

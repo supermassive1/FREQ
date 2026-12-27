@@ -4,6 +4,86 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.53] — 2026-12-27
+### Genre-Coherent Discover Engine & Parsed Explore Buffet
+* **Strict Genre-Coherent Sequential Playback:**
+  * Added a canonical genre-family coherence engine across discovery, similar-artist graphs, and Vibe Radio auto-fill so picking a genre (like Hip-Hop / Rap) plays related artists in sequence and keeps feeding the same genre—never randomly jumping into Metal or unrelated genres.
+  * Fixed stale radio mood context leaks when switching between mixes, and stopped search seed strings from mislabeling off-genre tracks during metadata inference.
+  * Genre collections and Discover queues now carry an explicit genre radio lock so reaching the end of the list seamlessly queues more artists from that exact scene.
+* **Parsed Buffet Delivery in Explore / Discover:**
+  * Added a **Discover by Genre** filter bar at the top of **Explore** powered by your listening genres and taste profile.
+  * Selecting a genre parses every Explore shelf—**Discovered Tracks**, **Your YouTube Artists**, **Fresh Releases**, **Genre Mixes**, **Similar Artists**, and **Community Playlists**—to show only matching items for that lane, complete with one-click **Play [Genre] Radio** sequential playback.
+
+## [v0.4.52] — 2026-12-27
+### Privacy-First Regional Weather Setting (Zero IP Geolocation)
+* **Completely Removed IP-Based Location Lookups:**
+  * Removed `ip-api.com` from the FREQ backend entirely so FREQ never resolves your IP address or exact city/coordinates.
+* **Opt-In Regional Weather Selector in Settings:**
+  * Added **Regional Weather (Live Themes)** inside **Settings → Theme & Appearance**, turned **Off** by default (zero weather requests until you choose a broad region).
+  * Pick from 22 broad world regions (such as US Northeast, US West Coast, UK & Ireland, Western Europe, East Asia, etc.) to fetch general regional forecasts from Open-Meteo for both **Island Life** and **Winter Snow**.
+  * Clicking the sky readout next to the search bar in either live theme now jumps straight to the Regional Weather dropdown in Settings.
+
+## [v0.4.51] — 2026-12-27
+### Island Life 90-Minute Day/Night Solar Cycle, Nighttime Wildlife Rest & Opt-In Local Weather
+* **90-Minute Day & Night Beach Cycle (60 Min Sun + 30 Min Starry Night):**
+  * Added a continuous solar cycle where the Sun rises out of the ocean horizon, arcs gracefully across the sky over a full 1-hour rotation with sunrise, midday, and golden-sunset lighting, and sets into the sea.
+  * Keeps the Sun below the horizon for 30 minutes to reveal a calm nighttime beachfront—complete with twinkling stars, a glowing pearl Moon arcing across the sky, silver moonbeam ripples on deep navy water, cool moonlit sand, and warm amber cabin/anchor lanterns on the moored boats.
+* **Peaceful Nighttime Wildlife Rest:**
+  * During the 30-minute nighttime beach phase, daytime wildlife (seagulls, distant gulls, harbor seal, beach crab, baby sea turtle, and island monkey) smoothly depart to rest and stay away until dawn returns.
+* **Privacy-First Local Weather Readout Next to Search:**
+  * Upgraded the sky readout to the right of the search bar in **Island Life** so it can display your real local temperature and sky conditions alongside the current Sun/Moon phase.
+  * **Explicit Opt-In Consent Required:** Because local weather uses an approximate IP-based lookup (`ip-api.com`) and `open-meteo.com`, Island Life never sends any weather/location request unless you click the readout and explicitly consent (and you can disable it again with one click anytime).
+
+## [v0.4.50] — 2026-12-27
+### Island Life Night-Comfortable Glass, Coconut Buoyancy Physics & Minimalist Fading Lyrics Stage
+* **Night-Comfortable Translucent Dusk Sky-Blue UI:**
+  * Replaced the overly bright light UI panels with a calmer, deeper coastal dusk sky-blue frame (`#183c5f → #0f263e`) and gently translucent, fading content cards (`rgba(12, 33, 56, 0.26–0.46)`) so you can use **Island Life** comfortably at night without switching to dark mode while letting the living ocean, sand, and palm trees shine right through.
+* **Coconut Water Physics (Floating, Bobbing & Sinking):**
+  * Coconuts that drop into the surf, get washed up by lapping waves, or get tossed into the bay by the island monkey now respond with real water buoyancy—bobbing with the swells, drifting gently along the current with waterline foam collars and ripples, or slowly submerging and sinking beneath the waves cleanly.
+* **Minimalist Scenic Lyrics Stage with Lower-Edge Fade & Hidden Scrollbar:**
+  * Stripped extra in-scene cards, panels, and buttons out of the **Island Life** Lyrics Stage so only the album artwork, track title, and synced lyrics float directly over the living beach (with top controls quietly faded at the edge until hovered).
+  * Added a smooth downward gradient fade on the lyrics list so lower lines melt softly into the ocean horizon, and hid the native scrollbar while preserving full mouse-wheel and touch scrolling.
+
+## [v0.4.49] — 2026-12-27
+### Island Life Polish: Sky-Blue-to-White UI, Living Lyrics Beach, Diving Sea Turtle & Playful Island Monkey
+* **Sky-Blue-Fading-to-White UI Palette:**
+  * Updated the **Island Life** theme chrome, sidebar, transport bar, modals, and frosted content cards from dark seafoam green to a crisp, subtle sky-blue fading gently into white (`#c9e6ff → #eff8ff → #ffffff`) paired with high-contrast coastal navy text for effortless readability across every view.
+* **Living Beach Scene on the Lyrics Stage Page:**
+  * Extended the framed **Island Life** beachfront canvas directly behind the Lyrics Stage overlay (cleanly above the bottom transport bar) with frosted sky-blue-to-white hero and lyrics surfaces so you can watch the ocean, boats, palm trees, and wildlife while reading synced lyrics.
+* **Fixed Baby Sea Turtle Ocean Dive:**
+  * Fixed an animation fade bug where the baby sea turtle could keep swimming upward past the horizon into the sky—it now waddles into the shallows, swims briefly, and dives downward beneath the waves cleanly.
+* **Coconuts on Both Palm Trees & Playful Island Monkey:**
+  * Added coconut clusters to the right palm tree as well as the left, and introduced an animated **Island Monkey** that periodically climbs up a palm trunk and playfully tosses a coconut toward a seagull—strictly missing harmlessly into the turquoise ocean with a cheerful splash so no seagull is ever hit or hurt.
+
+## [v0.4.48] — 2026-12-27
+### Island Life Refinement: Framed Window View, High-Contrast Text & Sandcastle Critters
+* **Strictly Framed Beachfront Viewport (Behind the UI):**
+  * Confined the entire **Island Life** living beach scene strictly inside the main content viewport and pushed all palm trees, coconut trees, bushes, waves, and critters completely behind the interface—keeping the menu bar, sidebar, top bar, transport bar, and all buttons solid, grounded, and completely unobstructed.
+  * Moved the palm trees inward and refined their proportions so they frame the beach naturally without touching menu controls.
+* **Always-Readable Song & Artist Text Over Sky, Sea & Sand:**
+  * Added sleek frosted sea-glass readability backings to media cards, section headers, Quick Picks, track rows, and spotlight panels so light song and artist titles remain crisp at every scroll position—even directly over bright golden sand or sunlit sky.
+* **Beachfront Sandcastle + Crab & Baby Sea Turtle:**
+  * Added a detailed beachfront sandcastle with a fluttering flag that periodically gets knocked over in a puff of sand by either a scuttling beach crab walking across the shore or a baby sea turtle hatchling waddling up the sand back into the ocean, before gently rebuilding itself.
+
+## [v0.4.47] — 2026-12-27
+### New Living Theme: Island Life (Beachfront Skin)
+* **Island Life Live Theme (`Settings → Theme` & Stage Theme Switcher):**
+  * Introduced FREQ's second living theme—a warm sunlit beachfront counterpart to **Winter Snow**.
+  * **Sunlit Ocean & Golden Sand Backdrop:** Animated Caribbean-to-azure sky, drifting trade-wind clouds, glistening sunbeams on turquoise swells, and a curved golden sand shoreline with wet-sand tide memory, seashells, and starfish.
+  * **Lapping Window-Frame Waves:** Soft translucent aquamarine waves and frothy seafoam gently lap around the bottom and lower frame edges of the app window.
+  * **Palm Trees, Coconut Tree & Coastal Bushes:** Swaying palm trees and tropical hibiscus bushes frame the edges, with a coconut palm that periodically wiggles and drops coconuts onto the sand with a playful sand puff and bounce (plus click-to-drop interaction!).
+  * **Moored Boats, Seagulls & Harbor Seal:** Three distinct boats tied to wooden pilings and a coastal buoy bob realistically in the bay while autonomous seagulls soar overhead and land directly on top of the boats, and a curious harbor seal periodically pops up out of the water to look around before diving back under.
+
+## [v0.4.46] — 2026-12-27
+### Streamlined Spotify Sign-In & Isolated Spotify Mode ("App Within an App")
+* **Cleaner, Less Verbose Spotify Sign-In Dialog:**
+  * Trimmed cluttered copy and added generous vertical spacing between short, readable sentences.
+  * Preserved the mandatory Privacy Acknowledgement checkbox confirming FREQ never sees, collects, or stores your Spotify credentials.
+* **Fully Isolated Spotify Space (Zero YouTube Music Leakage):**
+  * Entering FREQ through Spotify now launches a dedicated Spotify environment styled in the **Spotify** skin without pulling any YouTube Music playlists, Liked Music, Quick Picks, Listen Again history, subscribed channels, comments, or search results.
+  * **Spotify-Only Playlist Import:** Import playlists from a previous Spotify account via a public `open.spotify.com/playlist/...` link or a Spotify CSV export directly into your isolated Spotify library.
+  * **Isolated Playback, Search, & Stats:** Browse, search, like, and play tracks strictly from your Spotify playlists, with Spotify Listening Hours & Stats separated completely from YouTube Music.
+
 ## [v0.4.45] — 2026-12-27
 ### Standard Spotify Email + 2FA Sign-In (No Developer Code) & Automatic Spotify Skin Default
 * **Reactivated Spotify Button on the Startup Launcher:**

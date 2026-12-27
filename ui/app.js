@@ -65,6 +65,485 @@
   let collectionView = null; // { key, kind, id, title, kicker, subtitle, query, returnTab, tracks, loading, error }
   const collectionCache = {};
 
+  // Isolated Spotify Mode ("application within an application" — ZERO YouTube Music calls or data)
+  let spQueue = [];
+  let spIdx = 0;
+  let spPlaying = false;
+  let spPos = 0;
+  let spDur = 0;
+  let spQueueLabel = "";
+  let spActivePlaylistId = null;
+  let spShuffle = false;
+  let spRepeatOne = false;
+  let spAudio = null;
+  let spSimTimer = null;
+  let spScrobbledKey = "";
+  let lastActivePlatform = "";
+
+  function isSpotifyMode() {
+    return state?.active_platform === "Spotify";
+  }
+
+  function spCurrentTrack() {
+    if (!spQueue.length) return null;
+    return spQueue[((spIdx % spQueue.length) + spQueue.length) % spQueue.length];
+  }
+
+  function spClearTimers() {
+    if (spSimTimer) {
+      clearInterval(spSimTimer);
+      spSimTimer = null;
+    }
+  }
+
+  function spStopPlayback() {
+    spClearTimers();
+    if (spAudio) {
+      try {
+        spAudio.pause();
+        spAudio.src = "";
+      } catch {}
+    }
+    spPlaying = false;
+    spPos = 0;
+    spDur = 0;
+  }
+
+  function spEnsureAudio() {
+    if (spAudio) return spAudio;
+    spAudio = new Audio();
+    spAudio.preload = "auto";
+    spAudio.addEventListener("loadedmetadata", () => {
+      if (Number.isFinite(spAudio.duration) && spAudio.duration > 0) {
+        spDur = spAudio.duration;
+      }
+      renderTransport();
+    });
+    spAudio.addEventListener("timeupdate", () => {
+      if (!isSpotifyMode()) return;
+      spPos = spAudio.currentTime || 0;
+      if (Number.isFinite(spAudio.duration) && spAudio.duration > 0) {
+        spDur = spAudio.duration;
+      }
+      renderTransport();
+    });
+    spAudio.addEventListener("ended", () => {
+      if (!isSpotifyMode()) return;
+      if (spRepeatOne) {
+        spAudio.currentTime = 0;
+        spAudio.play().catch(() => {});
+      } else {
+        spNext();
+      }
+    });
+    spAudio.addEventListener("error", () => {
+      if (!isSpotifyMode()) return;
+      spStartSimulatedClock();
+    });
+    return spAudio;
+  }
+
+  function spStartSimulatedClock() {
+    spClearTimers();
+    const t = spCurrentTrack();
+    if (!t) return;
+    spDur = Math.max(30, Number(t.duration_sec) || 180);
+    spPlaying = true;
+    spSimTimer = setInterval(() => {
+      if (!isSpotifyMode() || !spPlaying) return;
+      spPos += 1;
+      if (spPos >= spDur) {
+        spPos = 0;
+        if (!spRepeatOne) {
+          spNext();
+          return;
+        }
+      }
+      renderTransport();
+    }, 1000);
+    renderTransport();
+  }
+
+  function spRecordPlayIfNeeded(track) {
+    if (!track || !invoke) return;
+    const key = `${track.id || track.title}::${track.artist}`;
+    if (spScrobbledKey === key) return;
+    spScrobbledKey = key;
+    invoke("record_spotify_play", {
+      track: {
+        id: String(track.id || ""),
+        spotify_uri: String(track.spotify_uri || ""),
+        title: String(track.title || ""),
+        artist: String(track.artist || ""),
+        album: String(track.album || ""),
+        genre: String(track.genre || ""),
+        thumbnail_url: String(track.thumbnail_url || ""),
+        duration_sec: Number(track.duration_sec) || 180,
+        preview_url: String(track.preview_url || "")
+      }
+    }).catch(() => {});
+  }
+
+  function spLoadCurrentTrack(autoPlay = true) {
+    spClearTimers();
+    const t = spCurrentTrack();
+    if (!t) {
+      spStopPlayback();
+      renderTransport();
+      return;
+    }
+    spPos = 0;
+    spDur = Math.max(1, Number(t.duration_sec) || 30);
+    spRecordPlayIfNeeded(t);
+
+    const previewUrl = String(t.preview_url || "").trim();
+    if (previewUrl) {
+      const a = spEnsureAudio();
+      a.volume = Math.max(0, Math.min(1, Number(state?.volume ?? 0.75)));
+      a.src = previewUrl;
+      if (autoPlay) {
+        spPlaying = true;
+        a.play().catch(() => {
+          spStartSimulatedClock();
+        });
+      } else {
+        spPlaying = false;
+      }
+    } else {
+      if (spAudio) {
+        try { spAudio.pause(); spAudio.src = ""; } catch {}
+      }
+      if (autoPlay) {
+        spStartSimulatedClock();
+      } else {
+        spPlaying = false;
+      }
+    }
+    renderAll();
+  }
+
+  function spPlayQueue(tracks, startIdx = 0, label = "Spotify Playlist", playlistId = null, shuffle = false) {
+    const clean = (Array.isArray(tracks) ? tracks : []).filter((t) => t && t.title);
+    if (!clean.length) return;
+    spQueue = clean.map((t) => ({ ...t }));
+    spShuffle = !!shuffle;
+    spIdx = Math.max(0, Math.min(clean.length - 1, Number(startIdx) || 0));
+    spQueueLabel = label || "Spotify Playlist";
+    spActivePlaylistId = playlistId || null;
+    spScrobbledKey = "";
+    spLoadCurrentTrack(true);
+  }
+
+  function spTogglePlay() {
+    const t = spCurrentTrack();
+    if (!t) return;
+    const previewUrl = String(t.preview_url || "").trim();
+    if (previewUrl && spAudio && spAudio.src) {
+      if (spPlaying) {
+        spAudio.pause();
+        spPlaying = false;
+      } else {
+        spAudio.play().catch(() => spStartSimulatedClock());
+        spPlaying = true;
+      }
+    } else {
+      spPlaying = !spPlaying;
+      if (spPlaying && !spSimTimer) spStartSimulatedClock();
+      if (!spPlaying) spClearTimers();
+    }
+    renderTransport();
+    if (activeTab === "nowplaying") renderNowPlaying();
+  }
+
+  function spNext() {
+    if (!spQueue.length) return;
+    if (spShuffle && spQueue.length > 1) {
+      let nextIdx = Math.floor(Math.random() * spQueue.length);
+      if (nextIdx === spIdx) nextIdx = (spIdx + 1) % spQueue.length;
+      spIdx = nextIdx;
+    } else {
+      spIdx = (spIdx + 1) % spQueue.length;
+    }
+    spScrobbledKey = "";
+    spLoadCurrentTrack(true);
+  }
+
+  function spPrev() {
+    if (!spQueue.length) return;
+    if (spPos > 4) {
+      spSeek(0);
+      return;
+    }
+    spIdx = (spIdx - 1 + spQueue.length) % spQueue.length;
+    spScrobbledKey = "";
+    spLoadCurrentTrack(true);
+  }
+
+  function spSeek(sec) {
+    const t = spCurrentTrack();
+    if (!t) return;
+    const target = Math.max(0, Math.min(spDur || t.duration_sec || 30, Number(sec) || 0));
+    spPos = target;
+    if (spAudio && spAudio.src && Number.isFinite(spAudio.duration) && spAudio.duration > 0) {
+      try { spAudio.currentTime = Math.min(spAudio.duration, target); } catch {}
+    }
+    renderTransport();
+  }
+
+  function spSyncVolume(vol) {
+    if (spAudio) {
+      spAudio.volume = Math.max(0, Math.min(1, Number(vol ?? 0.75)));
+    }
+  }
+
+  function spAllLibraryTracks() {
+    const out = [];
+    const seen = new Set();
+    const push = (t) => {
+      if (!t || !t.title) return;
+      const key = `${String(t.id || "")}::${String(t.title).toLowerCase()}::${String(t.artist || "").toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(t);
+    };
+    for (const t of (state?.spotify_liked_tracks || [])) push(t);
+    for (const pl of (state?.spotify_playlists || [])) {
+      for (const t of (pl.tracks || [])) push(t);
+    }
+    return out;
+  }
+
+  function spToggleLike(track) {
+    if (!track || !invoke) return;
+    invoke("toggle_spotify_like", {
+      track: {
+        id: String(track.id || track.video_id || ""),
+        spotify_uri: String(track.spotify_uri || ""),
+        title: String(track.title || ""),
+        artist: String(track.artist || ""),
+        album: String(track.album || ""),
+        genre: String(track.genre || ""),
+        thumbnail_url: String(track.thumbnail_url || ""),
+        duration_sec: Number(track.duration_sec) || 180,
+        preview_url: String(track.preview_url || "")
+      }
+    }).catch((e) => showToast(String(e), true));
+  }
+
+  function openSpotifyLikedView(returnTab = "library") {
+    const tracks = Array.isArray(state?.spotify_liked_tracks) ? [...state.spotify_liked_tracks] : [];
+    collectionView = {
+      key: "sp_liked",
+      kind: "sp_liked",
+      id: "sp_liked",
+      title: "Liked Songs",
+      kicker: "SPOTIFY LIBRARY",
+      subtitle: "Tracks you've liked inside your FREQ Spotify space",
+      query: "",
+      returnTab,
+      tracks,
+      loading: false,
+      error: null
+    };
+    activeTab = "collection";
+    renderAll();
+    const mv = $("main-view");
+    if (mv) mv.scrollTop = 0;
+  }
+
+  function openSpotifyPlaylistView(playlistId, returnTab = "library") {
+    const pl = (state?.spotify_playlists || []).find((p) => p.id === playlistId);
+    if (!pl) return;
+    collectionView = {
+      key: `sp_pl:${pl.id}`,
+      kind: "sp_playlist",
+      id: pl.id,
+      title: pl.title,
+      kicker: "IMPORTED SPOTIFY PLAYLIST",
+      subtitle: pl.source_url ? "Imported from Spotify playlist URL" : "Imported from Spotify CSV export",
+      cover_url: pl.cover_url || "",
+      query: "",
+      returnTab,
+      tracks: Array.isArray(pl.tracks) ? [...pl.tracks] : [],
+      loading: false,
+      error: null
+    };
+    activeTab = "collection";
+    renderAll();
+    const mv = $("main-view");
+    if (mv) mv.scrollTop = 0;
+  }
+
+  function openSpotifyGenreView(genreLabel, returnTab = "home") {
+    const cleanLabel = String(genreLabel || "Genre").trim();
+    const low = cleanLabel.toLowerCase();
+    const matched = spAllLibraryTracks().filter((t) => String(t.genre || "").toLowerCase().includes(low));
+    collectionView = {
+      key: `sp_genre:${low}`,
+      kind: "sp_genre",
+      id: "",
+      title: cleanLabel,
+      kicker: "SPOTIFY GENRE",
+      subtitle: "Tracks from your imported Spotify playlists matching this genre",
+      query: "",
+      returnTab,
+      tracks: matched,
+      loading: false,
+      error: null
+    };
+    activeTab = "collection";
+    renderAll();
+    const mv = $("main-view");
+    if (mv) mv.scrollTop = 0;
+  }
+
+  function openSpotifyPlaylistImportModal(initialMode = "url") {
+    let mode = initialMode === "csv" ? "csv" : "url";
+    const card = $("modal-card");
+    const renderModal = () => {
+      card.style.maxWidth = "540px";
+      card.innerHTML = `
+        <div class="sp-modal-head" style="margin-bottom:14px">
+          <div class="sp-modal-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/>
+              <path d="M6.5 13.5c3.5-1.1 8.2-.9 11.5.8"/>
+              <path d="M8 17.2c2.6-.7 6.1-.6 8.5.6"/>
+            </svg>
+          </div>
+          <div style="flex:1;min-width:0">
+            <h2 style="font-size:18px;margin:0">Import a Spotify Playlist</h2>
+            <p style="font-size:12.5px;color:var(--text-muted);margin:4px 0 0;line-height:1.5">
+              Bring a playlist from a previous Spotify account directly into your FREQ Spotify library.
+            </p>
+          </div>
+        </div>
+
+        <div class="chip-row" style="margin:0 0 14px">
+          <button type="button" class="mood-chip ${mode === "url" ? "active" : ""}" data-sp-imp-tab="url">Spotify Playlist URL</button>
+          <button type="button" class="mood-chip ${mode === "csv" ? "active" : ""}" data-sp-imp-tab="csv">Spotify CSV Export</button>
+        </div>
+
+        ${mode === "url" ? `
+          <div class="modal-section">
+            <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 12px;line-height:1.6">
+              Paste a public playlist link from your previous Spotify account (e.g. <code>https://open.spotify.com/playlist/...</code>).
+            </p>
+            <div class="imp-field" style="margin-bottom:12px">
+              <label for="sp-imp-url">Spotify Playlist Link</label>
+              <input id="sp-imp-url" class="imp-input" type="text" placeholder="https://open.spotify.com/playlist/..." autocomplete="off" />
+            </div>
+            <div id="sp-imp-err" style="display:none;color:#f87171;font-size:12px;margin-bottom:10px"></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <button type="button" id="sp-imp-run-url" class="btn-spotify">Import Spotify Playlist</button>
+            </div>
+          </div>
+        ` : `
+          <div class="modal-section">
+            <p style="font-size:12.5px;color:var(--text-muted);margin:0 0 12px;line-height:1.6">
+              Upload a Spotify playlist CSV export (such as Exportify) or paste track lines below. Stored locally in your Spotify library.
+            </p>
+            <div class="imp-field" style="margin-bottom:10px">
+              <label for="sp-imp-title">Playlist Name</label>
+              <input id="sp-imp-title" class="imp-input" type="text" placeholder="e.g. Old Spotify Favorites" maxlength="100" />
+            </div>
+            <div class="imp-field" style="margin-bottom:10px">
+              <label for="sp-imp-file">Choose CSV File</label>
+              <input id="sp-imp-file" type="file" accept=".csv,.txt" style="font-size:12px;color:var(--text-muted)" />
+            </div>
+            <div class="imp-field" style="margin-bottom:12px">
+              <label for="sp-imp-csv-text">Or Paste CSV / Track List</label>
+              <textarea id="sp-imp-csv-text" class="imp-input" rows="5" placeholder="Track Name,Artist Name(s),Album Name&#10;Midnight City,M83,Hurry Up We're Dreaming" style="height:auto;padding:10px;resize:vertical;font-family:inherit"></textarea>
+            </div>
+            <div id="sp-imp-err" style="display:none;color:#f87171;font-size:12px;margin-bottom:10px"></div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+              <button type="button" id="sp-imp-run-csv" class="btn-spotify">Import CSV Playlist</button>
+            </div>
+          </div>
+        `}
+
+        <div style="display:flex;justify-content:flex-end;margin-top:14px">
+          <button type="button" id="sp-imp-close" class="btn-secondary">Close</button>
+        </div>
+      `;
+
+      $("modal-backdrop").classList.remove("hidden");
+      card.querySelectorAll("[data-sp-imp-tab]").forEach((b) => {
+        b.onclick = () => { mode = b.dataset.spImpTab; renderModal(); };
+      });
+      $("sp-imp-close").onclick = () => {
+        card.style.maxWidth = "";
+        $("modal-backdrop").classList.add("hidden");
+      };
+
+      const setErr = (msg) => {
+        const el = $("sp-imp-err");
+        if (!el) return;
+        el.textContent = msg;
+        el.style.display = msg ? "block" : "none";
+      };
+
+      $("sp-imp-file")?.addEventListener("change", (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const titleEl = $("sp-imp-title");
+        if (titleEl && !titleEl.value.trim()) {
+          titleEl.value = file.name.replace(/\.(csv|txt)$/i, "").replace(/[_-]+/g, " ").trim();
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const ta = $("sp-imp-csv-text");
+          if (ta) ta.value = String(reader.result || "");
+        };
+        reader.readAsText(file);
+      });
+
+      $("sp-imp-run-url")?.addEventListener("click", async () => {
+        const url = ($("sp-imp-url")?.value || "").trim();
+        if (!url) { setErr("Paste a public Spotify playlist URL first."); return; }
+        const btn = $("sp-imp-run-url");
+        btn.disabled = true;
+        btn.textContent = "Importing from Spotify...";
+        setErr("");
+        try {
+          const pl = await invoke("import_spotify_playlist_from_url", { url });
+          card.style.maxWidth = "";
+          $("modal-backdrop").classList.add("hidden");
+          if (pl?.id) {
+            setTimeout(() => openSpotifyPlaylistView(pl.id, "home"), 120);
+          }
+        } catch (err) {
+          setErr(String(err));
+          btn.disabled = false;
+          btn.textContent = "Import Spotify Playlist";
+        }
+      });
+
+      $("sp-imp-run-csv")?.addEventListener("click", async () => {
+        const title = ($("sp-imp-title")?.value || "").trim() || "Imported Spotify Playlist";
+        const rawText = ($("sp-imp-csv-text")?.value || "").trim();
+        if (!rawText) { setErr("Upload a CSV file or paste your Spotify tracks first."); return; }
+        const btn = $("sp-imp-run-csv");
+        btn.disabled = true;
+        btn.textContent = "Importing CSV...";
+        setErr("");
+        try {
+          const pl = await invoke("import_spotify_playlist_from_csv", { title, rawText });
+          card.style.maxWidth = "";
+          $("modal-backdrop").classList.add("hidden");
+          if (pl?.id) {
+            setTimeout(() => openSpotifyPlaylistView(pl.id, "home"), 120);
+          }
+        } catch (err) {
+          setErr(String(err));
+          btn.disabled = false;
+          btn.textContent = "Import CSV Playlist";
+        }
+      });
+    };
+    renderModal();
+  }
+
   // Achievement System state & catalog
   const ACH_STORAGE_KEY = "freq_unlocked_achievements_v1";
   let achievementsBootstrapped = false;
@@ -370,6 +849,7 @@
     { id: "Ambient", label: "FREQ Dark", mood: "Midnight Sonar", swatches: ["#070b14", "#101829", "#38bdf8"] },
     { id: "Oled", label: "FREQ OLED", mood: "True-Black Hi-Fi", swatches: ["#000000", "#080b0a", "#10b981"] },
     { id: "FreqStudio", label: "FREQ Studio", mood: "Analog Console", swatches: ["#110f0d", "#1c1814", "#f59e0b"] },
+    { id: "IslandLife", label: "Island Life 🌴", mood: "Living Beachfront", swatches: ["#163858", "#38bdf8", "#e0f2fe"] },
     { id: "Kazaa", label: "Kazaa", mood: "2001 Indigo & Flame", swatches: ["#141026", "#221a42", "#f97316"] },
     { id: "LimeWire", label: "LimeWire", mood: "Citrus P2P Lime", swatches: ["#0b1610", "#13261b", "#84cc16"] },
     { id: "Napster", label: "Napster", mood: "1999 Steel Blue", swatches: ["#0a1526", "#132645", "#3b82f6"] },
@@ -637,6 +1117,23 @@
   }
 
   function currentTrack() {
+    if (isSpotifyMode()) {
+      const st = spCurrentTrack();
+      if (!st) return null;
+      return {
+        video_id: st.id || st.spotify_uri || "",
+        id: st.id || st.spotify_uri || "",
+        spotify_uri: st.spotify_uri || "",
+        title: st.title,
+        artist: st.artist,
+        album: st.album || "",
+        genre: st.genre || "",
+        thumbnail_url: st.thumbnail_url || "",
+        duration_sec: st.duration_sec || 30,
+        preview_url: st.preview_url || "",
+        is_spotify: true
+      };
+    }
     if (!state || !state.tracks || state.tracks.length === 0) return null;
     return state.tracks[state.current_idx % state.tracks.length];
   }
@@ -766,7 +1263,10 @@
     document.body.classList.add("launcher-open");
     $("launcher-screen").classList.remove("hidden");
     renderLauncher();
-    requestAnimationFrame(() => window.FreqWinterSnow?.rescan());
+    requestAnimationFrame(() => {
+      window.FreqWinterSnow?.rescan();
+      window.FreqIslandLife?.rescan();
+    });
   }
 
   function closeLauncher() {
@@ -782,7 +1282,10 @@
     if (grid) grid.style.gridTemplateColumns = "";
     document.body.classList.remove("launcher-open");
     $("launcher-screen").classList.add("hidden");
-    requestAnimationFrame(() => window.FreqWinterSnow?.rescan());
+    requestAnimationFrame(() => {
+      window.FreqWinterSnow?.rescan();
+      window.FreqIslandLife?.rescan();
+    });
   }
 
   function renderLauncher() {
@@ -956,6 +1459,10 @@
     recordRetroThemeVisit(activeTheme, false);
     applyUniversalFont(state.ui_font || "");
     window.FreqWinterSnow?.syncTheme(activeTheme);
+    window.FreqIslandLife?.syncTheme(activeTheme);
+    const activeWeatherRegion = state.weather_region || "";
+    window.FreqWinterSnow?.syncWeatherRegion?.(activeWeatherRegion);
+    window.FreqIslandLife?.syncWeatherRegion?.(activeWeatherRegion);
     $("app-version").textContent = `v${state.version}`;
     const curT = currentTrack();
     const curVidNow = curT?.video_id || "";
@@ -973,13 +1480,31 @@
       npNavBtn.classList.toggle("np-glow", nowPlayingGlow && activeTab !== "nowplaying");
     }
 
-    const isSpotifyMode = state.active_platform === "Spotify";
-    const fullyConnected = isSpotifyMode
+    const spotifyMode = isSpotifyMode();
+    if (lastActivePlatform && lastActivePlatform !== (state.active_platform || "YouTubeMusic")) {
+      if (!spotifyMode) {
+        spStopPlayback();
+      }
+      if (activeTab === "collection") {
+        collectionView = null;
+        activeTab = "home";
+      }
+    }
+    lastActivePlatform = state.active_platform || "YouTubeMusic";
+
+    const searchInp = $("search-input");
+    if (searchInp) {
+      searchInp.placeholder = spotifyMode
+        ? "Search your Spotify playlists & tracks..."
+        : "Search songs, albums, artists, podcasts";
+    }
+
+    const fullyConnected = spotifyMode
       ? !!state.spotify_signed_in
       : (state.signed_in && state.yt_session_connected);
     const dot = $("status-dot");
     const accBtn = $("btn-account");
-    if (isSpotifyMode) {
+    if (spotifyMode) {
       dot.className = "status-dot " + (state.spotify_signed_in ? "connected" : "");
       accBtn.className = "account-pill" + (state.spotify_signed_in ? "" : " disconnected");
       $("account-label").textContent = state.spotify_signed_in
@@ -1004,8 +1529,51 @@
       btn.classList.toggle("active", btn.dataset.tab === sidebarTab);
     });
 
-    // Sidebar playlists & playlist folders (clicking browses the playlist without interrupting current playback)
     const plWrap = $("sidebar-playlists");
+    const currentOriginTab = (activeTab === "collection" && collectionView?.returnTab)
+      ? collectionView.returnTab
+      : (activeTab === "artist-info" ? (artistInfoReturn.tab || "home") : activeTab);
+
+    // ISOLATED SPOTIFY SIDEBAR — Zero YouTube playlists, folders, or YouTube Liked Music
+    if (spotifyMode) {
+      const spLiked = state.spotify_liked_tracks || [];
+      const spPlaylists = state.spotify_playlists || [];
+      const browsingSpLiked = activeTab === "collection" && collectionView?.kind === "sp_liked";
+      let spHtml = `
+        <button class="pl-row ${browsingSpLiked ? "active" : ""}" id="sb-sp-liked">
+          <div class="pl-title">Liked Songs</div>
+          <div class="pl-sub">Spotify • ${spLiked.length} ${spLiked.length === 1 ? "track" : "tracks"}</div>
+        </button>
+        <button class="pl-row" id="sb-sp-import" style="border:1px dashed rgba(29,185,84,0.38);margin-bottom:6px">
+          <div class="pl-title" style="color:#4ade80">+ Import Spotify Playlist</div>
+          <div class="pl-sub">From a previous Spotify account</div>
+        </button>
+      `;
+      for (const pl of spPlaylists) {
+        const isAct = (activeTab === "collection" && collectionView?.kind === "sp_playlist" && collectionView?.id === pl.id)
+          || (activeTab !== "collection" && spActivePlaylistId === pl.id);
+        const count = Array.isArray(pl.tracks) ? pl.tracks.length : 0;
+        spHtml += `
+          <button class="pl-row ${isAct ? "active" : ""}" data-sp-pl-id="${esc(pl.id)}" title="Click to browse this Spotify playlist">
+            <div class="pl-title">${esc(pl.title)}</div>
+            <div class="pl-sub">Spotify Playlist • ${count} ${count === 1 ? "track" : "tracks"}</div>
+          </button>
+        `;
+      }
+      if (!spPlaylists.length) {
+        spHtml += `<div style="padding:8px 10px;font-size:11.5px;color:var(--text-muted);line-height:1.5">Import a playlist from your previous Spotify account to populate your sidebar.</div>`;
+      }
+      plWrap.innerHTML = spHtml;
+
+      $("sb-sp-liked")?.addEventListener("click", () => openSpotifyLikedView(currentOriginTab || "library"));
+      $("sb-sp-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+      plWrap.querySelectorAll("[data-sp-pl-id]").forEach((btn) => {
+        btn.addEventListener("click", () => openSpotifyPlaylistView(btn.dataset.spPlId, currentOriginTab || "library"));
+      });
+      return;
+    }
+
+    // Sidebar playlists & playlist folders (YouTube Music mode)
     const browsingLiked = activeTab === "collection" && collectionView?.kind === "liked";
     const browsingSuggested = activeTab === "collection" && collectionView?.kind === "suggested";
     const folders = Array.isArray(state.playlist_folders) ? state.playlist_folders : [];
@@ -1069,10 +1637,6 @@
     }
     plWrap.innerHTML = html;
 
-    const currentOriginTab = (activeTab === "collection" && collectionView?.returnTab)
-      ? collectionView.returnTab
-      : (activeTab === "artist-info" ? (artistInfoReturn.tab || "home") : activeTab);
-
     $("sb-liked")?.addEventListener("click", () => {
       openLikedView(currentOriginTab || "library");
     });
@@ -1118,6 +1682,7 @@
 
   function renderTransport() {
     if (!state) return;
+    const spotifyMode = isSpotifyMode();
     const t = currentTrack();
     const hasTrack = Boolean(t && (t.video_id || t.title));
     const bar = $("transport-bar");
@@ -1133,15 +1698,20 @@
     const miniNp = $("mini-now-playing");
     if (miniNp) {
       miniNp.setAttribute("tabindex", hasTrack ? "0" : "-1");
-      miniNp.title = hasTrack ? "Open Lyrics" : "Search or pick a song to start listening";
+      miniNp.title = hasTrack ? "Open Lyrics" : (spotifyMode ? "Import a Spotify playlist or pick a song to start listening" : "Search or pick a song to start listening");
     }
 
+    const posSec = spotifyMode ? spPos : state.position_sec;
+    const isPlayingNow = spotifyMode ? spPlaying : state.is_playing;
+    const shuffleOn = spotifyMode ? spShuffle : !!state.shuffle;
+    const repeatOn = spotifyMode ? spRepeatOne : !!state.repeat_one;
+
     if (hasTrack) {
-      const dur = Math.max(1, t.duration_sec || 1);
-      const pct = Math.min(100, Math.max(0, (state.position_sec / dur) * 100));
+      const dur = Math.max(1, (spotifyMode ? (spDur || t.duration_sec) : t.duration_sec) || 1);
+      const pct = Math.min(100, Math.max(0, (posSec / dur) * 100));
       $("scrub-fill").style.width = `${pct}%`;
-      $("time-display").textContent = `${fmtTime(state.position_sec)} / ${fmtTime(dur)}`;
-      $("play-icon").innerHTML = state.is_playing
+      $("time-display").textContent = `${fmtTime(posSec)} / ${fmtTime(dur)}`;
+      $("play-icon").innerHTML = isPlayingNow
         ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
         : `<polygon points="7,5 19,12 7,19"/>`;
       $("mini-art").innerHTML = artHtml(t.thumbnail_url, t.title, false);
@@ -1153,11 +1723,14 @@
       $("play-icon").innerHTML = `<polygon points="7,5 19,12 7,19"/>`;
       $("mini-art").innerHTML = "";
       $("mini-title").textContent = "";
-      $("mini-sub").textContent = "Search or pick a song to start listening";
+      $("mini-sub").textContent = spotifyMode
+        ? "Import a Spotify playlist or pick a song to start listening"
+        : "Search or pick a song to start listening";
       if (stageOpen) closeLyricsStage();
     }
 
     const volVal = state.volume ?? 0.75;
+    spSyncVolume(volVal);
     if (!isDraggingVolume) {
       $("vol-slider").value = String(volVal);
     }
@@ -1174,8 +1747,8 @@
         ? `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>`
         : `<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>`;
     }
-    $("btn-shuffle").classList.toggle("active", !!state.shuffle);
-    $("btn-repeat").classList.toggle("active", !!state.repeat_one);
+    $("btn-shuffle").classList.toggle("active", shuffleOn);
+    $("btn-repeat").classList.toggle("active", repeatOn);
     const lyricsBtn = $("btn-lyrics-stage");
     if (lyricsBtn) {
       lyricsBtn.disabled = !hasTrack && !stageOpen;
@@ -1222,6 +1795,179 @@
 
   let exploreShowAllArtists = false;
   let exploreShowAllReleases = false;
+  let exploreGenreFilter = "All";
+  const exploreGenreTracksCache = {};
+  const exploreGenreLoading = {};
+
+  function genreFamilyForLabel(raw) {
+    const g = String(raw || "").trim().toLowerCase();
+    if (!g) return null;
+    if (
+      g.includes("podcast") || g.includes("audiobook") || g.includes("talk show") ||
+      g.includes("episode") || g.includes("joe rogan") || g.includes("lex fridman") || g.includes("huberman")
+    ) return "podcast";
+    if (
+      g.includes("hip-hop") || g.includes("hip hop") || g.includes("hiphop") ||
+      /\brap\b/.test(g) || g.includes("trap") || g.includes("boom bap") ||
+      g.includes("drill") || g.includes("phonk") || g.includes("grime") ||
+      g.includes("kendrick") || g.includes("j. cole") || g.includes("j cole") ||
+      g.includes("denzel curry") || g.includes("freddie gibbs") || g.includes("run the jewels") ||
+      g.includes("pusha t") || g.includes("mf doom") || g.includes("joey bada") ||
+      g.includes("vince staples") || g.includes("travis scott") || g.includes("metro boomin") ||
+      g.includes("playboi carti") || g.includes("21 savage") || g.includes("outkast") ||
+      g.includes("wu-tang") || g.includes("mobb deep") || g.includes("eminem") ||
+      g.includes("drake") || g.includes("mac miller") || g.includes("tyler, the creator") ||
+      g.includes("westside gunn") || g.includes("nas ") || g === "nas" || g === "jid" || g.includes("jid ")
+    ) return "hiphop";
+    if (
+      g.includes("metal") || g.includes("deathcore") || g.includes("metalcore") ||
+      g.includes("djent") || g.includes("grindcore") || g.includes("thrash") ||
+      g.includes("post-hardcore") || g.includes("hardcore punk") || g.includes("sludge") ||
+      g.includes("veil of maya") || g.includes("lorna shore") || g.includes("knocked loose") ||
+      g.includes("spiritbox") || g.includes("architects") || g.includes("periphery") ||
+      g.includes("meshuggah") || g.includes("gojira") || g.includes("cannibal corpse") ||
+      g.includes("slipknot") || g.includes("deftones") || g.includes("bring me the horizon") ||
+      g.includes("erra") || g.includes("polaris") || g.includes("invent animate") ||
+      g.includes("whitechapel") || g.includes("slaughter to prevail") || g.includes("lamb of god") ||
+      g.includes("killswitch") || g.includes("mastodon") || g.includes("opeth") || g.includes("august burns red")
+    ) return "metal";
+    if (
+      g.includes("hardstyle") || g.includes("rawstyle") || g.includes("frenchcore") ||
+      g.includes("uptempo") || g.includes("gabber") || g.includes("hardcore techno") ||
+      g.includes("happy hardcore") || g.includes("hard trance") || g.includes("headhunterz") ||
+      g.includes("sub zero project") || g.includes("dr. peacock") || g.includes("sefa") ||
+      g.includes("wildstylez") || g.includes("brennan heart") || g.includes("da tweekaz") ||
+      g.includes("angerfist") || g.includes("phuture noize") || g.includes("rebelion")
+    ) return "electronic_hard";
+    if (
+      g.includes("drum & bass") || g.includes("drum and bass") || /\bdnb\b/.test(g) ||
+      g.includes("d&b") || g.includes("jungle") || g.includes("neurofunk") ||
+      g.includes("dubstep") || g.includes("riddim") || g.includes("bass music") ||
+      g.includes("uk garage") || g.includes("breakbeat") || g.includes("pendulum") ||
+      g.includes("chase & status") || g.includes("sub focus") || g.includes("dimension") ||
+      g.includes("wilkinson") || g.includes("noisia") || g.includes("netsky") ||
+      g.includes("hybrid minds") || g.includes("camo & krooked") || g.includes("skrillex") ||
+      g.includes("subtronics") || g.includes("excision") || g.includes("illenium")
+    ) return "electronic_bass";
+    if (
+      g.includes("synthwave") || g.includes("retrowave") || g.includes("darkwave") ||
+      g.includes("vaporwave") || g.includes("outrun") || g.includes("cyber-noir") ||
+      g.includes("dreamwave") || g.includes("synthpop") || g.includes("chillwave") ||
+      g.includes("the midnight") || g.includes("fm-84") || g.includes("timecop1983") ||
+      g.includes("gunship") || g.includes("perturbator") || g.includes("carpenter brut") ||
+      g.includes("kavinsky") || g.includes("chromatics") || g.includes("nora vance") ||
+      g.includes("sable coast") || g.includes("mireille")
+    ) return "synthwave";
+    if (
+      g.includes("house") || g.includes("techno") || g.includes("trance") ||
+      /\bedm\b/.test(g) || g.includes("electro") || g.includes("electronic") ||
+      g.includes("deadmau5") || g.includes("eric prydz") || g.includes("fred again") ||
+      g.includes("disclosure") || g.includes("four tet") || g.includes("bicep") ||
+      g.includes("lane 8") || g.includes("daft punk") || g.includes("justice") ||
+      g.includes("rufus du sol") || g.includes("charlotte de witte") || g.includes("anyma")
+    ) return "electronic_club";
+    if (
+      g.includes("r&b") || g.includes("rnb") || g.includes("soul") || g.includes("funk") ||
+      g.includes("motown") || g.includes("frank ocean") || /\bsza\b/.test(g) ||
+      g.includes("the weeknd") || g.includes("brent faiyaz") || g.includes("daniel caesar") ||
+      g.includes("steve lacy") || g.includes("anderson .paak") || g.includes("thundercat") ||
+      g.includes("kaytranada") || g.includes("kali uchis") || g.includes("erykah badu")
+    ) return "rnb_soul";
+    if (
+      g.includes("country") || g.includes("americana") || g.includes("bluegrass") ||
+      g.includes("zach bryan") || g.includes("tyler childers") || g.includes("sturgill simpson") ||
+      g.includes("chris stapleton") || g.includes("billy strings") || g.includes("johnny cash")
+    ) return "country_folk";
+    if (
+      g.includes("jazz") || g.includes("classical") || g.includes("orchestral") ||
+      g.includes("blues") || g.includes("bossa nova") || g.includes("miles davis") ||
+      g.includes("john coltrane") || g.includes("kamasi washington") || g.includes("badbadnotgood") ||
+      g.includes("robert glasper") || g.includes("yussef dayes")
+    ) return "jazz_classical";
+    if (
+      g.includes("ambient") || g.includes("lo-fi") || g.includes("lofi") || g.includes("chill") ||
+      g.includes("downtempo") || g.includes("neoclassical") || g.includes("instrumental") ||
+      g.includes("acoustic") || g.includes("tycho") || g.includes("haldor") ||
+      g.includes("olafur arnalds") || g.includes("ólafur arnalds") || g.includes("nils frahm") ||
+      g.includes("boards of canada") || g.includes("bonobo") || g.includes("nujabes")
+    ) return "chill_ambient";
+    if (
+      g.includes("indie") || g.includes("rock") || g.includes("shoegaze") ||
+      g.includes("dream pop") || g.includes("punk") || g.includes("grunge") ||
+      g.includes("alternative") || g.includes("folk") || g.includes("kairo") ||
+      g.includes("linden park") || g.includes("beach house") || g.includes("tame impala") ||
+      g.includes("arctic monkeys") || g.includes("radiohead") || g.includes("slowdive") ||
+      g.includes("bon iver") || g.includes("fleet foxes") || g.includes("phoebe bridgers") ||
+      g.includes("men i trust") || g.includes("khruangbin")
+    ) return "rock_indie";
+    if (
+      g.includes("pop") || g.includes("k-pop") || g.includes("j-pop") ||
+      g.includes("dua lipa") || g.includes("charli xcx") || g.includes("billie eilish") ||
+      g.includes("taylor swift") || g.includes("magdalena bay") || g.includes("lorde") ||
+      g.includes("chappell roan") || g.includes("olivia rodrigo")
+    ) return "pop";
+    return null;
+  }
+
+  function artistGenresFromHistory(artistName) {
+    const target = cleanArtist(artistName || "").toLowerCase();
+    if (!target) return [];
+    const out = [];
+    for (const s of (state?.scrobbles || [])) {
+      if (cleanArtist(s?.artist || "").toLowerCase() === target && Array.isArray(s.genres)) {
+        for (const g of s.genres) out.push(String(g || ""));
+      }
+    }
+    return out;
+  }
+
+  function itemMatchesExploreGenre(metaParts, artistName, activeGenre, activeFamily) {
+    if (!activeGenre || activeGenre === "All") return true;
+    const rawNeedle = activeGenre.toLowerCase();
+    const parts = (metaParts || []).map((p) => String(p || "").trim()).filter(Boolean);
+    if (artistName) {
+      parts.push(artistName);
+      for (const hg of artistGenresFromHistory(artistName)) parts.push(hg);
+    }
+    if (!activeFamily) {
+      return parts.some((p) => p.toLowerCase().includes(rawNeedle));
+    }
+    const detected = new Set();
+    for (const p of parts) {
+      const fam = genreFamilyForLabel(p);
+      if (fam) detected.add(fam);
+    }
+    if (detected.has(activeFamily)) return true;
+    return false;
+  }
+
+  async function loadExploreGenreTracks(genreLabel, forceRefresh = false) {
+    const clean = String(genreLabel || "").trim();
+    if (!clean || clean === "All") return;
+    const key = clean.toLowerCase();
+    if (!forceRefresh && Array.isArray(exploreGenreTracksCache[key]) && exploreGenreTracksCache[key].length) {
+      return;
+    }
+    if (exploreGenreLoading[key]) return;
+    exploreGenreLoading[key] = true;
+    if (activeTab === "explore" && exploreGenreFilter.toLowerCase() === key) {
+      renderExplore();
+    }
+    try {
+      const tracks = await invoke("browse_genre_tracks", {
+        query: `${clean} music mix official audio`,
+        genreLabel: clean
+      });
+      exploreGenreTracksCache[key] = Array.isArray(tracks) ? tracks : [];
+    } catch (_) {
+      exploreGenreTracksCache[key] = [];
+    } finally {
+      exploreGenreLoading[key] = false;
+      if (activeTab === "explore" && exploreGenreFilter.toLowerCase() === key) {
+        renderExplore();
+      }
+    }
+  }
 
   function renderDynShelf(kicker, title, items, circular = false) {
     if (!items || !items.length) return "";
@@ -1405,7 +2151,257 @@
     return out.slice(0, 12);
   }
 
+  function renderSpotifyHome() {
+    const main = $("main-view");
+    const cur = currentTrack();
+    const curId = cur?.id || "";
+    const prefName = state.spotify_account || getPreferredUserName();
+    const customNameSet = Boolean((state.display_name || "").trim());
+    const greeting = getTimeOfDayGreeting();
+    const welcomeHeading = prefName ? `${greeting}, ${prefName}` : greeting;
+    const spPlaylists = state.spotify_playlists || [];
+    const spLiked = state.spotify_liked_tracks || [];
+    const allTracks = spAllLibraryTracks();
+    const spScrobbles = (state.scrobbles || []).filter((s) => s.platform === "Spotify");
+
+    // Derive genres strictly from Spotify playlists + Spotify scrobbles (zero YouTube!)
+    const genreCounts = new Map();
+    for (const s of spScrobbles) {
+      for (const g of (s.genres || [])) {
+        const clean = String(g || "").trim();
+        if (clean && !isGarbageGenre(clean)) genreCounts.set(clean, (genreCounts.get(clean) || 0) + 2);
+      }
+    }
+    for (const t of allTracks) {
+      const clean = String(t.genre || "").trim();
+      if (clean && !isGarbageGenre(clean)) genreCounts.set(clean, (genreCounts.get(clean) || 0) + 1);
+    }
+    const spGenres = [...genreCounts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => g).slice(0, 12);
+
+    const welcomeSub = cur
+      ? `Playing ${cur.title} by ${cur.artist || "Spotify"} inside your isolated Spotify space.`
+      : spPlaylists.length
+        ? `${spPlaylists.length} Spotify ${spPlaylists.length === 1 ? "playlist" : "playlists"} · ${allTracks.length} tracks ready — completely separate from YouTube Music.`
+        : "Your Spotify space is separate from YouTube Music. Import a playlist from a previous Spotify account to start listening.";
+
+    let html = `
+      <section class="home-welcome" aria-label="Spotify Welcome">
+        <div class="home-welcome-copy">
+          <div class="home-welcome-kicker" style="color:#4ade80">YOUR SPOTIFY SPACE · ISOLATED MODE</div>
+          <h1 class="home-welcome-title">${esc(welcomeHeading)}</h1>
+          <p class="home-welcome-sub">${esc(welcomeSub)}</p>
+        </div>
+        <div class="home-welcome-actions">
+          <button type="button" class="btn-spotify" id="btn-sp-home-import" style="height:34px;padding:0 14px;font-size:12.5px">Import Spotify Playlist</button>
+          <button type="button" class="home-action-btn" id="btn-home-edit-name">${customNameSet ? "Change name" : "Set your name"}</button>
+          <button type="button" class="home-action-btn" id="btn-sp-home-switch">Switch Platform</button>
+        </div>
+      </section>
+    `;
+
+    if (spGenres.length) {
+      html += `
+        <section class="home-genre-strip" aria-label="Your Spotify Genres">
+          <div class="home-genre-head">
+            <span class="home-genre-label">Your Spotify Genres</span>
+          </div>
+          <div class="mood-bar home-genre-bar">
+            ${spGenres.map((g) => `<button type="button" class="mood-chip" data-sp-genre="${esc(g)}">${esc(g)}</button>`).join("")}
+          </div>
+        </section>
+      `;
+    }
+
+    if (spPlaylists.length) {
+      const plCards = [
+        renderCard(
+          { thumb: spLiked[0]?.thumbnail_url || "", title: "Liked Songs", sub: `Spotify • ${spLiked.length} tracks` },
+          { attrs: `data-sp-home-liked="1"` }
+        ),
+        ...spPlaylists.map((pl) => renderCard(
+          {
+            thumb: pl.cover_url || pl.tracks?.[0]?.thumbnail_url || "",
+            title: pl.title,
+            sub: `Spotify Playlist • ${(pl.tracks || []).length} tracks`
+          },
+          { active: spActivePlaylistId === pl.id, attrs: `data-sp-home-pl="${esc(pl.id)}"` }
+        ))
+      ].join("");
+
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">FROM YOUR PREVIOUS SPOTIFY ACCOUNT</div>
+              <h2 class="shelf-title">Your Spotify Playlists</h2>
+            </div>
+            <button class="more-btn" id="btn-sp-home-more-lib">Library</button>
+          </div>
+          ${renderCarouselRow(plCards, "Your Spotify Playlists")}
+        </section>
+      `;
+    } else {
+      html += `
+        <section class="panel-box" style="margin-bottom:24px;padding:24px;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;border-color:rgba(29,185,84,0.28)">
+          <div style="max-width:560px">
+            <div class="shelf-kicker" style="color:#4ade80">SPOTIFY-ONLY PLAYLIST IMPORT</div>
+            <h2 style="font-size:20px;margin:4px 0 8px">Import a Playlist from a Previous Spotify Account</h2>
+            <p style="font-size:13px;color:var(--text-muted);line-height:1.6;margin:0">
+              No YouTube Music data is pulled into this view. Paste any public Spotify playlist link or upload a Spotify CSV export to bring your playlists here.
+            </p>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <button type="button" class="btn-spotify" id="btn-sp-empty-import-url">Paste Spotify Playlist URL</button>
+            <button type="button" class="btn-secondary" id="btn-sp-empty-import-csv">Import Spotify CSV</button>
+          </div>
+        </section>
+      `;
+    }
+
+    if (spScrobbles.length) {
+      const seenRecent = new Set();
+      const recentItems = [];
+      for (let i = spScrobbles.length - 1; i >= 0; i--) {
+        const s = spScrobbles[i];
+        const k = `${s.title}::${s.artist}`.toLowerCase();
+        if (seenRecent.has(k)) continue;
+        seenRecent.add(k);
+        const match = allTracks.find((t) => t.title.toLowerCase() === s.title.toLowerCase() && t.artist.toLowerCase() === s.artist.toLowerCase());
+        recentItems.push(match || {
+          id: `sc-${i}`,
+          spotify_uri: "",
+          title: s.title,
+          artist: s.artist,
+          album: "",
+          genre: s.genres?.[0] || "",
+          thumbnail_url: s.thumbnail_url || "",
+          duration_sec: s.duration_sec || 180,
+          preview_url: ""
+        });
+        if (recentItems.length >= 12) break;
+      }
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">RECENT SPOTIFY SESSION</div>
+              <h2 class="shelf-title sm">Listen Again</h2>
+            </div>
+          </div>
+          ${renderCarouselRow(
+            recentItems.map((t, i) => renderCard(
+              { thumb: t.thumbnail_url, title: t.title, sub: `Spotify • ${t.artist}` },
+              { active: curId && t.id === curId, attrs: `data-sp-recent="${i}"` }
+            )).join(""),
+            "Listen Again"
+          )}
+        </section>
+      `;
+      main._spRecentItems = recentItems;
+    }
+
+    if (allTracks.length) {
+      const likedIds = new Set(spLiked.map((t) => t.id || `${t.title}::${t.artist}`));
+      const quickSlice = allTracks.slice(0, 12);
+      main._spQuickTracks = quickSlice;
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">FROM YOUR IMPORTED SPOTIFY PLAYLISTS</div>
+              <h2 class="shelf-title sm">Quick Picks</h2>
+            </div>
+            <button class="more-btn" id="btn-sp-home-explore">Explore</button>
+          </div>
+          <div class="quick-picks-grid">
+            ${quickSlice.map((t, i) => {
+              const isLiked = likedIds.has(t.id) || likedIds.has(`${t.title}::${t.artist}`);
+              const subText = t.album && t.album !== t.title ? `${t.artist} · ${t.album}` : t.artist;
+              const durText = t.duration_sec > 0 ? fmtTime(t.duration_sec) : "";
+              return `
+                <div class="qp-row ${curId && t.id === curId ? "active" : ""}" data-sp-qp="${i}">
+                  <div class="qp-top">
+                    <div class="qp-art">
+                      ${artHtml(t.thumbnail_url, t.title, false)}
+                      <div class="qp-play-overlay" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="6,4 20,12 6,20"></polygon></svg>
+                      </div>
+                    </div>
+                    <div class="qp-meta">
+                      <div class="qp-title" title="${esc(t.title)}">${esc(t.title)}</div>
+                      <div class="qp-sub" title="${esc(subText)}">${esc(subText)}</div>
+                    </div>
+                  </div>
+                  <div class="qp-footer">
+                    <div class="qp-actions">
+                      <button type="button" class="qp-icon-btn ${isLiked ? "liked" : ""}" data-sp-like-qp="${i}">
+                        <span>${isLiked ? "♥ Liked" : "♡ Like"}</span>
+                      </button>
+                      <button type="button" class="qp-icon-btn" data-artist-info="${esc(t.artist)}" data-artist-title="${esc(t.title)}">
+                        <span>Info</span>
+                      </button>
+                    </div>
+                    ${durText ? `<span class="qp-dur">${esc(durText)}</span>` : ""}
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </section>
+      `;
+    }
+
+    html += `<div style="font-size:12px;color:var(--text-muted);margin-top:12px">Spotify Mode · ${spPlaylists.length} imported ${spPlaylists.length === 1 ? "playlist" : "playlists"} · Zero YouTube data</div>`;
+    main.innerHTML = html;
+
+    $("btn-sp-home-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+    $("btn-sp-empty-import-url")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+    $("btn-sp-empty-import-csv")?.addEventListener("click", () => openSpotifyPlaylistImportModal("csv"));
+    $("btn-home-edit-name")?.addEventListener("click", () => openDisplayNameModal());
+    $("btn-sp-home-switch")?.addEventListener("click", () => openLauncher());
+    $("btn-sp-home-more-lib")?.addEventListener("click", () => { activeTab = "library"; renderAll(); });
+    $("btn-sp-home-explore")?.addEventListener("click", () => { activeTab = "explore"; renderAll(); });
+
+    main.querySelectorAll("[data-sp-genre]").forEach((btn) => {
+      btn.addEventListener("click", () => openSpotifyGenreView(btn.dataset.spGenre, "home"));
+    });
+    main.querySelector("[data-sp-home-liked]")?.addEventListener("click", () => openSpotifyLikedView("home"));
+    main.querySelectorAll("[data-sp-home-pl]").forEach((el) => {
+      el.addEventListener("click", () => openSpotifyPlaylistView(el.dataset.spHomePl, "home"));
+    });
+    main.querySelectorAll("[data-sp-recent]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const list = main._spRecentItems || [];
+        spPlayQueue(list, Number(el.dataset.spRecent), "Recently Played on Spotify", null, false);
+      });
+    });
+    main.querySelectorAll("[data-sp-qp]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const list = main._spQuickTracks || [];
+        spPlayQueue(list, Number(el.dataset.spQp), "Spotify Quick Picks", null, false);
+      });
+    });
+    main.querySelectorAll("[data-sp-like-qp]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const t = (main._spQuickTracks || [])[Number(btn.dataset.spLikeQp)];
+        if (t) spToggleLike(t);
+      });
+    });
+    main.querySelectorAll("[data-artist-info]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openArtistInfo(el.dataset.artistInfo, { tab: "home", reopenStage: false }, el.dataset.artistTitle || "");
+      });
+    });
+    bindCarousels(main);
+  }
+
   function renderHome() {
+    if (isSpotifyMode()) {
+      renderSpotifyHome();
+      return;
+    }
     const main = $("main-view");
     const h = state.home;
     const cur = currentTrack();
@@ -1593,7 +2589,95 @@
     bindCarousels(main);
   }
 
+  function renderSpotifyLibrary() {
+    const main = $("main-view");
+    const spPlaylists = state.spotify_playlists || [];
+    const spLiked = state.spotify_liked_tracks || [];
+    const q = ($("search-input").value || "").trim().toLowerCase();
+    const queueList = spQueue
+      .map((t, idx) => ({ t, idx }))
+      .filter(({ t }) => !q || t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q));
+
+    const plCards = [
+      renderCard(
+        { thumb: spLiked[0]?.thumbnail_url || "", title: "Liked Songs", sub: `Spotify • ${spLiked.length} tracks` },
+        { attrs: `data-sp-lib-liked="1"` }
+      ),
+      ...spPlaylists.map((pl) => renderCard(
+        {
+          thumb: pl.cover_url || pl.tracks?.[0]?.thumbnail_url || "",
+          title: pl.title,
+          sub: `Spotify Playlist • ${(pl.tracks || []).length} tracks`
+        },
+        { active: spActivePlaylistId === pl.id, attrs: `data-sp-lib-pl="${esc(pl.id)}"` }
+      ))
+    ].join("");
+
+    main.innerHTML = `
+      <div class="shelf-header">
+        <div>
+          <div class="shelf-kicker" style="color:#4ade80">SPOTIFY COLLECTION</div>
+          <h1 class="shelf-title">Spotify Library</h1>
+        </div>
+        <button type="button" class="btn-spotify" id="btn-sp-lib-import" style="height:34px;padding:0 14px;font-size:12.5px">+ Import Spotify Playlist</button>
+      </div>
+
+      <section class="shelf">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">IMPORTED FROM PREVIOUS SPOTIFY ACCOUNT</div>
+            <h2 class="shelf-title sm">Your Spotify Playlists</h2>
+          </div>
+          <span style="color:var(--text-muted);font-size:13px">${spPlaylists.length + 1} collections</span>
+        </div>
+        ${renderCarouselRow(plCards, "Your Spotify Playlists")}
+      </section>
+
+      <section class="shelf">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">ACTIVE SPOTIFY QUEUE</div>
+            <h2 class="shelf-title sm">${esc(spQueueLabel || "Up Next & Current Tracks")}</h2>
+          </div>
+          <span style="color:var(--text-muted);font-size:13px">${queueList.length} tracks</span>
+        </div>
+        ${queueList.length ? `
+          <div class="track-list">
+            ${queueList.map(({ t, idx }) => `
+              <div class="track-row ${idx === spIdx ? "active" : ""}" data-sp-qidx="${idx}">
+                <div class="track-thumb">${artHtml(t.thumbnail_url, t.title, false)}</div>
+                <div class="track-info">
+                  <div class="track-title">${esc(t.title)}</div>
+                  <div class="track-sub">${esc(t.artist)}${t.album ? ` • ${esc(t.album)}` : ""}</div>
+                </div>
+                <div class="track-dur">${t.duration_sec > 0 ? fmtTime(t.duration_sec) : ""}</div>
+              </div>
+            `).join("")}
+          </div>
+        ` : `<div class="panel-box" style="padding:20px;color:var(--text-muted);font-size:13px">No Spotify tracks queued yet. Open an imported Spotify playlist and press Play.</div>`}
+      </section>
+    `;
+
+    $("btn-sp-lib-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+    main.querySelector("[data-sp-lib-liked]")?.addEventListener("click", () => openSpotifyLikedView("library"));
+    main.querySelectorAll("[data-sp-lib-pl]").forEach((el) => {
+      el.addEventListener("click", () => openSpotifyPlaylistView(el.dataset.spLibPl, "library"));
+    });
+    main.querySelectorAll("[data-sp-qidx]").forEach((row) => {
+      row.addEventListener("click", () => {
+        spIdx = Number(row.dataset.spQidx);
+        spScrobbledKey = "";
+        spLoadCurrentTrack(true);
+      });
+    });
+    bindCarousels(main);
+  }
+
   function renderLibrary() {
+    if (isSpotifyMode()) {
+      renderSpotifyLibrary();
+      return;
+    }
     const main = $("main-view");
     const q = ($("search-input").value || "").trim().toLowerCase();
     const list = state.tracks
@@ -1789,7 +2873,7 @@
     if (mv) mv.scrollTop = 0;
 
     if (!cached) {
-      fetchCollectionTracks(key, async () => await invoke("browse_genre_tracks", { query: q }));
+      fetchCollectionTracks(key, async () => await invoke("browse_genre_tracks", { query: q, genreLabel: cleanLabel }));
     }
   }
 
@@ -1827,18 +2911,29 @@
       return;
     }
 
-    // Keep Liked Music live-synced with state.liked_tracks
+    // Keep Liked Music / Spotify collections live-synced
+    const isSpCol = collectionView.kind === "sp_playlist" || collectionView.kind === "sp_liked" || collectionView.kind === "sp_genre";
     if (collectionView.kind === "liked") {
       collectionView.tracks = Array.isArray(state?.liked_tracks) ? [...state.liked_tracks] : [];
     } else if (collectionView.kind === "playlist") {
       const matchedPl = (state?.playlists || []).find((p) => p.id === collectionView.id);
       if (matchedPl && matchedPl.title) collectionView.title = matchedPl.title;
+    } else if (collectionView.kind === "sp_liked") {
+      collectionView.tracks = Array.isArray(state?.spotify_liked_tracks) ? [...state.spotify_liked_tracks] : [];
+    } else if (collectionView.kind === "sp_playlist") {
+      const matchedSp = (state?.spotify_playlists || []).find((p) => p.id === collectionView.id);
+      if (matchedSp) {
+        collectionView.title = matchedSp.title;
+        collectionView.tracks = Array.isArray(matchedSp.tracks) ? [...matchedSp.tracks] : [];
+      }
     }
 
     const cv = collectionView;
     const tracks = cv.tracks || [];
-    const curVid = currentTrack()?.video_id || "";
-    const likedIds = new Set((state.liked_tracks || []).map((lt) => lt.video_id).filter(Boolean));
+    const curVid = isSpCol ? (currentTrack()?.id || "") : (currentTrack()?.video_id || "");
+    const likedIds = isSpCol
+      ? new Set((state.spotify_liked_tracks || []).map((lt) => lt.id || `${lt.title}::${lt.artist}`))
+      : new Set((state.liked_tracks || []).map((lt) => lt.video_id).filter(Boolean));
     const totalSec = tracks.reduce((sum, t) => sum + (Number(t.duration_sec) || 0), 0);
     const totalMins = Math.round(totalSec / 60);
 
@@ -1851,9 +2946,9 @@
           : "Back";
 
     // Build cover mosaic (up to 4 unique artworks) or clean single cover
-    const uniqueThumbs = [...new Set(tracks.map((t) => t.thumbnail_url).filter(Boolean))].slice(0, 4);
+    const uniqueThumbs = [...new Set([cv.cover_url, ...tracks.map((t) => t.thumbnail_url)].filter(Boolean))].slice(0, 4);
     let coverHtml = artHtml(uniqueThumbs[0] || "", cv.title, false);
-    if (uniqueThumbs.length >= 4) {
+    if (!cv.cover_url && uniqueThumbs.length >= 4) {
       coverHtml = `<div class="collection-cover-mosaic">${uniqueThumbs.map((u) => {
         const cropCls = isYouTubeLetterboxThumb(u) ? ` class="yt-letterbox-crop"` : "";
         return `<img src="${esc(u)}"${cropCls} alt="" loading="lazy" />`;
@@ -1865,7 +2960,7 @@
       metaParts.push(`${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`);
       if (totalMins > 0) metaParts.push(`${totalMins} min`);
     }
-    metaParts.push("Browsing · playback stays untouched until you press Play");
+    metaParts.push(isSpCol ? "Spotify space · playback stays untouched until you press Play" : "Browsing · playback stays untouched until you press Play");
 
     main.innerHTML = `
       <div class="collection-page">
@@ -1884,9 +2979,10 @@
             <h1 class="collection-hero-title">${esc(cv.title)}</h1>
             <div class="collection-hero-sub">${esc(metaParts.join(" · "))}</div>
             <div class="collection-hero-actions">
-              <button type="button" class="btn-primary" id="btn-col-play" ${cv.loading || !tracks.length ? "disabled" : ""}>Play</button>
+              <button type="button" class="${isSpCol ? "btn-spotify" : "btn-primary"}" id="btn-col-play" ${cv.loading || !tracks.length ? "disabled" : ""}>Play</button>
               <button type="button" class="btn-secondary" id="btn-col-shuffle" ${cv.loading || !tracks.length ? "disabled" : ""}>Shuffle</button>
               ${cv.kind === "playlist" && (state.playlists || []).some((p) => p.id === cv.id) ? `<button type="button" class="btn-secondary" id="btn-col-rename">Rename</button>` : ""}
+              ${cv.kind === "sp_playlist" ? `<button type="button" class="btn-secondary" id="btn-col-sp-delete">Remove Playlist</button>` : ""}
               ${cv.kind === "genre" || cv.kind === "suggested" ? `<button type="button" class="btn-secondary" id="btn-col-refresh" ${cv.loading ? "disabled" : ""}>Refresh Mix</button>` : ""}
             </div>
           </div>
@@ -1902,8 +2998,9 @@
                 : `<div class="track-list">
                     ${tracks.map((t, i) => {
                       const { artist: displayArtist } = resolveTrackArtist(t.artist, t.title);
-                      const isLiked = Boolean(t.video_id && likedIds.has(t.video_id));
-                      const isCurrent = Boolean(curVid && t.video_id === curVid);
+                      const trackKey = isSpCol ? (t.id || `${t.title}::${t.artist}`) : (t.video_id || "");
+                      const isLiked = Boolean(trackKey && likedIds.has(trackKey));
+                      const isCurrent = Boolean(curVid && trackKey === curVid);
                       return `
                         <div class="collection-track-row ${isCurrent ? "active" : ""}" data-col-play-idx="${i}">
                           <span class="collection-track-num">${i + 1}</span>
@@ -1930,30 +3027,46 @@
       </div>
     `;
 
+    const colRadioContext = (cv.kind === "genre" || cv.kind === "suggested") ? cv.title : null;
+
     $("btn-col-back")?.addEventListener("click", closeCollectionView);
     $("btn-col-play")?.addEventListener("click", () => {
       if (!tracks.length) return;
+      if (isSpCol) {
+        spPlayQueue(tracks, 0, cv.title, cv.kind === "sp_playlist" ? cv.id : null, false);
+        return;
+      }
       invoke("play_collection_tracks", {
         tracks,
         startIdx: 0,
         label: cv.title,
         playlistId: cv.kind === "playlist" ? cv.id : null,
-        shuffle: false
+        shuffle: false,
+        radioContext: colRadioContext
       });
     });
     $("btn-col-shuffle")?.addEventListener("click", () => {
       if (!tracks.length) return;
       const randIdx = Math.floor(Math.random() * tracks.length);
+      if (isSpCol) {
+        spPlayQueue(tracks, randIdx, cv.title, cv.kind === "sp_playlist" ? cv.id : null, true);
+        return;
+      }
       invoke("play_collection_tracks", {
         tracks,
         startIdx: randIdx,
         label: cv.title,
         playlistId: cv.kind === "playlist" ? cv.id : null,
-        shuffle: true
+        shuffle: true,
+        radioContext: colRadioContext
       });
     });
     $("btn-col-rename")?.addEventListener("click", () => {
       openRenamePlaylistModal(cv.id, cv.title);
+    });
+    $("btn-col-sp-delete")?.addEventListener("click", async () => {
+      await invoke("delete_spotify_playlist", { playlistId: cv.id }).catch((e) => showToast(String(e), true));
+      closeCollectionView();
     });
     $("btn-col-refresh")?.addEventListener("click", () => {
       openGenreView(cv.title, cv.query, cv.returnTab, cv.kicker, cv.kind, true);
@@ -1962,12 +3075,17 @@
     main.querySelectorAll("[data-col-play-idx]").forEach((row) => {
       row.addEventListener("click", () => {
         const idx = Number(row.dataset.colPlayIdx);
+        if (isSpCol) {
+          spPlayQueue(tracks, idx, cv.title, cv.kind === "sp_playlist" ? cv.id : null, false);
+          return;
+        }
         invoke("play_collection_tracks", {
           tracks,
           startIdx: idx,
           label: cv.title,
           playlistId: cv.kind === "playlist" ? cv.id : null,
-          shuffle: false
+          shuffle: false,
+          radioContext: colRadioContext
         });
       });
     });
@@ -1976,6 +3094,10 @@
         e.stopPropagation();
         const t = tracks[Number(btn.dataset.colLike)];
         if (!t) return;
+        if (isSpCol) {
+          spToggleLike(t);
+          return;
+        }
         btn.classList.add("liked");
         invoke("rate_track", { track: t, rating: "like" });
       });
@@ -1990,15 +3112,204 @@
     });
   }
 
+  function renderSpotifyExplore() {
+    const main = $("main-view");
+    const allTracks = spAllLibraryTracks();
+    const artistMap = new Map();
+    const genreMap = new Map();
+    for (const t of allTracks) {
+      const a = String(t.artist || "").trim();
+      if (a) {
+        const prev = artistMap.get(a.toLowerCase()) || { name: a, count: 0, thumb: t.thumbnail_url || "", genre: t.genre || "" };
+        prev.count += 1;
+        if (!prev.thumb && t.thumbnail_url) prev.thumb = t.thumbnail_url;
+        artistMap.set(a.toLowerCase(), prev);
+      }
+      const g = String(t.genre || "").trim();
+      if (g && !isGarbageGenre(g)) {
+        genreMap.set(g, (genreMap.get(g) || 0) + 1);
+      }
+    }
+    const topArtists = [...artistMap.values()].sort((a, b) => b.count - a.count).slice(0, 12);
+    const topGenres = [...genreMap.entries()].sort((a, b) => b[1] - a[1]);
+
+    main.innerHTML = `
+      <div class="shelf-header">
+        <div>
+          <div class="shelf-kicker" style="color:#4ade80">SPOTIFY DISCOVERY</div>
+          <h1 class="shelf-title">Explore Spotify</h1>
+        </div>
+        <button type="button" class="btn-spotify" id="btn-sp-exp-import" style="height:34px;padding:0 14px;font-size:12.5px">Import Spotify Playlist</button>
+      </div>
+
+      <section class="panel-box" style="margin-bottom:24px;padding:20px;border-color:rgba(29,185,84,0.25)">
+        <div class="shelf-kicker" style="color:#4ade80">ISOLATED SPOTIFY MEDIA SOURCE</div>
+        <h2 style="font-size:18px;margin:4px 0 8px">Bring Playlists From a Previous Spotify Account</h2>
+        <p style="font-size:13px;color:var(--text-muted);line-height:1.6;margin:0 0 14px">
+          Everything in this view comes strictly from your Spotify playlists. No YouTube Music channels, releases, or mixes are loaded here.
+        </p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button type="button" class="btn-spotify" id="btn-sp-exp-url">Import by Spotify URL</button>
+          <button type="button" class="btn-secondary" id="btn-sp-exp-csv">Import Spotify CSV</button>
+        </div>
+      </section>
+
+      <section class="shelf">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">FROM YOUR SPOTIFY PLAYLISTS</div>
+            <h2 class="shelf-title sm">Genres in Your Library</h2>
+          </div>
+        </div>
+        ${topGenres.length ? `
+          <div class="mood-bar" style="flex-wrap:wrap">
+            ${topGenres.map(([g, c]) => `<button type="button" class="mood-chip" data-sp-exp-genre="${esc(g)}">${esc(g)} · ${c}</button>`).join("")}
+          </div>
+        ` : `<div class="explore-empty-note">Import a Spotify playlist to unlock genre filtering inside your Spotify space.</div>`}
+      </section>
+
+      <section class="shelf">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">ARTISTS IN YOUR SPOTIFY LIBRARY</div>
+            <h2 class="shelf-title sm">Featured Artists</h2>
+          </div>
+        </div>
+        ${topArtists.length ? `
+          <div class="explore-spotlight-grid">
+            ${topArtists.map((a, i) => `
+              <div class="explore-spot-card" data-sp-exp-artist="${i}">
+                <div class="explore-spot-art is-circle">
+                  ${artHtml(a.thumb, a.name, true)}
+                  <div class="explore-spot-play" aria-hidden="true">
+                    <div class="explore-spot-play-circle">
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="8,5 19,12 8,19"></polygon></svg>
+                    </div>
+                  </div>
+                </div>
+                <div class="explore-spot-body">
+                  <div class="explore-spot-title">${esc(a.name)}</div>
+                  ${a.genre ? `<div class="explore-spot-genre">${esc(a.genre)}</div>` : ""}
+                  <div class="explore-spot-context">${a.count} ${a.count === 1 ? "track" : "tracks"} in your Spotify playlists</div>
+                  <button type="button" class="inline-more-info-link" data-artist-info="${esc(a.name)}">Artist info</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        ` : `<div class="explore-empty-note">Import a Spotify playlist to browse artists here.</div>`}
+      </section>
+    `;
+
+    $("btn-sp-exp-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+    $("btn-sp-exp-url")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+    $("btn-sp-exp-csv")?.addEventListener("click", () => openSpotifyPlaylistImportModal("csv"));
+    main.querySelectorAll("[data-sp-exp-genre]").forEach((btn) => {
+      btn.addEventListener("click", () => openSpotifyGenreView(btn.dataset.spExpGenre, "explore"));
+    });
+    main.querySelectorAll("[data-sp-exp-artist]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const artistObj = topArtists[Number(card.dataset.spExpArtist)];
+        if (!artistObj) return;
+        const tracks = allTracks.filter((t) => String(t.artist || "").toLowerCase() === artistObj.name.toLowerCase());
+        if (tracks.length) spPlayQueue(tracks, 0, artistObj.name, null, false);
+      });
+    });
+    main.querySelectorAll("[data-artist-info]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openArtistInfo(el.dataset.artistInfo, { tab: "explore", reopenStage: false });
+      });
+    });
+  }
+
   function renderExplore() {
+    if (isSpotifyMode()) {
+      renderSpotifyExplore();
+      return;
+    }
     const main = $("main-view");
     const h = state.home || {};
     const cur = currentTrack();
     const curVid = cur?.video_id || "";
-    const allArtists = state.subscribed_artists || [];
+
+    const genreChips = ["All", ...getHomeGenreChips()];
+    if (exploreGenreFilter !== "All" && !genreChips.some((g) => g.toLowerCase() === exploreGenreFilter.toLowerCase())) {
+      genreChips.splice(1, 0, exploreGenreFilter);
+    }
+    const isFiltered = exploreGenreFilter !== "All";
+    const activeFamily = isFiltered ? genreFamilyForLabel(exploreGenreFilter) : null;
+    const genreKey = exploreGenreFilter.toLowerCase();
+    const isGenreLoading = Boolean(isFiltered && exploreGenreLoading[genreKey]);
+
+    if (isFiltered && !Array.isArray(exploreGenreTracksCache[genreKey]) && !exploreGenreLoading[genreKey]) {
+      setTimeout(() => loadExploreGenreTracks(exploreGenreFilter, false), 0);
+    }
+
+    const rawArtists = state.subscribed_artists || [];
+    const allArtists = isFiltered
+      ? rawArtists.filter((a) => itemMatchesExploreGenre([a.genre, a.context_note], a.name, exploreGenreFilter, activeFamily))
+      : rawArtists;
     const visibleArtists = exploreShowAllArtists ? allArtists : allArtists.slice(0, 5);
-    const allReleases = state.fresh_releases || [];
+
+    const rawReleases = state.fresh_releases || [];
+    const allReleases = isFiltered
+      ? rawReleases.filter((r) => itemMatchesExploreGenre([r.genre, r.release_name, r.context_note], r.artist, exploreGenreFilter, activeFamily))
+      : rawReleases;
     const visibleReleases = exploreShowAllReleases ? allReleases : allReleases.slice(0, 5);
+
+    // Build Discovered for You track buffet (strictly genre-parsed when a lane is active)
+    let discTracks = [];
+    if (isFiltered) {
+      const seenVids = new Set();
+      const pushUnique = (t) => {
+        if (!t || !t.video_id || seenVids.has(t.video_id)) return;
+        seenVids.add(t.video_id);
+        discTracks.push(t);
+      };
+      for (const t of (exploreGenreTracksCache[genreKey] || [])) {
+        const tFam = genreFamilyForLabel(`${t.genre || ""} ${t.artist || ""} ${t.title || ""}`);
+        if (!activeFamily || !tFam || tFam === activeFamily) pushUnique(t);
+      }
+      for (const t of (h.discovered_for_you || [])) {
+        if (itemMatchesExploreGenre([t.genre, t.title, t.album], t.artist, exploreGenreFilter, activeFamily)) {
+          pushUnique(t);
+        }
+      }
+    } else {
+      discTracks = Array.isArray(h.discovered_for_you) ? [...h.discovered_for_you] : [];
+    }
+
+    const filterDynItems = (items) => {
+      if (!Array.isArray(items)) return [];
+      if (!isFiltered) return items;
+      return items.filter((c) => itemMatchesExploreGenre([c.title, c.subtitle, c.query, c.label, c.mix_tag], c.title, exploreGenreFilter, activeFamily));
+    };
+
+    const filteredMixed = filterDynItems(h.mixed_for_you);
+    const filteredRecentShelves = (h.recent_artist_shelves || [])
+      .map((grp) => {
+        if (!isFiltered) return grp;
+        const headingMatches = itemMatchesExploreGenre([grp.kicker, grp.heading], "", exploreGenreFilter, activeFamily);
+        const items = headingMatches ? (grp.items || []) : filterDynItems(grp.items);
+        return items.length ? { ...grp, items } : null;
+      })
+      .filter(Boolean);
+    const filteredSimilarShelves = (h.similar_to_shelves || [])
+      .map((grp) => {
+        if (!isFiltered) return grp;
+        const headingMatches = itemMatchesExploreGenre([grp.kicker, grp.heading], "", exploreGenreFilter, activeFamily);
+        const items = headingMatches ? (grp.items || []) : filterDynItems(grp.items);
+        return items.length ? { ...grp, items } : null;
+      })
+      .filter(Boolean);
+    const filteredCommunityLive = isFiltered
+      ? (h.community_playlists_live || []).filter((pl) =>
+          itemMatchesExploreGenre([pl.title, pl.channel, pl.seed_label], "", exploreGenreFilter, activeFamily)
+        )
+      : (h.community_playlists_live || []);
+    const filteredCurated = filterDynItems(h.curated_and_community);
+    const filteredDaily = filterDynItems(h.daily_and_essentials);
+    const showPodcasts = !isFiltered || activeFamily === "podcast";
 
     let html = `
       <div class="shelf-header">
@@ -2009,42 +3320,62 @@
         <button class="more-btn" id="btn-exp-refresh">Refresh Feed</button>
       </div>
 
-      <section class="shelf">
-        <div class="shelf-header">
-          <div>
-            <div class="shelf-kicker">SUBSCRIBED CHANNELS</div>
-            <h2 class="shelf-title sm">Your YouTube Artists</h2>
-          </div>
-          <div class="explore-header-actions">
-            ${allArtists.length ? `<span class="explore-count-meta">Showing ${visibleArtists.length} of ${allArtists.length}</span>` : ""}
-            ${allArtists.length > 5 ? `<button class="more-btn" id="btn-exp-toggle-artists">${exploreShowAllArtists ? "Show top 5" : `Show all (${allArtists.length})`}</button>` : ""}
-          </div>
-        </div>
-        ${visibleArtists.length
-          ? `<div class="explore-spotlight-grid">${visibleArtists.map((a) => renderArtistSpotCard(a)).join("")}</div>`
-          : `<div class="explore-empty-note">Connect your account and click Refresh Feed to load your subscribed YouTube artists.</div>`}
-      </section>
-
-      <section class="shelf">
-        <div class="shelf-header">
-          <div>
-            <div class="shelf-kicker">POWERED BY LISTENBRAINZ</div>
-            <h2 class="shelf-title sm">Fresh Releases</h2>
-          </div>
-          <div class="explore-header-actions">
-            ${allReleases.length ? `<span class="explore-count-meta">Showing ${visibleReleases.length} of ${allReleases.length}</span>` : ""}
-            ${allReleases.length > 5 ? `<button class="more-btn" id="btn-exp-toggle-releases">${exploreShowAllReleases ? "Show top 5" : `Show all (${allReleases.length})`}</button>` : ""}
-          </div>
-        </div>
-        ${visibleReleases.length
-          ? `<div class="explore-spotlight-grid">${visibleReleases.map((r) => renderReleaseSpotCard(r)).join("")}</div>`
-          : `<div class="explore-empty-note">Click Refresh Feed to load ListenBrainz Fresh Releases matched to your library.</div>`}
-      </section>
+      <div class="explore-genre-strip" role="tablist" aria-label="Discover by genre">
+        ${genreChips.map((g) => `
+          <button type="button" class="mood-chip ${g.toLowerCase() === genreKey ? "active" : ""}" data-exp-genre="${esc(g)}">${esc(g)}</button>
+        `).join("")}
+      </div>
     `;
 
-    // Moved from Home: Discovered for You
-    if (h.discovered_for_you && h.discovered_for_you.length) {
+    if (isFiltered) {
       html += `
+        <div class="explore-genre-banner">
+          <div class="explore-genre-banner-copy">
+            <div class="explore-genre-banner-title">Discover Lane: ${esc(exploreGenreFilter)}</div>
+            <div class="explore-genre-banner-sub">Buffet shelves &amp; sequential radio are locked strictly to ${esc(exploreGenreFilter)} — unrelated genres are filtered out.</div>
+          </div>
+          <div class="explore-genre-banner-actions">
+            <button type="button" class="btn-primary" id="btn-exp-play-genre" ${isGenreLoading || !discTracks.length ? "disabled" : ""}>Play ${esc(exploreGenreFilter)} Radio</button>
+            <button type="button" class="btn-secondary" id="btn-exp-refresh-genre" ${isGenreLoading ? "disabled" : ""}>Refresh Mix</button>
+            <button type="button" class="more-btn" id="btn-exp-clear-genre">All Genres</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // When a genre lane is active, surface the genre-locked Discovered for You songs right at the top
+    const renderDiscoveredSection = () => {
+      if (isFiltered) {
+        return `
+          <section class="shelf">
+            <div class="shelf-header">
+              <div>
+                <div class="shelf-kicker">${esc(exploreGenreFilter.toUpperCase())} • SEQUENTIAL DISCOVERY</div>
+                <h2 class="shelf-title sm">Discovered ${esc(exploreGenreFilter)} Tracks</h2>
+              </div>
+              <div class="explore-header-actions">
+                ${discTracks.length ? `<span class="explore-count-meta">${discTracks.length} related tracks · plays in sequence</span>` : ""}
+              </div>
+            </div>
+            ${isGenreLoading && !discTracks.length
+              ? `<div class="explore-empty-note">Curating related ${esc(exploreGenreFilter)} tracks and similar artists...</div>`
+              : discTracks.length
+                ? renderCarouselRow(
+                    discTracks.map((t, i) => {
+                      const { artist: displayArtist } = resolveTrackArtist(t.artist, t.title);
+                      return renderCard(
+                        { thumb: t.thumbnail_url, title: t.title, sub: `${esc(exploreGenreFilter)} • ${displayArtist}` },
+                        { active: curVid && t.video_id === curVid, attrs: `data-play-disc="${i}"` }
+                      );
+                    }).join(""),
+                    `Discovered ${exploreGenreFilter}`
+                  )
+                : `<div class="explore-empty-note">No related ${esc(exploreGenreFilter)} tracks loaded yet. Click Refresh Mix to pull more artists in this genre.</div>`}
+          </section>
+        `;
+      }
+      if (!discTracks.length) return "";
+      return `
         <section class="shelf">
           <div class="shelf-header">
             <div>
@@ -2053,10 +3384,10 @@
             </div>
           </div>
           ${renderCarouselRow(
-            h.discovered_for_you.map((t, i) => {
+            discTracks.map((t, i) => {
               const { artist: displayArtist } = resolveTrackArtist(t.artist, t.title);
               return renderCard(
-                { thumb: t.thumbnail_url, title: t.title, sub: `Song • ${displayArtist}` },
+                { thumb: t.thumbnail_url, title: t.title, sub: `${t.genre ? `${t.genre} • ` : "Song • "}${displayArtist}` },
                 { active: curVid && t.video_id === curVid, attrs: `data-play-disc="${i}"` }
               );
             }).join(""),
@@ -2064,23 +3395,71 @@
           )}
         </section>
       `;
+    };
+
+    if (isFiltered) {
+      html += renderDiscoveredSection();
     }
 
-    // Moved from Home: Mixed for You
-    html += renderDynShelf("GENRE MIXES", "Mixed for You", h.mixed_for_you, false);
+    if (!isFiltered || visibleArtists.length) {
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">SUBSCRIBED CHANNELS${isFiltered ? ` · ${esc(exploreGenreFilter.toUpperCase())}` : ""}</div>
+              <h2 class="shelf-title sm">Your YouTube Artists</h2>
+            </div>
+            <div class="explore-header-actions">
+              ${allArtists.length ? `<span class="explore-count-meta">Showing ${visibleArtists.length} of ${allArtists.length}</span>` : ""}
+              ${allArtists.length > 5 ? `<button class="more-btn" id="btn-exp-toggle-artists">${exploreShowAllArtists ? "Show top 5" : `Show all (${allArtists.length})`}</button>` : ""}
+            </div>
+          </div>
+          ${visibleArtists.length
+            ? `<div class="explore-spotlight-grid">${visibleArtists.map((a) => renderArtistSpotCard(a)).join("")}</div>`
+            : `<div class="explore-empty-note">Connect your account and click Refresh Feed to load your subscribed YouTube artists.</div>`}
+        </section>
+      `;
+    }
 
-    // Moved from Home: More from Current / Recent Artists
-    for (const grp of (h.recent_artist_shelves || [])) {
+    if (!isFiltered || visibleReleases.length) {
+      html += `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">POWERED BY LISTENBRAINZ${isFiltered ? ` · ${esc(exploreGenreFilter.toUpperCase())}` : ""}</div>
+              <h2 class="shelf-title sm">Fresh Releases</h2>
+            </div>
+            <div class="explore-header-actions">
+              ${allReleases.length ? `<span class="explore-count-meta">Showing ${visibleReleases.length} of ${allReleases.length}</span>` : ""}
+              ${allReleases.length > 5 ? `<button class="more-btn" id="btn-exp-toggle-releases">${exploreShowAllReleases ? "Show top 5" : `Show all (${allReleases.length})`}</button>` : ""}
+            </div>
+          </div>
+          ${visibleReleases.length
+            ? `<div class="explore-spotlight-grid">${visibleReleases.map((r) => renderReleaseSpotCard(r)).join("")}</div>`
+            : `<div class="explore-empty-note">Click Refresh Feed to load ListenBrainz Fresh Releases matched to your library.</div>`}
+        </section>
+      `;
+    }
+
+    if (!isFiltered) {
+      html += renderDiscoveredSection();
+    }
+
+    // Genre Mixes
+    html += renderDynShelf("GENRE MIXES", isFiltered ? `${exploreGenreFilter} Mixes` : "Mixed for You", filteredMixed, false);
+
+    // More from Current / Recent Artists
+    for (const grp of filteredRecentShelves) {
       html += renderDynShelf(grp.kicker, grp.heading, grp.items, grp.circular);
     }
 
-    // Moved from Home: Affiliated & Listener-Matched Artists
-    for (const grp of (h.similar_to_shelves || [])) {
+    // Affiliated & Listener-Matched Artists
+    for (const grp of filteredSimilarShelves) {
       html += renderDynShelf(grp.kicker, grp.heading, grp.items, true);
     }
 
-    // Moved from Home: Live Community Playlists for You
-    if (h.community_playlists_live && h.community_playlists_live.length) {
+    // Live Community Playlists for You
+    if (filteredCommunityLive.length) {
       html += `
         <section class="shelf">
           <div class="shelf-header">
@@ -2090,7 +3469,7 @@
             </div>
           </div>
           ${renderCarouselRow(
-            h.community_playlists_live.map((pl) => renderCard(
+            filteredCommunityLive.map((pl) => renderCard(
               { thumb: pl.thumbnail_url, title: pl.title, sub: `${pl.channel} • Seeded by ${pl.seed_label}` },
               { attrs: `data-open-pl="${esc(pl.id)}" data-open-pl-title="${esc(pl.title)}"` }
             )).join(""),
@@ -2100,14 +3479,16 @@
       `;
     }
 
-    // Moved from Home: Featured & Trending Community Playlists
-    html += renderDynShelf("CURATORS & LISTENER PICKS", "Featured & Trending Community Playlists", h.curated_and_community, false);
+    // Featured & Trending Community Playlists
+    html += renderDynShelf("CURATORS & LISTENER PICKS", "Featured & Trending Community Playlists", filteredCurated, false);
 
-    // Moved from Home: Rotation & Staples
-    html += renderDynShelf("ROTATION & STAPLES", "Daily Discover & All Time Essentials", h.daily_and_essentials, false);
+    // Rotation & Staples
+    html += renderDynShelf("ROTATION & STAPLES", "Daily Discover & All Time Essentials", filteredDaily, false);
 
-    // Moved from Home: Podcasts
-    html += renderDynShelf("SHOWS & EPISODES", "Podcasts", h.podcasts_shelf, false);
+    // Podcasts (only on All or Podcast filter)
+    if (showPodcasts) {
+      html += renderDynShelf("SHOWS & EPISODES", "Podcasts", h.podcasts_shelf, false);
+    }
 
     main.innerHTML = html;
 
@@ -2120,10 +3501,56 @@
       exploreShowAllReleases = !exploreShowAllReleases;
       renderExplore();
     });
+    main.querySelectorAll("[data-exp-genre]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const picked = btn.dataset.expGenre || "All";
+        if (picked === exploreGenreFilter) return;
+        exploreGenreFilter = picked;
+        exploreShowAllArtists = false;
+        exploreShowAllReleases = false;
+        renderExplore();
+        if (picked !== "All") {
+          loadExploreGenreTracks(picked, false);
+        }
+      });
+    });
+    $("btn-exp-clear-genre")?.addEventListener("click", () => {
+      exploreGenreFilter = "All";
+      renderExplore();
+    });
+    $("btn-exp-refresh-genre")?.addEventListener("click", () => {
+      if (isFiltered) loadExploreGenreTracks(exploreGenreFilter, true);
+    });
+    $("btn-exp-play-genre")?.addEventListener("click", () => {
+      if (!discTracks.length) return;
+      invoke("play_collection_tracks", {
+        tracks: discTracks,
+        startIdx: 0,
+        label: `${exploreGenreFilter} Discover`,
+        playlistId: null,
+        shuffle: false,
+        radioContext: exploreGenreFilter
+      });
+    });
     main.querySelectorAll("[data-play-disc]").forEach((el) => {
       el.addEventListener("click", () => {
-        const track = h.discovered_for_you[Number(el.dataset.playDisc)];
-        if (track) invoke("play_or_inject_track", { track });
+        const idx = Number(el.dataset.playDisc);
+        const track = discTracks[idx];
+        if (!track) return;
+        if (isFiltered) {
+          // Sequential genre-locked playback: plays related tracks in order and auto-fills strictly within this genre
+          invoke("play_collection_tracks", {
+            tracks: discTracks,
+            startIdx: idx,
+            label: `${exploreGenreFilter} Discover`,
+            playlistId: null,
+            shuffle: false,
+            radioContext: exploreGenreFilter
+          });
+        } else {
+          const ctx = track.genre || "";
+          invoke("play_or_inject_track", { track, contextQuery: ctx || null });
+        }
       });
     });
     main.querySelectorAll("[data-ch-id]").forEach((el) => {
@@ -2135,7 +3562,14 @@
       });
     });
     main.querySelectorAll("[data-q]").forEach((el) => {
-      el.addEventListener("click", () => invoke("search_and_play", { query: el.dataset.q, label: el.dataset.label }));
+      el.addEventListener("click", () => {
+        let q = el.dataset.q || "";
+        let lbl = el.dataset.label || q;
+        if (isFiltered && !q.toLowerCase().includes(genreKey)) {
+          q = `${q} ${exploreGenreFilter}`.trim();
+        }
+        invoke("search_and_play", { query: q, label: lbl });
+      });
     });
     main.querySelectorAll("[data-artist-info]").forEach((el) => {
       el.addEventListener("click", (e) => {
@@ -2167,13 +3601,14 @@
 
   function renderNowPlaying() {
     const main = $("main-view");
+    const spotifyMode = isSpotifyMode();
     const t = currentTrack();
     if (!t || (!t.video_id && !t.title)) {
-      const prefName = getPreferredUserName();
+      const prefName = spotifyMode ? (state.spotify_account || getPreferredUserName()) : getPreferredUserName();
       main.innerHTML = `
         <div class="shelf-header">
           <div>
-            <div class="shelf-kicker">FRESH SESSION</div>
+            <div class="shelf-kicker">${spotifyMode ? "SPOTIFY SESSION" : "FRESH SESSION"}</div>
             <h1 class="shelf-title">Now Playing</h1>
           </div>
         </div>
@@ -2182,13 +3617,18 @@
             <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
           </div>
           <h2 class="np-empty-title">${prefName ? `Nothing queued yet, ${esc(prefName)}` : "Nothing playing yet"}</h2>
-          <p class="np-empty-desc">FREQ starts every session clean without auto-loading old tracks. Search for a song or pick one from Home or your Library to start listening.</p>
+          <p class="np-empty-desc">${spotifyMode
+            ? "Import a playlist from a previous Spotify account or pick a track from your Spotify library to start listening."
+            : "FREQ starts every session clean without auto-loading old tracks. Search for a song or pick one from Home or your Library to start listening."}</p>
           <div class="np-empty-actions">
-            <button type="button" class="btn-primary" id="btn-np-empty-home">Browse Home</button>
-            <button type="button" class="btn-secondary" id="btn-np-empty-search">Search Music</button>
+            ${spotifyMode
+              ? `<button type="button" class="btn-spotify" id="btn-np-sp-import">Import Spotify Playlist</button>`
+              : `<button type="button" class="btn-primary" id="btn-np-empty-home">Browse Home</button>`}
+            <button type="button" class="btn-secondary" id="btn-np-empty-search">${spotifyMode ? "Search Spotify Library" : "Search Music"}</button>
           </div>
         </div>
       `;
+      $("btn-np-sp-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
       $("btn-np-empty-home")?.addEventListener("click", () => { activeTab = "home"; renderAll(); });
       $("btn-np-empty-search")?.addEventListener("click", () => {
         const inp = $("search-input");
@@ -2197,6 +3637,72 @@
       });
       return;
     }
+
+    // ISOLATED SPOTIFY NOW PLAYING — Zero YouTube comments or YouTube search calls
+    if (spotifyMode) {
+      const len = spQueue.length;
+      const upNext = [];
+      for (let i = 1; i < Math.min(len, 24); i++) {
+        const idx = (spIdx + i) % len;
+        upNext.push({ idx, t: spQueue[idx] });
+      }
+      const isLiked = (state.spotify_liked_tracks || []).some((x) => (x.id && x.id === t.id) || (x.title === t.title && x.artist === t.artist));
+      main.innerHTML = `
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker" style="color:#4ade80">SPOTIFY NOW PLAYING</div>
+            <h1 class="shelf-title">Now Playing</h1>
+          </div>
+          <button class="more-btn" id="btn-np-stage">Open Lyrics</button>
+        </div>
+        <div class="np-grid">
+          <div class="panel-box np-hero-card">
+            <div class="np-art-frame">
+              ${artHtml(t.thumbnail_url, t.title, false)}
+            </div>
+            <h2 class="np-track-title">${esc(t.title)}</h2>
+            <p class="np-track-sub">${esc(formatTrackSub(t))}</p>
+            <div class="np-actions-bar" role="group" aria-label="Spotify track actions">
+              <button class="np-mini-btn np-chip-btn ${isLiked ? "is-active" : ""}" id="np-sp-like" title="Like song in Spotify Library">
+                <span>${isLiked ? "♥ Liked" : "♡ Like"}</span>
+              </button>
+              <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
+                <span>More Info</span>
+              </button>
+            </div>
+          </div>
+          <div class="panel-box np-queue-card">
+            <div class="np-queue-header">
+              <h3>Up Next · ${esc(spQueueLabel || "Spotify Queue")}</h3>
+              <span class="sd-badge">${upNext.length} queued</span>
+            </div>
+            <div class="track-list np-queue-list">
+              ${upNext.length ? upNext.map(({ idx, t: item }) => `
+                <div class="track-row" data-sp-np-idx="${idx}">
+                  <div class="track-thumb">${artHtml(item.thumbnail_url, item.title, false)}</div>
+                  <div class="track-info">
+                    <div class="track-title">${esc(item.title)}</div>
+                    <div class="track-sub">${esc(item.artist)}</div>
+                  </div>
+                </div>
+              `).join("") : `<p style="color:var(--text-muted);font-size:13px">End of Spotify playlist queue.</p>`}
+            </div>
+          </div>
+        </div>
+      `;
+      $("btn-np-stage")?.addEventListener("click", () => openLyricsStage());
+      $("np-sp-like")?.addEventListener("click", () => spToggleLike(spCurrentTrack()));
+      $("np-artist-info")?.addEventListener("click", () => openArtistInfo(t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || ""));
+      main.querySelectorAll("[data-sp-np-idx]").forEach((row) => {
+        row.addEventListener("click", () => {
+          spIdx = Number(row.dataset.spNpIdx);
+          spScrobbledKey = "";
+          spLoadCurrentTrack(true);
+        });
+      });
+      return;
+    }
+
     const vid = t?.video_id || "";
     if (vid && state.signed_in && !commentsCache[vid]) {
       ensureCommentsLoaded(vid);
@@ -2606,11 +4112,15 @@
 
   function renderStats() {
     const main = $("main-view");
+    const spotifyMode = isSpotifyMode();
     const now = Math.floor(Date.now() / 1000);
     const windows = { day: 86400, week: 7 * 86400, month: 30 * 86400, all: 0 };
     const windowLabels = { day: "Last 24 Hours", week: "Last 7 Days", month: "Last 30 Days", all: "All Time" };
     const cutoff = windows[statsInterval] ? now - windows[statsInterval] : 0;
-    const filtered = (state.scrobbles || []).filter((s) => s.timestamp >= cutoff);
+    const filtered = (state.scrobbles || []).filter((s) => {
+      if (s.timestamp < cutoff) return false;
+      return spotifyMode ? s.platform === "Spotify" : s.platform !== "Spotify";
+    });
 
     const songMap = new Map();
     const artistMap = new Map();
@@ -2746,8 +4256,8 @@
     main.innerHTML = `
       <div class="shelf-header">
         <div>
-          <div class="shelf-kicker">LISTENING ANALYTICS</div>
-          <h1 class="shelf-title">Stats</h1>
+          <div class="shelf-kicker" ${spotifyMode ? 'style="color:#4ade80"' : ""}>${spotifyMode ? "SPOTIFY LISTENING ANALYTICS" : "LISTENING ANALYTICS"}</div>
+          <h1 class="shelf-title">${spotifyMode ? "Spotify Stats" : "Stats"}</h1>
         </div>
         <div class="chip-row">
           ${[["day","24h"],["week","7 Days"],["month","30 Days"],["all","All Time"]].map(([k, lbl]) =>
@@ -2905,7 +4415,7 @@
         <div class="panel-box">
           <div class="stats-card-head">
             <h3>Top Genres</h3>
-            <button type="button" id="btn-rescan-genres" class="stats-rescan-btn" title="Look up accurate subgenres for your listening history via MusicBrainz &amp; iTunes">Re-scan Genres</button>
+            ${spotifyMode ? "" : `<button type="button" id="btn-rescan-genres" class="stats-rescan-btn" title="Look up accurate subgenres for your listening history via MusicBrainz &amp; iTunes">Re-scan Genres</button>`}
           </div>
           <div class="track-list">
             ${topGenres.map(({ label: g, count: c }) => `
@@ -3000,19 +4510,36 @@
       arc.addEventListener("mouseenter", () => focusDonutSegment(arc.dataset.lhSeg, arc.dataset.lhLabel, arc.dataset.lhVal, arc.dataset.lhSub));
       arc.addEventListener("mouseleave", resetDonutFocus);
       arc.addEventListener("click", () => {
-        if (arc.dataset.lhGenre) openGenreView(arc.dataset.lhGenre, `${arc.dataset.lhGenre} music mix official audio`, "stats", "LISTENING HOURS", "genre");
+        if (!arc.dataset.lhGenre) return;
+        if (spotifyMode) openSpotifyGenreView(arc.dataset.lhGenre, "stats");
+        else openGenreView(arc.dataset.lhGenre, `${arc.dataset.lhGenre} music mix official audio`, "stats", "LISTENING HOURS", "genre");
       });
     });
     main.querySelectorAll("[data-lh-row]").forEach((row) => {
       row.addEventListener("mouseenter", () => focusDonutSegment(row.dataset.lhRow, row.dataset.lhLabel, row.dataset.lhVal, row.dataset.lhSub));
       row.addEventListener("mouseleave", resetDonutFocus);
       row.addEventListener("click", () => {
-        if (row.dataset.lhGenre) openGenreView(row.dataset.lhGenre, `${row.dataset.lhGenre} music mix official audio`, "stats", "LISTENING HOURS", "genre");
+        if (!row.dataset.lhGenre) return;
+        if (spotifyMode) openSpotifyGenreView(row.dataset.lhGenre, "stats");
+        else openGenreView(row.dataset.lhGenre, `${row.dataset.lhGenre} music mix official audio`, "stats", "LISTENING HOURS", "genre");
       });
     });
 
     main.querySelectorAll("[data-q]").forEach((el) => {
-      el.addEventListener("click", () => invoke("search_and_play", { query: el.dataset.q, label: el.dataset.label }));
+      el.addEventListener("click", () => {
+        if (spotifyMode) {
+          const label = el.dataset.label || "";
+          const parts = label.split(" — ");
+          const artistQ = (parts[0] || "").toLowerCase();
+          const titleQ = (parts[1] || "").toLowerCase();
+          const all = spAllLibraryTracks();
+          const match = all.find((t) => t.title.toLowerCase() === titleQ && (!artistQ || t.artist.toLowerCase() === artistQ));
+          if (match) spPlayQueue([match], 0, match.title, null, false);
+          else showToast("Import the Spotify playlist containing this song to play it here.", false);
+          return;
+        }
+        invoke("search_and_play", { query: el.dataset.q, label: el.dataset.label });
+      });
     });
     main.querySelectorAll("[data-stats-artist]").forEach((el) => {
       el.addEventListener("click", () => openArtistInfo(el.dataset.statsArtist, { tab: "stats", reopenStage: false }));
@@ -3020,7 +4547,9 @@
     main.querySelectorAll("[data-stats-genre]").forEach((el) => {
       el.addEventListener("click", () => {
         const g = el.dataset.statsGenre;
-        if (g) openGenreView(g, `${g} music mix official audio`, "stats", "TOP GENRES", "genre");
+        if (!g) return;
+        if (spotifyMode) openSpotifyGenreView(g, "stats");
+        else openGenreView(g, `${g} music mix official audio`, "stats", "TOP GENRES", "genre");
       });
     });
     $("btn-rescan-genres")?.addEventListener("click", async () => {
@@ -3115,6 +4644,47 @@
 
           <div class="settings-divider"></div>
 
+          <div class="settings-sublabel" id="settings-weather-section">
+            <span>Regional Weather (Live Themes)</span>
+            <span class="settings-subnote">Privacy-first · Off by default · No IP or exact location lookup</span>
+          </div>
+          <div class="settings-weather-row">
+            <select id="settings-weather-region" class="imp-input settings-weather-select" aria-label="Regional Weather">
+              ${[
+                ["", "Off (No weather lookup)"],
+                ["us_northeast", "US Northeast"],
+                ["us_southeast", "US Southeast"],
+                ["us_midwest", "US Midwest"],
+                ["us_south", "US South Central"],
+                ["us_mountain", "US Mountain West"],
+                ["us_southwest", "US Southwest"],
+                ["us_pacific_nw", "US Pacific Northwest"],
+                ["us_west_coast", "US West Coast"],
+                ["us_alaska", "Alaska"],
+                ["us_hawaii", "Hawaii & Pacific"],
+                ["ca_east", "Canada — East"],
+                ["ca_west", "Canada — West"],
+                ["caribbean", "Caribbean"],
+                ["uk_ireland", "UK & Ireland"],
+                ["eu_west", "Western Europe"],
+                ["eu_central", "Central Europe"],
+                ["eu_north", "Northern Europe"],
+                ["eu_south", "Southern Europe"],
+                ["asia_east", "East Asia"],
+                ["asia_se", "Southeast Asia"],
+                ["au_nz", "Australia & New Zealand"],
+                ["south_america", "South America"],
+              ].map(([val, label]) =>
+                `<option value="${val}" ${(state.weather_region || "") === val ? "selected" : ""}>${esc(label)}</option>`
+              ).join("")}
+            </select>
+            <span class="settings-weather-hint">
+              Applies to <strong>Island Life</strong> &amp; <strong>Winter Snow</strong>. Uses broad regional forecasts from Open-Meteo only when you select a region.
+            </span>
+          </div>
+
+          <div class="settings-divider"></div>
+
           <div class="settings-sublabel">
             <span>Universal App Font</span>
             <span class="settings-subnote">Hover any font to preview · Click to apply everywhere</span>
@@ -3198,6 +4768,35 @@
               </div>
             </div>
 
+            ${isSpotifyMode() ? `
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Spotify Session</h3>
+                <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
+              </div>
+              <p class="settings-desc">
+                ${state.spotify_signed_in
+                  ? `Signed in as ${esc(state.spotify_account || "Spotify Account")}. Spotify mode runs completely separate from YouTube Music.`
+                  : "Sign in with your regular Spotify email and 2FA code. Your credentials never pass through FREQ."}
+              </p>
+              <div class="settings-actions">
+                <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
+              </div>
+            </div>
+
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Import Spotify Playlists</h3>
+              </div>
+              <p class="settings-desc">
+                Bring playlists from a previous Spotify account into your isolated Spotify space using a public Spotify playlist URL or CSV export.
+              </p>
+              <div class="settings-actions">
+                <button id="settings-sp-import-url" class="btn-spotify">Spotify Playlist URL</button>
+                <button id="settings-sp-import-csv" class="btn-secondary">Import Spotify CSV</button>
+              </div>
+            </div>
+            ` : `
             <div class="panel-box">
               <div class="settings-section-head">
                 <h3>YouTube Music Library &amp; Account</h3>
@@ -3218,8 +4817,8 @@
               </div>
               <p class="settings-desc">
                 ${state.spotify_signed_in
-                  ? `Signed in as ${esc(state.spotify_account || "Spotify Account")}. Selecting Spotify automatically defaults FREQ to the Spotify skin.`
-                  : "Sign in using your standard Spotify email and 2FA verification code — no developer code needed. Defaults FREQ to the Spotify skin."}
+                  ? `Signed in as ${esc(state.spotify_account || "Spotify Account")}. Spotify mode runs in its own isolated view with the Spotify skin.`
+                  : "Sign in using your standard Spotify email and 2FA code. Opens an isolated Spotify space in the Spotify skin."}
               </p>
               <div class="settings-actions">
                 <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
@@ -3254,6 +4853,7 @@
                 </div>
               ` : ""}
             </div>
+            `}
           </div>
 
           <div class="settings-col">
@@ -3312,6 +4912,15 @@
         recordRetroThemeVisit(chosen, true);
         invoke("update_settings", { patch: { theme_mode: chosen } });
       });
+    });
+
+    // Wire Privacy-First Regional Weather selector
+    $("settings-weather-region")?.addEventListener("change", (e) => {
+      const sel = e.target;
+      const val = String(sel.value || "");
+      const label = sel.options?.[sel.selectedIndex]?.text || "";
+      invoke("update_settings", { patch: { weather_region: val } });
+      showToast(val ? `Regional weather set to ${label}.` : "Regional weather turned off.", false);
     });
 
     // Wire Universal 25-Font Live Previewer
@@ -3408,6 +5017,8 @@
     });
     $("settings-open-account")?.addEventListener("click", () => openAccountModal());
     $("settings-open-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
+    $("settings-sp-import-url")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+    $("settings-sp-import-csv")?.addEventListener("click", () => openSpotifyPlaylistImportModal("csv"));
     $("settings-sync-spotify")?.addEventListener("click", () => invoke("sync_spotify_library").catch((e) => showToast(String(e), true)));
     $("settings-import-csv")?.addEventListener("click", () => openPlaylistImportModal("Csv"));
     $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
@@ -3447,6 +5058,7 @@
     renderLyricsStage();
     renderTransport();
     window.FreqWinterSnow?.rescan?.();
+    window.FreqIslandLife?.rescan?.();
     if (invoke) {
       invoke("record_ui_milestone", { kind: "lyrics_stage" }).catch(() => {});
     }
@@ -3458,6 +5070,7 @@
     $("lyrics-stage").classList.add("hidden");
     renderTransport();
     window.FreqWinterSnow?.rescan?.();
+    window.FreqIslandLife?.rescan?.();
   }
 
   function renderLyricsStage() {
@@ -3507,11 +5120,13 @@
     }
 
     // HUD Previous / Center / Next
-    const len = state.tracks.length;
-    const prevIdx = state.current_idx === 0 ? len - 1 : state.current_idx - 1;
-    const nextIdx = (state.current_idx + 1) % len;
-    const pt = state.tracks[prevIdx];
-    const nt = state.tracks[nextIdx];
+    const queueSrc = isSpotifyMode() ? spQueue : state.tracks;
+    const activeIdx = isSpotifyMode() ? spIdx : state.current_idx;
+    const len = queueSrc.length;
+    const prevIdx = len > 0 ? (activeIdx === 0 ? len - 1 : activeIdx - 1) : 0;
+    const nextIdx = len > 0 ? (activeIdx + 1) % len : 0;
+    const pt = len > 1 ? queueSrc[prevIdx] : null;
+    const nt = len > 1 ? queueSrc[nextIdx] : null;
 
     $("stage-prev-card").innerHTML = pt ? `
       <div class="qp-art" style="width:38px;height:38px">${artHtml(pt.thumbnail_url, pt.title, false)}</div>
@@ -3520,9 +5135,7 @@
         <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(pt.title)}</div>
       </div>
     ` : "";
-    $("stage-prev-card").onclick = () => invoke("prev_track");
-
-
+    $("stage-prev-card").onclick = () => isSpotifyMode() ? spPrev() : invoke("prev_track");
 
     $("stage-next-card").innerHTML = nt ? `
       <div style="min-width:0;text-align:right">
@@ -3531,13 +5144,14 @@
       </div>
       <div class="qp-art" style="width:38px;height:38px">${artHtml(nt.thumbnail_url, nt.title, false)}</div>
     ` : "";
-    $("stage-next-card").onclick = () => invoke("next_track");
+    $("stage-next-card").onclick = () => isSpotifyMode() ? spNext() : invoke("next_track");
 
     renderStageDrawers();
   }
 
   function getInterpolatedPosSec() {
     if (!state) return 0;
+    if (isSpotifyMode()) return Math.max(0, spPos + lyricSyncOffsetSec);
     let pos = Number(state.position_sec) || 0;
     if (state.is_playing && lastTickPerfMs > 0) {
       const elapsed = Math.min(2.0, Math.max(0, (performance.now() - lastTickPerfMs) / 1000));
@@ -4270,8 +5884,9 @@
     const spSignedIn = !!state?.spotify_signed_in;
     const spConsentChecked = !!(opts.consented ?? state?.spotify_consent_accepted);
 
+    card.style.maxWidth = "480px";
     card.innerHTML = `
-      <div class="sp-modal-head">
+      <div class="sp-modal-head" style="margin-bottom:18px">
         <div class="sp-modal-logo" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
             <path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/>
@@ -4281,75 +5896,79 @@
         </div>
         <div style="flex:1;min-width:0">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <h2 style="font-size:18px;margin:0">Sign in to Spotify</h2>
+            <h2 style="font-size:19px;margin:0">Sign in to Spotify</h2>
             <span class="platform-badge ${spSignedIn ? "live" : "dev"}">${spSignedIn ? "Connected" : "In Development"}</span>
           </div>
-          <p style="font-size:12px;color:var(--text-muted);margin:2px 0 0">Standard Spotify email &amp; 2FA sign-in — no developer code required.</p>
+          <p style="font-size:12.5px;color:var(--text-muted);margin:5px 0 0">Use your normal Spotify email and 2FA code.</p>
         </div>
       </div>
 
       ${spSignedIn ? `
-        <div class="modal-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <strong>Connected Spotify Session</strong>
-            <span style="color:var(--green);font-weight:600;font-size:12px">Active · Spotify Skin</span>
+        <div class="modal-section" style="padding:18px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+            <strong>Connected Session</strong>
+            <span style="color:var(--green);font-weight:600;font-size:12px">Spotify Skin Active</span>
           </div>
-          <div class="sp-acct-grid">
+
+          <div class="sp-acct-grid" style="margin-bottom:16px">
             <div class="sp-acct-tile">
-              <div class="sp-acct-k">Spotify Account</div>
+              <div class="sp-acct-k">Account</div>
               <div class="sp-acct-v">${esc(state.spotify_account || "Spotify Account")}</div>
             </div>
             <div class="sp-acct-tile">
-              <div class="sp-acct-k">Default Skin</div>
-              <div class="sp-acct-v">Spotify (Dark Emerald)</div>
+              <div class="sp-acct-k">Imported Playlists</div>
+              <div class="sp-acct-v">${(state.spotify_playlists || []).length}</div>
             </div>
           </div>
-          <p style="font-size:12px;color:var(--text-muted);margin:0 0 12px;line-height:1.45">
-            Your Spotify session is stored strictly locally on this PC. FREQ automatically applies the <strong>Spotify</strong> skin whenever you use the Spotify section.
+
+          <p style="font-size:13px;color:var(--text-muted);margin:0 0 18px;line-height:1.65">
+            Your Spotify space stays separate from YouTube Music, and your session remains strictly on this device.
           </p>
+
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <button type="button" id="sp-continue-app" class="btn-spotify">Open FREQ (Spotify Skin)</button>
-            <button type="button" id="sp-reopen-login" class="btn-secondary">Switch Account</button>
-            <button type="button" id="sp-signout" class="btn-secondary">Sign Out of Spotify</button>
+            <button type="button" id="sp-continue-app" class="btn-spotify">Open Spotify View</button>
+            <button type="button" id="sp-switch-yt" class="btn-secondary">Switch to YouTube Music</button>
+            <button type="button" id="sp-signout" class="btn-secondary">Sign Out</button>
           </div>
         </div>
       ` : `
-        <div class="modal-section">
-          <strong style="display:block;margin-bottom:6px">How Standard Spotify Sign-In Works</strong>
-          <ol class="sp-steps" style="margin-bottom:12px">
-            <li>Click <strong>Sign in with Spotify</strong> to open Spotify's official login window.</li>
-            <li>Enter your normal <strong>Spotify email address</strong> and confirm the <strong>6-digit 2FA code</strong> Spotify emails you.</li>
-            <li>Once confirmed, FREQ closes the sign-in window automatically and opens your library in the <strong>Spotify skin</strong>.</li>
-          </ol>
+        <div class="modal-section" style="padding:18px">
+          <p style="font-size:13px;color:var(--text);margin:0 0 14px;line-height:1.65">
+            You will sign in directly on Spotify's official login page using your email and 2FA code.
+          </p>
 
-          <div class="sp-dev-banner" style="margin-bottom:12px">
-            <strong>Privacy First:</strong> You authenticate directly on Spotify's official page (<code>accounts.spotify.com</code>). FREQ <strong>never</strong> asks for, sees, or stores your Spotify email, password, or 2FA code. Session cookies stay strictly local inside FREQ's private WebView2 profile on this PC and can be cleared anytime by signing out.
+          <p style="font-size:13px;color:var(--text-muted);margin:0 0 18px;line-height:1.65">
+            FREQ opens an isolated Spotify view with the Spotify skin — nothing is pulled from YouTube Music.
+          </p>
+
+          <div class="sp-dev-banner" style="margin-bottom:18px;padding:12px 14px;line-height:1.65">
+            <strong>Zero data collection.</strong> FREQ never sees, takes, or stores your email, password, or 2FA code.
           </div>
 
-          <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:14px;cursor:pointer;line-height:1.45">
-            <input type="checkbox" id="sp-session-consent" style="margin-top:2px" ${spConsentChecked ? "checked" : ""} />
-            <span><strong>Privacy Consent (Required):</strong> I consent to signing in on Spotify's official login page inside FREQ's local session window and allowing FREQ to read my Spotify display name locally to personalize the Spotify view.</span>
+          <label style="display:flex;align-items:flex-start;gap:10px;font-size:12.5px;color:var(--text);margin-bottom:20px;cursor:pointer;line-height:1.6">
+            <input type="checkbox" id="sp-session-consent" style="margin-top:3px" ${spConsentChecked ? "checked" : ""} />
+            <span><strong>Privacy Acknowledgement (Required):</strong> I understand that FREQ does not collect or store my Spotify login information, and my session stays strictly on this PC.</span>
           </label>
 
           ${waitingForLogin ? `
-            <div style="padding:10px 12px;border-radius:10px;border:1px solid rgba(29,185,84,0.35);background:rgba(29,185,84,0.08);margin-bottom:12px;font-size:12px;line-height:1.45">
-              <strong style="color:#4ade80">Waiting for Spotify sign-in...</strong><br/>
-              <span style="color:var(--text-muted)">Complete your email + 2FA confirmation in the Spotify window. FREQ will switch automatically once signed in, or click below if you already finished.</span>
+            <div style="padding:12px 14px;border-radius:10px;border:1px solid rgba(29,185,84,0.35);background:rgba(29,185,84,0.08);margin-bottom:16px;font-size:12.5px;line-height:1.6">
+              <strong style="color:#4ade80;display:block;margin-bottom:4px">Waiting for Spotify sign-in...</strong>
+              <span style="color:var(--text-muted)">Finish entering your email and 2FA code in the Spotify window.</span>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-              <button type="button" id="sp-finish-manual" class="btn-spotify">I've Finished Signing In — Enter FREQ</button>
-              <button type="button" id="sp-open-login" class="btn-secondary">Re-open Login Window</button>
+              <button type="button" id="sp-finish-manual" class="btn-spotify">I've Signed In — Continue</button>
+              <button type="button" id="sp-open-login" class="btn-secondary">Re-open Window</button>
             </div>
           ` : `
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
               <button type="button" id="sp-open-login" class="btn-spotify" ${spConsentChecked ? "" : "disabled"}>Sign in with Spotify</button>
-              ${fromLauncher ? `<button type="button" id="sp-enter-anyway" class="btn-secondary">Preview Spotify Skin Now</button>` : ""}
+              ${fromLauncher ? `<button type="button" id="sp-enter-anyway" class="btn-secondary">Enter Without Signing In</button>` : ""}
             </div>
           `}
         </div>
       `}
 
-      <div style="display:flex;justify-content:flex-end;margin-top:14px">
+      <div style="display:flex;justify-content:flex-end;margin-top:16px">
         <button type="button" id="sp-modal-close" class="btn-secondary">Close</button>
       </div>
     `;
@@ -4365,7 +5984,7 @@
     const launchLoginWindow = async () => {
       const consented = spSignedIn || !!$("sp-session-consent")?.checked;
       if (!consented) {
-        showToast("Please accept the Privacy Consent checkbox first.", true);
+        showToast("Please check the Privacy Acknowledgement first.", true);
         return;
       }
       try {
@@ -4377,7 +5996,6 @@
     };
 
     $("sp-open-login")?.addEventListener("click", launchLoginWindow);
-    $("sp-reopen-login")?.addEventListener("click", launchLoginWindow);
 
     $("sp-finish-manual")?.addEventListener("click", async () => {
       try {
@@ -4387,15 +6005,28 @@
       }
     });
 
+    $("sp-switch-yt")?.addEventListener("click", async () => {
+      spStopPlayback();
+      await invoke("set_active_platform", { platform: "YouTubeMusic" }).catch(() => {});
+      card.style.maxWidth = "";
+      $("modal-backdrop").classList.add("hidden");
+      activeTab = "home";
+      renderAll();
+    });
+
     $("sp-signout")?.addEventListener("click", async () => {
+      spStopPlayback();
       await invoke("sign_out_spotify").catch((e) => showToast(String(e), true));
       setTimeout(() => openSpotifyModal({ fromLauncher }), 180);
     });
 
     const enterFreqSpotify = () => {
       invoke("set_active_platform", { platform: "Spotify" }).catch(() => {});
+      card.style.maxWidth = "";
       $("modal-backdrop").classList.add("hidden");
       closeLauncher();
+      activeTab = "home";
+      renderAll();
     };
     $("sp-continue-app")?.addEventListener("click", enterFreqSpotify);
     $("sp-enter-anyway")?.addEventListener("click", enterFreqSpotify);
@@ -4403,6 +6034,7 @@
       if (waitingForLogin) {
         invoke("close_spotify_login").catch(() => {});
       }
+      card.style.maxWidth = "";
       $("modal-backdrop").classList.add("hidden");
     });
   }
@@ -4868,7 +6500,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.45")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.53")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -5020,7 +6652,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.45",
+            version: state.version || "0.4.53",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "WinterSnow",
@@ -5053,7 +6685,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.45"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.53"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -5131,16 +6763,26 @@
     if (stageOpen) renderLyricsStage();
     if (launcherOpen) renderLauncher();
     window.FreqWinterSnow?.rescan();
+    window.FreqIslandLife?.rescan();
   }
 
   async function init() {
     // Wire static controls
-    $("btn-hamburger").onclick = () => $("sidebar").classList.toggle("collapsed");
+    $("btn-hamburger").onclick = () => {
+      $("sidebar").classList.toggle("collapsed");
+      requestAnimationFrame(() => window.FreqIslandLife?.rescan());
+      setTimeout(() => window.FreqIslandLife?.rescan(), 240);
+    };
     $("btn-brand-home").onclick = () => { activeTab = "home"; renderAll(); };
     $("btn-refresh").onclick = async () => {
       $("btn-refresh").classList.add("spinning");
-      await invoke("bootstrap_profile");
-      setTimeout(() => $("btn-refresh").classList.remove("spinning"), 900);
+      if (isSpotifyMode()) {
+        renderAll();
+        showToast("Spotify library is up to date.", false);
+      } else {
+        await invoke("bootstrap_profile");
+      }
+      setTimeout(() => $("btn-refresh").classList.remove("spinning"), 700);
     };
     $("btn-account").onclick = () => {
       if (state?.active_platform === "Spotify") {
@@ -5277,6 +6919,69 @@
         hideSearchDropdown();
         return;
       }
+      // ISOLATED SPOTIFY SEARCH — Searches ONLY imported Spotify playlists & tracks (ZERO YouTube calls!)
+      if (isSpotifyMode()) {
+        const low = q.toLowerCase();
+        const dd = $("search-dropdown");
+        const matchedPlaylists = (state?.spotify_playlists || []).filter((pl) =>
+          String(pl.title || "").toLowerCase().includes(low)
+        );
+        const matchedTracks = spAllLibraryTracks().filter((t) =>
+          String(t.title || "").toLowerCase().includes(low) ||
+          String(t.artist || "").toLowerCase().includes(low) ||
+          String(t.album || "").toLowerCase().includes(low)
+        ).slice(0, 14);
+
+        if (!matchedPlaylists.length && !matchedTracks.length) {
+          dd.innerHTML = `<div class="sd-empty">No matching songs in your Spotify library yet. Import a Spotify playlist to add tracks.</div>`;
+          dd.classList.remove("hidden");
+          return;
+        }
+        let spHtml = "";
+        if (matchedPlaylists.length) {
+          spHtml += `<div class="sd-section-label">Your Spotify Playlists</div>`;
+          spHtml += matchedPlaylists.map((pl) => `
+            <button type="button" class="sd-row" data-sd-sp-pl="${esc(pl.id)}">
+              <div class="sd-thumb">${artHtml(pl.cover_url || pl.tracks?.[0]?.thumbnail_url || "", pl.title, false)}</div>
+              <div class="sd-meta">
+                <div class="sd-title">${esc(pl.title)}</div>
+                <div class="sd-sub">Spotify Playlist • ${(pl.tracks || []).length} tracks</div>
+              </div>
+              <span class="sd-badge">Spotify</span>
+            </button>
+          `).join("");
+        }
+        if (matchedTracks.length) {
+          spHtml += `<div class="sd-section-label">Tracks in Your Spotify Library</div>`;
+          spHtml += matchedTracks.map((t, i) => `
+            <button type="button" class="sd-row" data-sd-sp-track="${i}">
+              <div class="sd-thumb">${artHtml(t.thumbnail_url, t.title, false)}</div>
+              <div class="sd-meta">
+                <div class="sd-title">${esc(t.title)}</div>
+                <div class="sd-sub">${esc(t.artist)}${t.album ? ` • ${esc(t.album)}` : ""}</div>
+              </div>
+              ${t.duration_sec > 0 ? `<span class="sd-badge">${fmtTime(t.duration_sec)}</span>` : ""}
+            </button>
+          `).join("");
+        }
+        dd.innerHTML = spHtml;
+        dd.classList.remove("hidden");
+        dd.querySelectorAll("[data-sd-sp-pl]").forEach((btn) => {
+          btn.onclick = () => {
+            hideSearchDropdown();
+            openSpotifyPlaylistView(btn.dataset.sdSpPl, activeTab === "collection" ? "library" : activeTab);
+          };
+        });
+        dd.querySelectorAll("[data-sd-sp-track]").forEach((btn) => {
+          btn.onclick = () => {
+            const idx = Number(btn.dataset.sdSpTrack);
+            hideSearchDropdown();
+            spPlayQueue(matchedTracks, idx, `Spotify Search: ${q}`, null, false);
+          };
+        });
+        return;
+      }
+
       if (!state?.signed_in) {
         showToast("Sign in to YouTube Music to search.", true);
         return;
@@ -5318,13 +7023,40 @@
       btn.onclick = () => { activeTab = btn.dataset.tab; renderAll(); };
     });
 
-    $("btn-prev").onclick = () => { if (!currentTrack()) return; invoke("prev_track"); };
-    $("btn-play").onclick = () => { if (!currentTrack()) return; invoke("toggle_play_pause"); };
-    $("btn-next").onclick = () => { if (!currentTrack()) return; invoke("next_track"); };
-    $("btn-dislike").onclick = () => { if (!currentTrack()) return; invoke("rate_current_track", { rating: "dislike" }); invoke("next_track"); };
-    $("btn-like").onclick = () => { if (!currentTrack()) return; openPlaylistModal(); };
-    $("btn-shuffle").onclick = () => invoke("toggle_shuffle");
-    $("btn-repeat").onclick = () => invoke("toggle_repeat");
+    $("btn-prev").onclick = () => {
+      if (!currentTrack()) return;
+      if (isSpotifyMode()) spPrev();
+      else invoke("prev_track");
+    };
+    $("btn-play").onclick = () => {
+      if (!currentTrack()) return;
+      if (isSpotifyMode()) spTogglePlay();
+      else invoke("toggle_play_pause");
+    };
+    $("btn-next").onclick = () => {
+      if (!currentTrack()) return;
+      if (isSpotifyMode()) spNext();
+      else invoke("next_track");
+    };
+    $("btn-dislike").onclick = () => {
+      if (!currentTrack()) return;
+      if (isSpotifyMode()) { spNext(); return; }
+      invoke("rate_current_track", { rating: "dislike" });
+      invoke("next_track");
+    };
+    $("btn-like").onclick = () => {
+      if (!currentTrack()) return;
+      if (isSpotifyMode()) { spToggleLike(spCurrentTrack()); return; }
+      openPlaylistModal();
+    };
+    $("btn-shuffle").onclick = () => {
+      if (isSpotifyMode()) { spShuffle = !spShuffle; renderTransport(); return; }
+      invoke("toggle_shuffle");
+    };
+    $("btn-repeat").onclick = () => {
+      if (isSpotifyMode()) { spRepeatOne = !spRepeatOne; renderTransport(); return; }
+      invoke("toggle_repeat");
+    };
     $("btn-lyrics-stage").onclick = () => {
       if (stageOpen) {
         activeTab = "home";
@@ -5346,6 +7078,7 @@
       if (pendingVolVal === null) return;
       const v = pendingVolVal;
       pendingVolVal = null;
+      spSyncVolume(v);
       invoke("set_volume", { volume: v, persist: false });
     };
     const commitFinalVolume = () => {
@@ -5357,6 +7090,7 @@
       pendingVolVal = null;
       const val = Number(volSlider.value);
       if (state) state.volume = val;
+      spSyncVolume(val);
       invoke("set_volume", { volume: val, persist: true });
     };
     volSlider.addEventListener("pointerdown", () => { isDraggingVolume = true; });
@@ -5365,6 +7099,7 @@
     volSlider.oninput = (e) => {
       const val = Number(e.target.value);
       if (state) state.volume = val;
+      spSyncVolume(val);
       const pctEl = $("vol-pct");
       if (pctEl) pctEl.textContent = `${Math.round(val * 100)}%`;
       pendingVolVal = val;
@@ -5378,6 +7113,10 @@
       if (!t) return;
       const rect = $("scrub-bar").getBoundingClientRect();
       const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      if (isSpotifyMode()) {
+        spSeek(ratio * Math.max(1, spDur || t.duration_sec));
+        return;
+      }
       invoke("seek_to", { sec: ratio * Math.max(1, t.duration_sec) });
     };
 
@@ -5538,8 +7277,14 @@
     function runAppCommand(cmd) {
       closeAllMenus();
       switch (cmd) {
-        case "new-playlist": openCreatePlaylistModal(); break;
-        case "new-folder": openCreateFolderModal(); break;
+        case "new-playlist":
+          if (isSpotifyMode()) openSpotifyPlaylistImportModal("url");
+          else openCreatePlaylistModal();
+          break;
+        case "new-folder":
+          if (isSpotifyMode()) openSpotifyPlaylistImportModal("csv");
+          else openCreateFolderModal();
+          break;
         case "preferences":
           if (stageOpen) closeLyricsStage();
           activeTab = "settings";
@@ -5558,16 +7303,16 @@
           inp?.select();
           break;
         }
-        case "pb-play-pause": if (currentTrack()) invoke?.("dispatch_media_key", { action: "play_pause" }); break;
-        case "pb-prev": if (currentTrack()) invoke?.("dispatch_media_key", { action: "prev" }); break;
-        case "pb-next": if (currentTrack()) invoke?.("dispatch_media_key", { action: "next" }); break;
-        case "pb-seek-fwd": if (currentTrack()) invoke?.("seek_relative", { deltaSec: 10 }); break;
-        case "pb-seek-back": if (currentTrack()) invoke?.("seek_relative", { deltaSec: -10 }); break;
+        case "pb-play-pause": if (currentTrack()) { if (isSpotifyMode()) spTogglePlay(); else invoke?.("dispatch_media_key", { action: "play_pause" }); } break;
+        case "pb-prev": if (currentTrack()) { if (isSpotifyMode()) spPrev(); else invoke?.("dispatch_media_key", { action: "prev" }); } break;
+        case "pb-next": if (currentTrack()) { if (isSpotifyMode()) spNext(); else invoke?.("dispatch_media_key", { action: "next" }); } break;
+        case "pb-seek-fwd": if (currentTrack()) { if (isSpotifyMode()) spSeek(spPos + 10); else invoke?.("seek_relative", { deltaSec: 10 }); } break;
+        case "pb-seek-back": if (currentTrack()) { if (isSpotifyMode()) spSeek(spPos - 10); else invoke?.("seek_relative", { deltaSec: -10 }); } break;
         case "pb-vol-up": invoke?.("adjust_volume", { delta: 0.05 }); break;
         case "pb-vol-down": invoke?.("adjust_volume", { delta: -0.05 }); break;
         case "pb-mute": invoke?.("dispatch_media_key", { action: "mute" }); break;
-        case "pb-shuffle": invoke?.("toggle_shuffle"); break;
-        case "pb-repeat": invoke?.("toggle_repeat"); break;
+        case "pb-shuffle": if (isSpotifyMode()) { spShuffle = !spShuffle; renderTransport(); } else invoke?.("toggle_shuffle"); break;
+        case "pb-repeat": if (isSpotifyMode()) { spRepeatOne = !spRepeatOne; renderTransport(); } else invoke?.("toggle_repeat"); break;
         case "help-shortcuts": openHelpSection("shortcuts"); break;
         case "help-account": openHelpSection("account"); break;
         case "help-troubleshoot": openHelpSection("troubleshoot"); break;
@@ -5731,7 +7476,7 @@
         return;
       }
 
-      if (e.code === "Space") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "play_pause" }); }
+      if (e.code === "Space") { e.preventDefault(); if (currentTrack()) { if (isSpotifyMode()) spTogglePlay(); else invoke?.("dispatch_media_key", { action: "play_pause" }); } }
       else if (k === "m" && !ctrl && !e.altKey) { e.preventDefault(); invoke?.("dispatch_media_key", { action: "mute" }); }
       else if (e.key === "/") { e.preventDefault(); $("search-input")?.focus(); }
       else if (e.key === "Escape") {
@@ -5749,6 +7494,21 @@
       if (invoke) {
         invoke("record_ui_milestone", { kind: "cabin_visit" }).catch(() => {});
       }
+    });
+
+    // Jump directly to Regional Weather selector in Settings when user clicks the top-bar sky readout
+    window.addEventListener("freq-open-weather-settings", () => {
+      if (stageOpen) closeLyricsStage();
+      activeTab = "settings";
+      renderTopAndSidebar();
+      renderMain();
+      requestAnimationFrame(() => {
+        const sel = $("settings-weather-region");
+        if (sel) {
+          sel.scrollIntoView({ behavior: "smooth", block: "center" });
+          sel.focus({ preventScroll: true });
+        }
+      });
     });
 
     // Tauri events
@@ -5819,6 +7579,11 @@
       // Show Platform Launcher on startup unless user chose "Remember my choice"
       if (!state.remember_platform && !launcherResolved) {
         openLauncher();
+      } else if (isSpotifyMode()) {
+        // Isolated Spotify startup — NEVER call YouTube bootstrap_profile or Google OAuth modal!
+        if (!state.spotify_signed_in) {
+          openSpotifyModal({ fromLauncher: false });
+        }
       } else if (state.signed_in) {
         invoke("bootstrap_profile");
         if (!state.taste_onboarding_done && (!state.scrobbles || state.scrobbles.length === 0) && (!state.taste_seeds || state.taste_seeds.length === 0)) {

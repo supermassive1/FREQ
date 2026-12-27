@@ -20,7 +20,9 @@ use api::{
     resolve_track_genres, search_music_ranked, ArtistInfo, SearchDropdownResult,
     TrackCommentsResponse, fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists,
     now_unix_secs, open_folder_in_file_manager, open_mailto_url, rate_youtube_video,
-    resolve_track_artist, resolve_video_id_recursive, fetch_local_weather,
+    resolve_track_artist, resolve_video_id_recursive, fetch_local_weather, resolve_weather_region,
+    curated_peers_for_family, filter_tracks_for_genre_coherence, genre_family_for_label,
+    search_tracks_zero_quota, track_coherence_score,
     fetch_vibe_radio_tracks, fetch_vibe_radio_tracks_with_peers, run_oauth_loopback_flow,
     fetch_spotify_profile_and_counts, refresh_spotify_access_token, run_spotify_oauth_pkce_flow,
     SPOTIFY_LOOPBACK_REDIRECT_URI,
@@ -38,8 +40,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 use storage::{
     CachedArtistGraph, PendingPlaylistBatch, PendingPlaylistTrack, PlaylistFolder,
-    CachedCommunityPlaylist, FreqProfileStore, ScrobbleEntry, StageEffect, ThemeMode, TrackItem,
-    UiSkin,
+    CachedCommunityPlaylist, FreqProfileStore, ScrobbleEntry, SpotifyImportedPlaylist,
+    SpotifyTrackItem, StageEffect, ThemeMode, TrackItem, UiSkin,
 };
 use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType};
 
@@ -218,6 +220,8 @@ pub struct AppSnapshot {
     pub spotify_client_id: String,
     pub spotify_playlists_count: usize,
     pub spotify_saved_tracks_count: usize,
+    pub spotify_playlists: Vec<SpotifyImportedPlaylist>,
+    pub spotify_liked_tracks: Vec<SpotifyTrackItem>,
     pub spotify_redirect_uri: String,
     pub onboarding_dismissed: bool,
     pub status: String,
@@ -240,6 +244,7 @@ pub struct AppSnapshot {
     pub lyric_glow: bool,
     pub lyric_font_size: f32,
     pub ui_font: String,
+    pub weather_region: String,
     pub show_stage_playback_bar: bool,
     pub show_stage_queue_history: bool,
     pub debug_logging: bool,
@@ -271,6 +276,7 @@ pub struct SettingsPatch {
     pub lyric_glow: Option<bool>,
     pub lyric_font_size: Option<f32>,
     pub ui_font: Option<String>,
+    pub weather_region: Option<String>,
     pub display_name: Option<String>,
     pub show_stage_playback_bar: Option<bool>,
     pub show_stage_queue_history: Option<bool>,
@@ -313,7 +319,7 @@ struct BackendState {
     radio_fetching: bool,
     update_info: Option<updater::UpdateInfo>,
     search_cache: HashMap<String, (u64, SearchDropdownResult)>,
-    weather_cache: Option<(u64, LocalWeather)>,
+    weather_cache: Option<(String, u64, LocalWeather)>,
     graph_fetching_artists: HashSet<String>,
     last_media_action: HashMap<String, Instant>,
 }
@@ -1402,8 +1408,10 @@ impl BackendState {
             spotify_email: self.store.spotify_auth.connected_email.clone(),
             spotify_email_consented: self.store.spotify_auth.email_scope_consented,
             spotify_client_id: self.store.spotify_auth.client_id.clone(),
-            spotify_playlists_count: self.store.spotify_auth.playlists_count,
-            spotify_saved_tracks_count: self.store.spotify_auth.saved_tracks_count,
+            spotify_playlists_count: self.store.spotify_playlists.len().max(self.store.spotify_auth.playlists_count),
+            spotify_saved_tracks_count: self.store.spotify_liked_tracks.len().max(self.store.spotify_auth.saved_tracks_count),
+            spotify_playlists: self.store.spotify_playlists.clone(),
+            spotify_liked_tracks: self.store.spotify_liked_tracks.clone(),
             spotify_redirect_uri: SPOTIFY_LOOPBACK_REDIRECT_URI.to_string(),
             onboarding_dismissed: self.store.onboarding_dismissed,
             status: self.status.clone(),
@@ -1426,6 +1434,7 @@ impl BackendState {
             lyric_glow: self.store.lyric_glow,
             lyric_font_size: self.store.lyric_font_size,
             ui_font: self.store.ui_font.clone(),
+            weather_region: self.store.weather_region.clone(),
             show_stage_playback_bar: self.store.show_stage_playback_bar,
             show_stage_queue_history: self.store.show_stage_queue_history,
             debug_logging: self.store.debug_logging,
@@ -2148,6 +2157,7 @@ fn set_active_platform(
     };
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let switching = guard.active_platform != target;
         if target == Platform::Spotify {
             if guard.store.theme_mode != ThemeMode::Spotify {
                 guard.store.last_youtube_theme = Some(guard.store.theme_mode);
@@ -2158,9 +2168,146 @@ fn set_active_platform(
                 guard.store.theme_mode = prev_theme;
             }
         }
+        if switching {
+            guard.player.pause();
+            guard.is_playing = false;
+            guard.position_sec = 0.0;
+            guard.tracks.clear();
+            guard.selected_playlist_id = None;
+        }
         guard.active_platform = target;
         guard.store.default_platform = Some(target);
         let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+    Ok(())
+}
+
+#[tauri::command]
+async fn import_spotify_playlist_from_url(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    url: String,
+) -> Result<SpotifyImportedPlaylist, String> {
+    let clean_url = url.trim().to_string();
+    if clean_url.is_empty() {
+        return Err("Paste a Spotify playlist URL first.".to_string());
+    }
+    let pl = tauri::async_runtime::spawn_blocking(move || {
+        importer::fetch_spotify_playlist_native(&clean_url)
+    })
+    .await
+    .map_err(|e| format!("Spotify import task failed: {e}"))??;
+
+    let pl_out = pl.clone();
+    let title = pl.title.clone();
+    let count = pl.tracks.len();
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.spotify_playlists.retain(|p| p.id != pl.id);
+        guard.store.spotify_playlists.insert(0, pl);
+        let _ = guard.store.save();
+        guard.status = format!("Imported Spotify playlist \"{title}\" ({count} tracks).");
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(&app, format!("Imported \"{title}\" ({count} tracks)"), false);
+    Ok(pl_out)
+}
+
+#[tauri::command]
+fn import_spotify_playlist_from_csv(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    title: String,
+    raw_text: String,
+) -> Result<SpotifyImportedPlaylist, String> {
+    let pl = importer::parse_spotify_csv_native(&title, &raw_text)?;
+    let pl_out = pl.clone();
+    let pl_title = pl.title.clone();
+    let count = pl.tracks.len();
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.spotify_playlists.insert(0, pl);
+        let _ = guard.store.save();
+        guard.status = format!("Imported Spotify playlist \"{pl_title}\" ({count} tracks).");
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(&app, format!("Imported \"{pl_title}\" ({count} tracks)"), false);
+    Ok(pl_out)
+}
+
+#[tauri::command]
+fn delete_spotify_playlist(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playlist_id: String,
+) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.spotify_playlists.retain(|p| p.id != playlist_id);
+        let _ = guard.store.save();
+        guard.status = "Removed imported Spotify playlist.".to_string();
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(&app, "Playlist removed".to_string(), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_spotify_like(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    track: SpotifyTrackItem,
+) -> Result<bool, String> {
+    let added;
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if let Some(pos) = guard
+            .store
+            .spotify_liked_tracks
+            .iter()
+            .position(|t| t.id == track.id || (t.title.eq_ignore_ascii_case(&track.title) && t.artist.eq_ignore_ascii_case(&track.artist)))
+        {
+            guard.store.spotify_liked_tracks.remove(pos);
+            added = false;
+        } else {
+            guard.store.spotify_liked_tracks.insert(0, track);
+            added = true;
+        }
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(
+        &app,
+        if added { "Saved to Spotify Liked Songs".to_string() } else { "Removed from Liked Songs".to_string() },
+        false,
+    );
+    Ok(added)
+}
+
+#[tauri::command]
+fn record_spotify_play(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    track: SpotifyTrackItem,
+) -> Result<(), String> {
+    let genres = if !track.genre.trim().is_empty() {
+        vec![track.genre.clone()]
+    } else {
+        infer_genres_from_metadata(&track.artist, &track.title, &track.album)
+    };
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let _ = guard.store.record_play(
+            Platform::Spotify,
+            track.title.clone(),
+            track.artist.clone(),
+            track.album.clone(),
+            genres,
+            track.id.clone(),
+            track.thumbnail_url.clone(),
+            track.duration_sec,
+        );
     }
     emit_snapshot(&app, &state);
     Ok(())
@@ -2310,7 +2457,13 @@ fn trigger_artist_graph_fetch(app: AppHandle, state: SharedState) {
 }
 
 fn spawn_vibe_radio_fill(app: AppHandle, state: SharedState, seed_artist: String, seed_title: String, mood_context: String) {
-    let (exclude_ids, peer_artists): (HashSet<String>, Vec<String>) = {
+    let (exclude_ids, peer_artists, effective_mood, cached_genre_tracks, suppressed_set): (
+        HashSet<String>,
+        Vec<String>,
+        String,
+        Vec<TrackItem>,
+        HashSet<String>,
+    ) = {
         let mut guard = match state.lock() {
             Ok(g) => g,
             Err(_) => return,
@@ -2319,52 +2472,191 @@ fn spawn_vibe_radio_fill(app: AppHandle, state: SharedState, seed_artist: String
             return;
         }
         guard.radio_fetching = true;
-        let ids = guard
+
+        let mut ids: HashSet<String> = guard
             .tracks
             .iter()
             .map(|t| t.video_id.trim().to_string())
             .filter(|v| !v.is_empty())
             .collect();
-        let peers = guard
+        for d in &guard.store.disliked_video_ids {
+            let trimmed = d.trim();
+            if !trimmed.is_empty() {
+                ids.insert(trimmed.to_string());
+            }
+        }
+        let suppressed: HashSet<String> = guard
+            .store
+            .suppressed_artists
+            .iter()
+            .map(|a| clean_artist_name(a).to_lowercase())
+            .filter(|a| !a.is_empty())
+            .collect();
+
+        // Resolve the active genre lock (explicit mood_context wins; otherwise infer from seed artist graph or metadata)
+        let resolved_mood = if !mood_context.trim().is_empty() {
+            mood_context.trim().to_string()
+        } else {
+            let seed_key = clean_artist_name(&seed_artist).to_lowercase();
+            guard
+                .store
+                .artist_graphs
+                .get(&seed_key)
+                .and_then(|g| g.genres.iter().find(|x| !x.trim().is_empty()).cloned())
+                .or_else(|| {
+                    infer_genres_from_metadata(&seed_artist, &seed_title, "")
+                        .into_iter()
+                        .next()
+                })
+                .unwrap_or_default()
+        };
+        let target_family = genre_family_for_label(&resolved_mood).unwrap_or("");
+        let allow_podcast = target_family == "podcast";
+
+        // Filter peer artists so cross-genre collaborators never leak into a locked genre discovery radio
+        let mut peers: Vec<String> = guard
             .graph_peers_for(&seed_artist)
             .into_iter()
-            .take(6)
             .map(|(name, _)| name)
+            .filter(|peer| {
+                let pkey = clean_artist_name(peer).to_lowercase();
+                if suppressed.contains(&pkey) {
+                    return false;
+                }
+                if target_family.is_empty() {
+                    return true;
+                }
+                if let Some(pg) = guard.store.artist_graphs.get(&pkey) {
+                    let fams: Vec<&str> = pg
+                        .genres
+                        .iter()
+                        .filter_map(|g| genre_family_for_label(g))
+                        .collect();
+                    if !fams.is_empty() {
+                        return fams.contains(&target_family);
+                    }
+                }
+                let inferred_fams: Vec<&str> = infer_genres_from_metadata(peer, "", "")
+                    .into_iter()
+                    .filter_map(|g| genre_family_for_label(&g))
+                    .collect();
+                inferred_fams.is_empty() || inferred_fams.contains(&target_family)
+            })
+            .take(6)
             .collect();
-        (ids, peers)
+
+        // Supplement with curated genre peers if the artist graph has few peers in this genre
+        if !target_family.is_empty() && peers.len() < 4 {
+            let curated = curated_peers_for_family(target_family);
+            if !curated.is_empty() {
+                let offset = (now_unix_secs() as usize / 60) % curated.len();
+                for step in 0..curated.len() {
+                    if peers.len() >= 6 {
+                        break;
+                    }
+                    let cand = curated[(offset + step) % curated.len()];
+                    if !cand.eq_ignore_ascii_case(&seed_artist)
+                        && !peers.iter().any(|p| p.eq_ignore_ascii_case(cand))
+                        && !suppressed.contains(&cand.to_lowercase())
+                    {
+                        peers.push(cand.to_string());
+                    }
+                }
+            }
+        }
+
+        // Gather already-verified local buffet/graph tracks strictly matching target_family
+        let mut local_matches: Vec<TrackItem> = Vec::new();
+        if !target_family.is_empty() {
+            let mut local_seen = ids.clone();
+            for dt in &guard.discovered_tracks {
+                let vid = dt.video_id.trim().to_string();
+                if vid.len() != 11 || !local_seen.insert(vid) {
+                    continue;
+                }
+                let akey = clean_artist_name(&dt.artist).to_lowercase();
+                if suppressed.contains(&akey) {
+                    continue;
+                }
+                let known_g = guard.store.artist_graphs.get(&akey).map(|g| g.genres.as_slice());
+                if let Some(score) = track_coherence_score(dt, target_family, known_g, allow_podcast) {
+                    if score >= 100 {
+                        let mut c = dt.clone();
+                        if c.genre.trim().is_empty() {
+                            c.genre = resolved_mood.clone();
+                        }
+                        local_matches.push(c);
+                        if local_matches.len() >= 4 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        (ids, peers, resolved_mood, local_matches, suppressed)
     };
 
     let _ = thread::Builder::new()
         .name("vibe-radio-fill".to_string())
         .spawn(move || {
-            let radio_tracks = if !peer_artists.is_empty() {
-                fetch_vibe_radio_tracks_with_peers(
-                    &seed_artist,
-                    &seed_title,
-                    &mood_context,
-                    &peer_artists,
-                    &exclude_ids,
-                    14,
-                )
-            } else {
-                fetch_vibe_radio_tracks(
-                    &seed_artist,
-                    &seed_title,
-                    &mood_context,
-                    &exclude_ids,
-                    14,
-                )
-            };
+            let mut combined: Vec<TrackItem> = cached_genre_tracks;
+            let mut exclude_after_local = exclude_ids;
+            for tr in &combined {
+                exclude_after_local.insert(tr.video_id.trim().to_string());
+            }
+
+            let need = 14usize.saturating_sub(combined.len());
+            if need > 0 {
+                let fetched = if !peer_artists.is_empty() {
+                    fetch_vibe_radio_tracks_with_peers(
+                        &seed_artist,
+                        &seed_title,
+                        &effective_mood,
+                        &peer_artists,
+                        &exclude_after_local,
+                        need,
+                    )
+                } else {
+                    fetch_vibe_radio_tracks(
+                        &seed_artist,
+                        &seed_title,
+                        &effective_mood,
+                        &exclude_after_local,
+                        need,
+                    )
+                };
+                combined.extend(fetched);
+            }
+
             let mut appended = 0usize;
             if let Ok(mut guard) = state.lock() {
                 guard.radio_fetching = false;
-                if guard.radio_mode && !radio_tracks.is_empty() {
+                if guard.radio_mode && !combined.is_empty() {
+                    let locked_ctx = if !guard.radio_mood_context.trim().is_empty() {
+                        guard.radio_mood_context.clone()
+                    } else {
+                        effective_mood.clone()
+                    };
+                    let filtered = filter_tracks_for_genre_coherence(
+                        combined,
+                        &locked_ctx,
+                        Some(&guard.store.artist_graphs),
+                        2,
+                    );
                     let mut existing: HashSet<String> = guard
                         .tracks
                         .iter()
                         .map(|t| t.video_id.trim().to_string())
                         .collect();
-                    for tr in radio_tracks {
+                    for d in &guard.store.disliked_video_ids {
+                        existing.insert(d.trim().to_string());
+                    }
+                    for tr in filtered {
+                        let akey = clean_artist_name(&tr.artist).to_lowercase();
+                        if suppressed_set.contains(&akey) {
+                            continue;
+                        }
                         if existing.insert(tr.video_id.trim().to_string()) {
                             guard.tracks.push(tr);
                             appended += 1;
@@ -2385,7 +2677,7 @@ fn play_or_inject_track(
     track: TrackItem,
     context_query: Option<String>,
 ) -> Result<(), String> {
-    let mood_ctx = context_query.unwrap_or_default().trim().to_string();
+    let raw_mood_ctx = context_query.unwrap_or_default().trim().to_string();
     let seed_artist = clean_artist_name(&track.artist);
     let seed_title = track.title.trim().to_string();
 
@@ -2396,8 +2688,30 @@ fn play_or_inject_track(
         return Ok(());
     }
 
+    let mood_ctx = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        if !raw_mood_ctx.is_empty() {
+            raw_mood_ctx
+        } else if genre_family_for_label(&track.genre).is_some() {
+            track.genre.trim().to_string()
+        } else {
+            let akey = seed_artist.to_lowercase();
+            guard
+                .store
+                .artist_graphs
+                .get(&akey)
+                .and_then(|g| g.genres.iter().find(|x| genre_family_for_label(x).is_some()).cloned())
+                .or_else(|| {
+                    infer_genres_from_metadata(&seed_artist, &seed_title, "")
+                        .into_iter()
+                        .next()
+                })
+                .unwrap_or_default()
+        }
+    };
+
     let radio_label = if !mood_ctx.is_empty() {
-        format!("Vibe Radio • {mood_ctx}")
+        format!("Discover Radio • {mood_ctx}")
     } else if !seed_artist.is_empty() && !seed_artist.eq_ignore_ascii_case("YouTube Music") {
         format!("Vibe Radio • {seed_artist}")
     } else {
@@ -3292,10 +3606,14 @@ fn toggle_repeat(app: AppHandle, state: State<'_, SharedState>) -> Result<(), St
 
 #[tauri::command]
 fn search_and_play(app: AppHandle, state: State<'_, SharedState>, query: String, label: String) -> Result<(), String> {
-    let (mut auth, signed_in) = {
+    let (mut auth, signed_in, graphs_snapshot) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         guard.status = format!("Finding playable stream for '{label}'...");
-        (guard.store.yt_auth.clone(), guard.is_signed_in())
+        (
+            guard.store.yt_auth.clone(),
+            guard.is_signed_in(),
+            guard.store.artist_graphs.clone(),
+        )
     };
     if !signed_in {
         emit_toast(&app, "Connect your Google account first to stream from YouTube Music.".to_string(), true);
@@ -3304,12 +3622,46 @@ fn search_and_play(app: AppHandle, state: State<'_, SharedState>, query: String,
     emit_snapshot(&app, &state);
     let shared = state.inner().clone();
     thread::spawn(move || {
+        let locked_context = if genre_family_for_label(&label).is_some() {
+            label.trim().to_string()
+        } else if genre_family_for_label(&query).is_some() {
+            query.trim().to_string()
+        } else {
+            infer_genres_from_metadata(&label, &query, "")
+                .into_iter()
+                .next()
+                .unwrap_or_default()
+        };
+        let is_podcast = genre_family_for_label(&locked_context) == Some("podcast");
+
         let res = ensure_valid_access_token(&mut auth)
             .and_then(|token| fetch_suggested_music(&token, &query));
         match res {
-            Ok(tracks) => {
+            Ok(raw_tracks) => {
+                let coherent = if !locked_context.is_empty() && !is_podcast {
+                    let f = filter_tracks_for_genre_coherence(
+                        raw_tracks.clone(),
+                        &locked_context,
+                        Some(&graphs_snapshot),
+                        2,
+                    );
+                    if f.is_empty() { raw_tracks } else { f }
+                } else {
+                    raw_tracks
+                };
                 if let Ok(mut guard) = shared.lock() {
-                    guard.tracks = tracks;
+                    guard.selected_playlist_id = None;
+                    guard.tracks = coherent;
+                    guard.radio_fetching = false;
+                    if is_podcast {
+                        guard.radio_mode = false;
+                        guard.radio_seed_label.clear();
+                        guard.radio_mood_context.clear();
+                    } else {
+                        guard.radio_mode = true;
+                        guard.radio_seed_label = format!("Discover Radio • {label}");
+                        guard.radio_mood_context = locked_context;
+                    }
                     guard.status = format!("Loaded '{label}'");
                 }
                 select_track_internal(app, shared, 0);
@@ -3647,6 +3999,20 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
                 trimmed.chars().take(64).collect()
             };
         }
+        if let Some(v) = patch.weather_region {
+            let trimmed = v.trim().to_lowercase();
+            let next_region = if trimmed.is_empty() || trimmed == "off" {
+                String::new()
+            } else if resolve_weather_region(&trimmed).is_some() {
+                trimmed
+            } else {
+                String::new()
+            };
+            if guard.store.weather_region != next_region {
+                guard.store.weather_region = next_region;
+                guard.weather_cache = None;
+            }
+        }
         if let Some(v) = patch.display_name {
             guard.store.display_name = v.trim().chars().take(40).collect();
         }
@@ -3780,16 +4146,22 @@ fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result<Searc
 #[tauri::command]
 fn get_local_weather(state: State<'_, SharedState>) -> Result<LocalWeather, String> {
     let now = now_unix_secs();
-    if let Ok(guard) = state.lock() {
-        if let Some((ts, ref wx)) = guard.weather_cache {
-            if now.saturating_sub(ts) < 1800 {
+    let region = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        let r = guard.store.weather_region.trim().to_string();
+        if r.is_empty() {
+            return Err("Regional weather is turned off in Settings.".to_string());
+        }
+        if let Some((ref cached_region, ts, ref wx)) = guard.weather_cache {
+            if cached_region == &r && now.saturating_sub(ts) < 1800 {
                 return Ok(wx.clone());
             }
         }
-    }
-    let wx = fetch_local_weather()?;
+        r
+    };
+    let wx = fetch_local_weather(&region)?;
     if let Ok(mut guard) = state.lock() {
-        guard.weather_cache = Some((now, wx.clone()));
+        guard.weather_cache = Some((region, now, wx.clone()));
     }
     Ok(wx)
 }
@@ -4325,6 +4697,11 @@ fn main() {
             sync_spotify_library,
             sign_out_spotify,
             set_active_platform,
+            import_spotify_playlist_from_url,
+            import_spotify_playlist_from_csv,
+            delete_spotify_playlist,
+            toggle_spotify_like,
+            record_spotify_play,
             open_session_login,
             close_session_login,
             select_track,
@@ -4475,18 +4852,124 @@ async fn browse_playlist_tracks(
 async fn browse_genre_tracks(
     state: State<'_, SharedState>,
     query: String,
+    genre_label: Option<String>,
 ) -> Result<Vec<TrackItem>, String> {
-    let mut auth = {
+    let (mut auth, graphs_snapshot, cached_disc, disliked_ids, suppressed_artists) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
-        guard.store.yt_auth.clone()
+        (
+            guard.store.yt_auth.clone(),
+            guard.store.artist_graphs.clone(),
+            guard.discovered_tracks.clone(),
+            guard
+                .store
+                .disliked_video_ids
+                .iter()
+                .map(|s| s.trim().to_string())
+                .collect::<HashSet<String>>(),
+            guard
+                .store
+                .suppressed_artists
+                .iter()
+                .map(|s| clean_artist_name(s).to_lowercase())
+                .collect::<HashSet<String>>(),
+        )
     };
     let q = query.trim().to_string();
-    if q.is_empty() {
+    let label_clean = genre_label.unwrap_or_default().trim().to_string();
+    if q.is_empty() && label_clean.is_empty() {
         return Err("Missing genre query.".to_string());
     }
+    let lock_label = if !label_clean.is_empty() {
+        label_clean.clone()
+    } else {
+        q.clone()
+    };
     tauri::async_runtime::spawn_blocking(move || {
+        let target_family = genre_family_for_label(&lock_label).unwrap_or("");
+        let allow_podcast = target_family == "podcast";
+        let mut pool: Vec<TrackItem> = Vec::new();
+
+        // 1. Pull already-verified same-genre tracks from cached artist scene graphs & buffet cache
+        if !target_family.is_empty() {
+            for graph in graphs_snapshot.values() {
+                let g_match = graph
+                    .genres
+                    .iter()
+                    .any(|g| genre_family_for_label(g) == Some(target_family));
+                if !g_match {
+                    continue;
+                }
+                for gt in &graph.youtube_verified_tracks {
+                    let mut c = gt.clone();
+                    if c.genre.trim().is_empty() {
+                        c.genre = lock_label.clone();
+                    }
+                    pool.push(c);
+                }
+            }
+            for dt in cached_disc {
+                let akey = clean_artist_name(&dt.artist).to_lowercase();
+                let known_g = graphs_snapshot.get(&akey).map(|g| g.genres.as_slice());
+                if let Some(score) = track_coherence_score(&dt, target_family, known_g, allow_podcast) {
+                    if score >= 100 {
+                        let mut c = dt;
+                        if c.genre.trim().is_empty() {
+                            c.genre = lock_label.clone();
+                        }
+                        pool.push(c);
+                    }
+                }
+            }
+        }
+
+        // 2. Pull genre-anchored curated peer tracks so the buffet is rich and strictly cohesive
+        if !target_family.is_empty() {
+            let curated = curated_peers_for_family(target_family);
+            if !curated.is_empty() {
+                let offset = (now_unix_secs() as usize / 180) % curated.len();
+                for step in 0..curated.len().min(5) {
+                    let peer = curated[(offset + step) % curated.len()];
+                    let found = search_tracks_zero_quota(&format!("{peer} official audio"), 3);
+                    for mut tr in found {
+                        if tr.genre.trim().is_empty() {
+                            tr.genre = lock_label.clone();
+                        }
+                        tr.album = format!("Discover • {lock_label}");
+                        pool.push(tr);
+                    }
+                }
+            }
+        }
+
+        // 3. Supplement with query-based suggested music search
         let token = ensure_valid_access_token(&mut auth).unwrap_or_default();
-        fetch_suggested_music(&token, &q)
+        if let Ok(extra) = fetch_suggested_music(&token, &q) {
+            pool.extend(extra);
+        }
+
+        // 4. Strictly filter out disliked tracks, suppressed artists, and ANY conflicting genre family
+        let cleaned_pool: Vec<TrackItem> = pool
+            .into_iter()
+            .filter(|t| {
+                let vid = t.video_id.trim();
+                if disliked_ids.contains(vid) {
+                    return false;
+                }
+                let akey = clean_artist_name(&t.artist).to_lowercase();
+                !suppressed_artists.contains(&akey)
+            })
+            .collect();
+
+        let filtered = filter_tracks_for_genre_coherence(
+            cleaned_pool,
+            &lock_label,
+            Some(&graphs_snapshot),
+            2,
+        );
+        if filtered.is_empty() {
+            return Err(format!("No related tracks found for '{lock_label}'."));
+        }
+        Ok(filtered.into_iter().take(20).collect())
     })
     .await
     .map_err(|e| format!("Could not load genre mix: {e}"))?
@@ -4501,17 +4984,28 @@ fn play_collection_tracks(
     label: String,
     playlist_id: Option<String>,
     shuffle: Option<bool>,
+    radio_context: Option<String>,
 ) -> Result<(), String> {
     if tracks.is_empty() {
         return Err("No playable tracks in this collection.".to_string());
     }
     let idx = start_idx.min(tracks.len().saturating_sub(1));
+    let clean_pl = playlist_id.filter(|s| !s.trim().is_empty());
+    let clean_radio_ctx = radio_context.unwrap_or_default().trim().to_string();
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         guard.tracks = tracks;
-        guard.selected_playlist_id = playlist_id.filter(|s| !s.trim().is_empty());
-        guard.radio_mode = false;
-        guard.radio_seed_label.clear();
+        guard.selected_playlist_id = clean_pl.clone();
+        guard.radio_fetching = false;
+        if clean_pl.is_none() && !clean_radio_ctx.is_empty() {
+            guard.radio_mode = true;
+            guard.radio_seed_label = format!("Discover Radio • {label}");
+            guard.radio_mood_context = clean_radio_ctx;
+        } else {
+            guard.radio_mode = false;
+            guard.radio_seed_label.clear();
+            guard.radio_mood_context.clear();
+        }
         if let Some(sh) = shuffle {
             guard.shuffle = sh;
         }

@@ -95,8 +95,10 @@
   let moonProgress = 0.16; // Starts gently rising on the left-upper sky
   let lastMoonX = 0.2;
 
+  let weatherRegion = "";
   let weather = null;
   let weatherFetchedAt = 0;
+  let readoutBound = false;
   let lastHudKey = "";
 
   let lastFrameTs = 0;
@@ -152,17 +154,65 @@
     </svg>`;
   }
 
+  function onReadoutClick() {
+    if (!active) return;
+    window.dispatchEvent(new CustomEvent("freq-open-weather-settings"));
+  }
+
+  function syncWeatherRegion(regionCode) {
+    const next = String(regionCode || "").trim();
+    if (next === weatherRegion) return;
+    weatherRegion = next;
+    weather = null;
+    weatherFetchedAt = 0;
+    lastHudKey = "";
+    if (active) {
+      if (weatherRegion) refreshWeather();
+      syncTopBarReadout(true);
+    }
+  }
+
   function syncTopBarReadout(visible) {
     const wrap = document.getElementById("winter-sky-readout");
     if (!wrap) return;
     if (!visible) {
-      wrap.classList.add("hidden");
+      if (readoutBound) {
+        wrap.removeEventListener("click", onReadoutClick);
+        readoutBound = false;
+      }
+      wrap.classList.remove("weather-clickable");
+      if (document.body.dataset.theme !== "IslandLife") {
+        wrap.removeAttribute("title");
+        wrap.classList.add("hidden");
+      }
       lastHudKey = "";
       return;
     }
+    if (!readoutBound) {
+      wrap.addEventListener("click", onReadoutClick);
+      readoutBound = true;
+    }
+    wrap.classList.add("weather-clickable");
+
     const { phase, name } = getMoonPhaseInfo(new Date());
-    const primary = weather ? `${weather.temp_f}°F · ${weather.condition}` : name;
-    const secondary = weather ? name : "Winter Sky";
+    let primary = name;
+    let secondary = "Winter Sky · Set Region";
+    if (weatherRegion) {
+      if (weather && typeof weather.temp_f === "number") {
+        primary = `${weather.temp_f}°F · ${weather.condition}`;
+        secondary = weather.city ? `${weather.city} · ${name}` : name;
+      } else {
+        primary = "Loading weather...";
+        secondary = name;
+      }
+    }
+    wrap.setAttribute(
+      "title",
+      weatherRegion
+        ? `Regional weather (${weather?.city || weatherRegion}) — click to change or turn off in Settings`
+        : "Optional regional weather is off — click to choose a region in Settings"
+    );
+
     const key = `${primary}|${secondary}|${Math.round(phase * 100)}`;
     wrap.classList.remove("hidden");
     if (key === lastHudKey) return;
@@ -4818,16 +4868,20 @@
   }
 
   async function refreshWeather() {
+    if (!weatherRegion) return;
     const now = Date.now();
-    if (now - weatherFetchedAt < 20 * 60 * 1000) return;
+    if (weather && now - weatherFetchedAt < 20 * 60 * 1000) return;
     weatherFetchedAt = now;
     const inv = window.__TAURI__?.core?.invoke;
     if (!inv) return;
+    const targetRegion = weatherRegion;
     try {
       const wx = await inv("get_local_weather");
+      if (targetRegion !== weatherRegion) return;
       if (wx && typeof wx.temp_f === "number") {
         weather = wx;
         if (active) {
+          lastHudKey = "";
           syncTopBarReadout(true);
           if (weather.is_snowing && flakes.length < Math.round(BASE_FLAKES * 1.25)) {
             initFlakes();
@@ -5057,7 +5111,7 @@
     scanLedges();
     if (!flakes.length) initFlakes();
     syncTopBarReadout(true);
-    refreshWeather();
+    if (weatherRegion) refreshWeather();
     lastFrameTs = 0;
     rafId = requestAnimationFrame(tick);
   }
@@ -5229,5 +5283,5 @@
     true
   );
 
-  window.FreqWinterSnow = { syncTheme, start, stop, rescan, disruptCarousel };
+  window.FreqWinterSnow = { syncTheme, syncWeatherRegion, start, stop, rescan, disruptCarousel };
 })();
