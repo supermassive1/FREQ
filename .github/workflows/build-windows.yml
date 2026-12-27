@@ -36,7 +36,7 @@ jobs:
           workspaces: |
             src-tauri -> target
             installer -> target
-          shared-key: "freq-windows-fast-v1"
+          shared-key: "freq-windows-fast-v2"
           cache-on-failure: true
 
       - name: Build FREQ release binary (freq.exe)
