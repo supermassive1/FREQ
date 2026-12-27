@@ -535,6 +535,18 @@ pub fn run_oauth_loopback_flow(
     read_only: bool,
     include_email: bool,
 ) -> Result<(String, String, u64, String, String, String), String> {
+    let client_id = client_id
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string();
+    let client_secret = client_secret
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string();
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Local callback server error: {e}"))?;
     let port = server.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| "Unable to read local callback port".to_string())?;
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
@@ -733,8 +745,15 @@ pub fn ensure_valid_access_token(auth: &mut YouTubeAuthState) -> Result<String, 
         return Ok(auth.access_token.clone());
     }
 
-    let trimmed_cid = auth.client_id.trim().to_string();
-    let mut active_csec = auth.client_secret.trim().to_string();
+    let clean_cred = |s: &str| -> String {
+        s.trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .trim()
+            .to_string()
+    };
+    let trimmed_cid = clean_cred(&auth.client_id);
+    let mut active_csec = clean_cred(&auth.client_secret);
     let default_cid = crate::storage::default_yt_client_id();
     let default_csec = crate::storage::default_yt_client_secret();
 
@@ -787,20 +806,45 @@ pub fn ensure_valid_access_token(auth: &mut YouTubeAuthState) -> Result<String, 
                         tok
                     }
                     Err(_) => {
+                        auth.access_token.clear();
+                        auth.refresh_token.clear();
+                        auth.expires_at_unix = 0;
+                        if !default_cid.is_empty() && !default_csec.is_empty() {
+                            auth.client_id = default_cid;
+                            auth.client_secret = default_csec;
+                        }
                         return Err(
-                            "Google OAuth client secret mismatch (401 invalid_client). Sign out and sign back in — if this continues, check that FREQ_YT_CLIENT_ID and FREQ_YT_CLIENT_SECRET match your active Google Cloud Desktop OAuth client."
+                            "Google OAuth credentials changed (401 invalid_client). Your old session was reset — open Connect Account to sign in again."
                                 .to_string(),
                         );
                     }
                 }
             } else if lower.contains("invalid_client") {
-                return Err(
-                    "Google OAuth client secret mismatch (401 invalid_client). Sign out and sign back in — if this continues, check that FREQ_YT_CLIENT_ID and FREQ_YT_CLIENT_SECRET match your active Google Cloud Desktop OAuth client."
-                        .to_string(),
-                );
+                // Self-heal: clear the stale/revoked session so FREQ doesn't repeat 401 on every launch.
+                auth.access_token.clear();
+                auth.refresh_token.clear();
+                auth.expires_at_unix = 0;
+                if !default_cid.is_empty() && !default_csec.is_empty() {
+                    auth.client_id = default_cid;
+                    auth.client_secret = default_csec;
+                    return Err(
+                        "Google OAuth session reset (401 invalid_client). Open Connect Account to sign in again."
+                            .to_string(),
+                    );
+                } else {
+                    auth.client_id.clear();
+                    auth.client_secret.clear();
+                    return Err(
+                        "Saved OAuth credentials were revoked (401 invalid_client) and cleared. Add your Google Desktop OAuth Client ID & Secret in Connect Account (or GitHub Actions Secrets)."
+                            .to_string(),
+                    );
+                }
             } else if lower.contains("invalid_grant") {
+                auth.access_token.clear();
+                auth.refresh_token.clear();
+                auth.expires_at_unix = 0;
                 return Err(
-                    "Google session expired or was revoked. Please sign out and sign in with Google again."
+                    "Google session expired or was revoked. Open Connect Account to sign in again."
                         .to_string(),
                 );
             } else {

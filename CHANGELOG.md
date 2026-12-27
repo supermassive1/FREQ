@@ -4,6 +4,17 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.62] — 2026-12-27
+### Self-Healing Google OAuth 401 Fix, Sleek Frosted Shelf Headers & Redesigned Connect Modal
+* **Self-Healing Google OAuth `401 invalid_client` Fix (`storage.rs`, `api.rs`, `main.rs`):**
+  * Automatically strips accidental quotes/whitespace from OAuth credentials, self-heals dead or revoked `401 invalid_client` / `invalid_grant` sessions by resetting stale tokens on disk (stopping repeated startup error toasts), and adds an optional local **Custom Google Desktop OAuth Client** section in Connect Music Platforms.
+  * Updated `build-windows.yml` to use `defaults: run: shell: powershell` for Windows PowerShell compatibility on self-hosted runners.
+* **Cleaner Home Shelf Titles & Consistent Frosted Glass (`app.js`, `styles.css`):**
+  * Removed the chunky square avatar card around **Listen again** on Home for a sleek, compact horizontal title bar.
+  * Applied matching frosted-glass backdrops across **Quick picks**, **Listen again**, **Explore Your Genres**, and shelf action buttons on Island Life so every title remains crisp over the living beach scene.
+* **Redesigned Connect Music Platforms Modal (`app.js`, `styles.css`):**
+  * Expanded the Connect dialog into a wider, balanced layout with concise scannable copy, a scrollable body, side-by-side **Ad-Free Audio Session** and **Spotify** cards (fixing the clipped Spotify section), and a pinned **OK** button that returns directly to Home.
+
 ## [v0.4.61] — 2026-12-27
 ### Island Life Lyrics Stage Fix & 5 Lightweight Performance Optimizations
 * **Fixed Island Life Theme Lyrics Stage Overlap (`island-life.js`, `styles.css`, `app.js`):**

@@ -111,17 +111,23 @@ pub struct YouTubeAuthState {
 }
 
 fn resolve_oauth_cred(runtime_key: &str, compile_time: Option<&'static str>) -> String {
+    let clean = |raw: &str| -> String {
+        raw.trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .trim()
+            .to_string()
+    };
     if let Ok(v) = std::env::var(runtime_key) {
-        let trimmed = v.trim();
+        let trimmed = clean(&v);
         if !trimmed.is_empty() {
-            return trimmed.to_string();
+            return trimmed;
         }
     }
     compile_time
-        .map(str::trim)
+        .map(clean)
         .filter(|s| !s.is_empty())
         .unwrap_or_default()
-        .to_string()
 }
 
 pub fn default_yt_client_id() -> String {
@@ -130,6 +136,10 @@ pub fn default_yt_client_id() -> String {
 
 pub fn default_yt_client_secret() -> String {
     resolve_oauth_cred("FREQ_YT_CLIENT_SECRET", option_env!("FREQ_YT_CLIENT_SECRET"))
+}
+
+pub fn has_embedded_yt_oauth() -> bool {
+    !default_yt_client_id().is_empty() && !default_yt_client_secret().is_empty()
 }
 
 impl Default for YouTubeAuthState {

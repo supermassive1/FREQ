@@ -1409,7 +1409,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.61";
+    const curVer = state.version || "0.4.62";
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -2913,7 +2913,6 @@
     const prefName = getPreferredUserName();
     const customNameSet = Boolean((state.display_name || "").trim());
     const acctName = (prefName || "YOUR LIBRARY").toUpperCase();
-    const acctInitial = acctName.replace(/[^A-Z0-9]/g, "")[0] || "F";
     const greeting = getTimeOfDayGreeting();
     const welcomeHeading = prefName ? `${greeting}, ${prefName}` : `${greeting}`;
 
@@ -2950,12 +2949,9 @@
 
       <section class="shelf">
         <div class="shelf-header">
-          <div class="shelf-header-left">
-            <div class="avatar-badge" aria-hidden="true">${esc(acctInitial)}</div>
-            <div>
-              <div class="shelf-kicker">${esc(sessionKicker)}</div>
-              <h2 class="shelf-title">Listen again</h2>
-            </div>
+          <div class="shelf-header-title">
+            <div class="shelf-kicker">${esc(sessionKicker)}</div>
+            <h2 class="shelf-title">Listen again</h2>
           </div>
           <button class="more-btn" id="btn-home-more">Library</button>
         </div>
@@ -6412,101 +6408,142 @@
 
   function openAccountModal() {
     const card = $("modal-card");
-    card.style.maxWidth = "560px";
+    card.style.maxWidth = "";
+    card.classList.add("modal-card--connect");
+    const oauthReady = state.yt_oauth_configured !== false;
+    const showAdvOpen = !oauthReady;
     card.innerHTML = `
-      <h2 style="font-size:18px;margin-bottom:6px">Connect Music Platforms</h2>
-      <p style="font-size:12.5px;color:var(--text-muted);line-height:1.45">Sign-in is completely optional—FREQ searches, discovers, and plays music without an account. Sign in only if you want to sync or update your playlists in real time.</p>
-
-      <div class="modal-section">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-          <strong>1. YouTube Music Playlists (Google OAuth)</strong>
-          <span style="color:${state.signed_in ? "var(--green)" : "var(--text-muted)"};font-weight:600">${state.signed_in ? "Connected" : "Optional"}</span>
+      <div class="modal-connect-head">
+        <div>
+          <h2>Connect Music Platforms</h2>
+          <p class="modal-connect-sub">Sign-in is optional — FREQ plays music without an account. Connect to sync your library.</p>
         </div>
+        <button type="button" id="m-close-x" class="modal-connect-x" aria-label="Close">✕</button>
+      </div>
 
-        <div style="background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12px;line-height:1.5;color:var(--text-muted)">
-          <div style="color:var(--text);font-weight:600;margin-bottom:4px">Before Google asks for permission — what FREQ actually needs:</div>
-          <ul style="margin:0;padding-left:16px;display:flex;flex-direction:column;gap:4px">
-            <li><strong style="color:var(--text)">Playlists only:</strong> Used strictly to read your YouTube Music playlists &amp; Liked Music, and (if enabled below) add/remove songs or create/rename playlists in real time.</li>
-            <li><strong style="color:var(--text)">No personal info collected:</strong> FREQ never reads contacts, comments, or uploads and never sends data to a developer server. Your email address is optional and stored strictly locally on your device.</li>
-            <li><strong style="color:var(--text)">Why Google says &ldquo;Manage your YouTube account&rdquo;:</strong> Google does not offer a narrower &ldquo;playlists-only&rdquo; write permission, so playlist editing falls under that label—FREQ never touches comments, videos, or channel settings.</li>
-          </ul>
-        </div>
+      <div class="modal-scroll-body">
+        <div class="modal-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong>1. YouTube Music Library (Google OAuth)</strong>
+            <span style="color:${state.signed_in ? "var(--green)" : "var(--text-muted)"};font-weight:600;font-size:12px">${state.signed_in ? "Connected" : "Optional"}</span>
+          </div>
 
-        ${state.yt_oauth_configured === false
-          ? `<p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Google OAuth credentials are not bundled in this build—signing in automatically opens the direct YouTube Music browser session instead.</p>`
-          : `<div style="display:flex;flex-direction:column;gap:7px;margin-bottom:10px">
-              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);cursor:pointer;line-height:1.4">
-                <input type="radio" name="m-oauth-mode" id="m-oauth-rw" value="rw" checked style="margin-top:2px" />
-                <span><strong>Read &amp; Edit Playlists (Real-Time Sync)</strong> <span style="color:var(--text-muted)">— Syncs your library and lets you create/rename playlists, add songs, and like tracks.</span></span>
-              </label>
-              <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);cursor:pointer;line-height:1.4">
-                <input type="radio" name="m-oauth-mode" id="m-oauth-readonly" value="ro" style="margin-top:2px" />
-                <span><strong>Read-Only Playlists (View &amp; Play Only)</strong> <span style="color:var(--text-muted)">— Requests view-only YouTube permission; no playlist edits or likes written back.</span></span>
-              </label>
+          <div class="connect-privacy-bar">
+            <strong>Privacy first:</strong> Playlists &amp; likes only — stored locally on this PC. FREQ never reads contacts, comments, or uploads.
+            <span style="opacity:0.85"> (Google labels playlist write access as &ldquo;Manage YouTube&rdquo;.)</span>
+          </div>
+
+          ${!oauthReady
+            ? `<p style="font-size:12px;color:var(--text-muted);margin:0 0 10px">No Google OAuth client is bundled in this build. Use browser sign-in below or add your Desktop OAuth Client ID &amp; Secret under Advanced.</p>`
+            : `<div class="connect-mode-row">
+                <label class="connect-mode-opt">
+                  <input type="radio" name="m-oauth-mode" id="m-oauth-rw" value="rw" checked />
+                  <span><strong>Read &amp; Edit Playlists</strong><small>Sync library, create playlists, and like songs</small></span>
+                </label>
+                <label class="connect-mode-opt">
+                  <input type="radio" name="m-oauth-mode" id="m-oauth-readonly" value="ro" />
+                  <span><strong>Read-Only Library</strong><small>View &amp; play playlists only (no writes)</small></span>
+                </label>
+              </div>
+              <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-bottom:10px;cursor:pointer">
+                <input type="checkbox" id="m-oauth-email" ${state.email_scope_consented ? "checked" : ""} />
+                <span><strong style="color:var(--text)">Include email address (Optional)</strong> — local Account Info display only.</span>
+              </label>`}
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button type="button" id="m-oauth" class="btn-primary">${!oauthReady
+              ? "Sign in via YouTube Music Browser"
+              : (state.signed_in ? "Reconnect Google" : "Continue to Google Sign-In")}</button>
+            ${state.signed_in ? `<button type="button" id="m-signout" class="btn-secondary">Sign Out</button>` : ""}
+          </div>
+
+          <details class="connect-adv-details" ${showAdvOpen ? "open" : ""}>
+            <summary>Advanced: Custom Google Desktop OAuth Client ${state.yt_oauth_embedded ? "(Build credentials active)" : "(Not embedded in build)"}</summary>
+            <div class="connect-adv-grid">
+              <input type="text" id="m-oauth-cid" placeholder="Google OAuth Client ID (.apps.googleusercontent.com)" autocomplete="off" />
+              <input type="password" id="m-oauth-csec" placeholder="Google OAuth Client Secret" autocomplete="off" />
             </div>
-            <label style="display:flex;align-items:flex-start;gap:8px;font-size:12px;color:var(--text);margin-bottom:12px;cursor:pointer;line-height:1.4">
-              <input type="checkbox" id="m-oauth-email" style="margin-top:2px" ${state.email_scope_consented ? "checked" : ""} />
-              <span><strong>Include my Google email address (Optional Consent)</strong> <span style="color:var(--text-muted)">— Off by default. Used only to display your signed-in email locally in Help → Account Info; never shared.</span></span>
-            </label>`}
-
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <button id="m-oauth" class="btn-primary">${state.yt_oauth_configured === false
-            ? "Sign in via YouTube Music Browser"
-            : (state.signed_in ? "Reconnect Google OAuth" : "Continue to Google Sign-In")}</button>
-          ${state.signed_in ? `<button id="m-signout" class="btn-secondary">Sign Out</button>` : ""}
+            <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+              <button type="button" id="m-save-oauth-creds" class="btn-secondary" style="height:30px;font-size:12px">Save Local OAuth Credentials</button>
+              <span style="font-size:11px;color:var(--text-muted)">Stored locally on this PC only. Leave blank &amp; save to reset.</span>
+            </div>
+          </details>
         </div>
-        ${state.yt_oauth_configured !== false ? `<p style="font-size:11px;color:var(--text-muted);margin:8px 0 0">If Google OAuth is unavailable or declined, FREQ automatically falls back to YouTube Music browser session sign-in.</p>` : ""}
+
+        <div class="connect-grid-2">
+          <div class="modal-section">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+                <strong>2. Ad-Free Audio Session</strong>
+                <span style="color:${state.yt_session_connected ? "var(--green)" : "#fbbf24"};font-weight:600;font-size:11.5px">${state.yt_session_connected ? "Active" : "One-time"}</span>
+              </div>
+              <p style="font-size:12px;color:var(--text-muted);margin:0;line-height:1.45">Sign in once so YouTube Premium streams ad-free; hides automatically.</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" id="m-sess" class="btn-primary">${state.yt_session_connected ? "Re-open Login" : "Sign In"}</button>
+              <button type="button" id="m-sess-done" class="btn-secondary">Mark Connected</button>
+            </div>
+          </div>
+
+          <div class="modal-section">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+                <strong>3. Spotify Account</strong>
+                <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Dev"}</span>
+              </div>
+              <p style="font-size:12px;color:var(--text-muted);margin:0;line-height:1.45">${state.spotify_signed_in
+                ? `Signed in as ${esc(state.spotify_account || "Spotify Account")} in an isolated local session.`
+                : "Sign in with your Spotify email &amp; 2FA in an isolated local view."}</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" id="m-open-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify" : "Sign in with Spotify"}</button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <div class="modal-section">
-        <div style="display:flex;justify-content:space-between;margin-bottom:6px">
-          <strong>2. Paid Audio Session (Ad-Free Playback)</strong>
-          <span style="color:${state.yt_session_connected ? "var(--green)" : "#fbbf24"};font-weight:600">${state.yt_session_connected ? "Active" : "One-time setup"}</span>
-        </div>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">Sign in once in the popup so YouTube Premium plays ad-free; it hides automatically on redirect.</p>
-        <div style="display:flex;gap:8px">
-          <button id="m-sess" class="btn-primary">${state.yt_session_connected ? "Re-open Session Login" : "Sign In to Audio Session"}</button>
-          <button id="m-sess-done" class="btn-secondary">Mark Connected</button>
-        </div>
-      </div>
-
-      <div class="modal-section">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-          <strong>3. Spotify Account (In Development)</strong>
-          <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
-        </div>
-        <p style="font-size:12px;color:var(--text-muted);margin-bottom:10px">${state.spotify_signed_in
-          ? `Signed in as ${esc(state.spotify_account || "Spotify Account")} · Local Spotify session active (defaults to the Spotify skin).`
-          : "Sign in directly with your normal Spotify email & 2FA code — no developer code required."}</p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button id="m-open-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
-        </div>
-      </div>
-
-      <div style="display:flex;justify-content:flex-end;margin-top:16px">
-        <button id="m-close" class="btn-secondary">Done</button>
+      <div class="modal-connect-footer">
+        <span style="font-size:11.5px;color:var(--text-muted)">All tokens stay strictly on your device.</span>
+        <button type="button" id="m-close" class="btn-primary">OK</button>
       </div>
     `;
     $("modal-backdrop").classList.remove("hidden");
+
+    const closeToHome = () => {
+      card.classList.remove("modal-card--connect");
+      $("modal-backdrop").classList.add("hidden");
+      invoke("update_settings", { patch: { onboarding_dismissed: true } });
+      activeTab = "home";
+      renderAll();
+    };
+
     $("m-oauth").onclick = () => {
       const readOnly = !!$("m-oauth-readonly")?.checked;
       const includeEmail = !!$("m-oauth-email")?.checked;
       invoke("start_google_signin", { readOnly, includeEmail });
     };
+    $("m-save-oauth-creds")?.addEventListener("click", async () => {
+      const clientId = ($("m-oauth-cid")?.value || "").trim();
+      const clientSecret = ($("m-oauth-csec")?.value || "").trim();
+      await invoke("save_youtube_oauth_credentials", { clientId, clientSecret });
+      openAccountModal();
+    });
     $("m-signout")?.addEventListener("click", () => invoke("sign_out_google"));
     $("m-sess").onclick = () => invoke("open_session_login");
     $("m-sess-done").onclick = () => invoke("close_session_login");
-    $("m-open-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
-    $("m-close").onclick = () => {
-      $("modal-backdrop").classList.add("hidden");
-      invoke("update_settings", { patch: { onboarding_dismissed: true } });
-    };
+    $("m-open-spotify")?.addEventListener("click", () => {
+      card.classList.remove("modal-card--connect");
+      openSpotifyModal({ fromLauncher: false });
+    });
+    $("m-close-x").onclick = closeToHome;
+    $("m-close").onclick = closeToHome;
   }
 
   function openSpotifyModal(opts = {}) {
     const fromLauncher = !!opts.fromLauncher;
     const waitingForLogin = !!opts.waitingForLogin;
     const card = $("modal-card");
+    card.classList.remove("modal-card--connect");
     const spSignedIn = !!state?.spotify_signed_in;
     const spConsentChecked = !!(opts.consented ?? state?.spotify_consent_accepted);
 
@@ -7126,7 +7163,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.61")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.62")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -7278,7 +7315,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.61",
+            version: state.version || "0.4.62",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -7311,7 +7348,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.61"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.62"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -8113,7 +8150,7 @@
       else if (e.key === "Escape") {
         closeAllMenus();
         hidePlaylistContextMenu();
-        if (!$("modal-backdrop").classList.contains("hidden")) $("modal-backdrop").classList.add("hidden");
+        if (!$("modal-backdrop").classList.contains("hidden")) { $("modal-card")?.classList.remove("modal-card--connect"); $("modal-backdrop").classList.add("hidden"); }
         else if (stageOpen) closeLyricsStage();
         else if (activeTab === "artist-info") closeArtistInfo();
         else if (activeTab === "collection") closeCollectionView();
@@ -8149,6 +8186,7 @@
         renderAll();
       });
       await listen("spotify-login-complete", () => {
+        $("modal-card")?.classList.remove("modal-card--connect");
         $("modal-backdrop")?.classList.add("hidden");
         closeLauncher();
       });

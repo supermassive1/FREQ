@@ -205,6 +205,7 @@ pub struct AppSnapshot {
     pub signed_in: bool,
     pub yt_session_connected: bool,
     pub yt_oauth_configured: bool,
+    pub yt_oauth_embedded: bool,
     pub connected_account: String,
     pub display_name: String,
     pub account_handle: String,
@@ -2058,6 +2059,7 @@ impl BackendState {
             yt_session_connected: self.store.yt_auth.yt_session_connected,
             yt_oauth_configured: !self.store.yt_auth.client_id.trim().is_empty()
                 || !storage::default_yt_client_id().is_empty(),
+            yt_oauth_embedded: storage::has_embedded_yt_oauth(),
             connected_account: self.store.yt_auth.connected_account.clone(),
             display_name: self.store.display_name.clone(),
             account_handle: self.store.yt_auth.account_handle.clone(),
@@ -2357,6 +2359,17 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
                 t
             }
             Err(err) => {
+                // Persist self-healed cleared tokens/creds when 401 invalid_client or invalid_grant occurs
+                if auth.refresh_token.is_empty() {
+                    if let Ok(mut guard) = shared.lock() {
+                        guard.store.yt_auth = auth;
+                        guard.playlists.clear();
+                        guard.selected_playlist_id = None;
+                        guard.status = "Google OAuth session reset — sign in again to sync playlists.".to_string();
+                        let _ = guard.store.save();
+                    }
+                    emit_snapshot(&app, &shared);
+                }
                 emit_toast(&app, err, true);
                 return;
             }
@@ -2535,13 +2548,16 @@ fn start_google_signin(
         // Always prefer the active build/env OAuth credentials as a matched pair over saved creds.
         let default_cid = storage::default_yt_client_id();
         let default_csec = storage::default_yt_client_secret();
-        let (cid, csec) = if !default_cid.is_empty() {
+        let saved_cid = guard.store.yt_auth.client_id.trim().to_string();
+        let saved_csec = guard.store.yt_auth.client_secret.trim().to_string();
+        let (cid, csec) = if !saved_cid.is_empty() && !saved_csec.is_empty() && default_cid.is_empty() {
+            (saved_cid, saved_csec)
+        } else if !default_cid.is_empty() && !default_csec.is_empty() {
             (default_cid, default_csec)
+        } else if !saved_cid.is_empty() {
+            (saved_cid, saved_csec)
         } else {
-            (
-                guard.store.yt_auth.client_id.trim().to_string(),
-                guard.store.yt_auth.client_secret.trim().to_string(),
-            )
+            (default_cid, default_csec)
         };
 
         // Option C automatic fallback when no OAuth Client ID is present in this build/env
@@ -2626,12 +2642,50 @@ fn start_google_signin(
 }
 
 #[tauri::command]
+fn save_youtube_oauth_credentials(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    client_id: String,
+    client_secret: String,
+) -> Result<(), String> {
+    let clean_cid = client_id
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string();
+    let clean_csec = client_secret
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string();
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if clean_cid.is_empty() && clean_csec.is_empty() {
+            guard.store.yt_auth.client_id = storage::default_yt_client_id();
+            guard.store.yt_auth.client_secret = storage::default_yt_client_secret();
+        } else {
+            guard.store.yt_auth.client_id = clean_cid;
+            guard.store.yt_auth.client_secret = clean_csec;
+        }
+        guard.store.yt_auth.access_token.clear();
+        guard.store.yt_auth.refresh_token.clear();
+        guard.store.yt_auth.expires_at_unix = 0;
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(&app, "Saved local YouTube OAuth credentials.".to_string(), false);
+    Ok(())
+}
+
+#[tauri::command]
 fn sign_out_google(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         let default_cid = storage::default_yt_client_id();
         let default_csec = storage::default_yt_client_secret();
-        if !default_cid.is_empty() {
+        if !default_cid.is_empty() && !default_csec.is_empty() {
             guard.store.yt_auth.client_id = default_cid;
             guard.store.yt_auth.client_secret = default_csec;
         }
@@ -5647,6 +5701,7 @@ fn main() {
             get_state,
             bootstrap_profile,
             start_google_signin,
+            save_youtube_oauth_credentials,
             sign_out_google,
             start_spotify_signin,
             open_spotify_login,
