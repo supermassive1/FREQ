@@ -1051,6 +1051,62 @@ pub fn search_tracks_zero_quota(query: &str, max_items: usize) -> Vec<TrackItem>
     }
 }
 
+pub fn fetch_vibe_radio_tracks(
+    artist: &str,
+    title: &str,
+    mood_context: &str,
+    exclude_ids: &std::collections::HashSet<String>,
+    max_items: usize,
+) -> Vec<TrackItem> {
+    let clean_artist = clean_artist_name(artist);
+    let clean_title = title.trim();
+    let clean_mood = mood_context.trim();
+
+    let mut queries: Vec<String> = Vec::new();
+    if !clean_mood.is_empty() && !clean_artist.is_empty() && !clean_artist.eq_ignore_ascii_case("YouTube Music") {
+        queries.push(format!("{clean_mood} {clean_artist} mix official audio"));
+    }
+    if !clean_mood.is_empty() {
+        queries.push(format!("{clean_mood} playlist mix official audio"));
+    }
+    if !clean_artist.is_empty() && !clean_artist.eq_ignore_ascii_case("YouTube Music") {
+        queries.push(format!("similar artists to {clean_artist} radio mix"));
+        queries.push(format!("{clean_artist} {clean_title} radio mix"));
+    } else if !clean_title.is_empty() {
+        queries.push(format!("{clean_title} similar songs mix"));
+    }
+
+    let mut out: Vec<TrackItem> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = exclude_ids.clone();
+
+    for q in queries {
+        if out.len() >= max_items {
+            break;
+        }
+        let found = search_tracks_zero_quota(&q, 12);
+        for mut tr in found {
+            let vid = tr.video_id.trim().to_string();
+            if vid.len() != 11 || !seen.insert(vid) {
+                continue;
+            }
+            if tr.duration_sec > 900 {
+                continue;
+            }
+            if !clean_mood.is_empty() {
+                tr.album = format!("Vibe Radio • {clean_mood}");
+                tr.genre = clean_mood.to_string();
+            } else if !clean_artist.is_empty() {
+                tr.album = format!("Vibe Radio • {clean_artist}");
+            }
+            out.push(tr);
+            if out.len() >= max_items {
+                break;
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LocalWeather {
     pub city: String,

@@ -17,7 +17,7 @@ use api::{
     fetch_video_comments_with_fallback, search_music_ranked, SearchDropdownResult, TrackCommentsResponse,
     fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists, now_unix_secs,
     open_folder_in_file_manager, rate_youtube_video, resolve_video_id_recursive,
-    fetch_local_weather, run_oauth_loopback_flow, search_music_ranked_zero_quota,
+    fetch_local_weather, fetch_vibe_radio_tracks, run_oauth_loopback_flow, search_music_ranked_zero_quota,
     upgrade_artwork_url, FreshRelease, LocalWeather, SubscribedArtist,
     YouTubePlaylistSummary,
 };
@@ -219,6 +219,7 @@ pub struct AppSnapshot {
     pub taste_onboarding_done: bool,
     pub playlist_import_onboarding_done: bool,
     pub pending_import_batches: Vec<PendingPlaylistBatch>,
+    pub radio_label: String,
     pub recent_searches: Vec<String>,
     pub update_info: Option<updater::UpdateInfo>,
     pub release_notes: ReleaseNotesPayload,
@@ -267,6 +268,12 @@ struct BackendState {
     lyrics_cache: HashMap<String, (bool, Vec<(f32, String)>)>,
     lyrics_is_synced: bool,
     lyrics_status: String,
+    lyrics_fetched_key: String,
+    lyrics_fetched_duration: u32,
+    radio_mode: bool,
+    radio_seed_label: String,
+    radio_mood_context: String,
+    radio_fetching: bool,
     update_info: Option<updater::UpdateInfo>,
     search_cache: HashMap<String, (u64, SearchDropdownResult)>,
     weather_cache: Option<(u64, LocalWeather)>,
@@ -1063,6 +1070,7 @@ impl BackendState {
             taste_onboarding_done: self.store.taste_onboarding_done,
             playlist_import_onboarding_done: self.store.playlist_import_onboarding_done,
             pending_import_batches: self.store.pending_import_batches.clone(),
+            radio_label: if self.radio_mode { self.radio_seed_label.clone() } else { String::new() },
             recent_searches: self.store.search_history.iter().rev().take(10).map(|s| s.query.clone()).collect(),
             update_info: self.update_info.clone(),
             release_notes: build_release_notes_payload(
@@ -1119,6 +1127,8 @@ fn trigger_lyrics_fetch(app: AppHandle, state: SharedState, force: bool) {
         }
         guard.lyrics_status = "Searching LRCLIB for lyrics...".to_string();
         let t = guard.current_track();
+        guard.lyrics_fetched_key = key.clone();
+        guard.lyrics_fetched_duration = t.duration_sec;
         (key, t.artist, t.title, t.duration_sec)
     };
 
@@ -1185,6 +1195,30 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
 
     emit_snapshot(&app, &state);
     trigger_lyrics_fetch(app.clone(), state.clone(), false);
+
+    let radio_refill = {
+        if let Ok(guard) = state.lock() {
+            if guard.radio_mode
+                && !guard.radio_fetching
+                && !guard.tracks.is_empty()
+                && guard.current_idx + 2 >= guard.tracks.len()
+            {
+                let cur = guard.current_track();
+                Some((
+                    clean_artist_name(&cur.artist),
+                    cur.title.clone(),
+                    guard.radio_mood_context.clone(),
+                ))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some((ra, rt, rm)) = radio_refill {
+        spawn_vibe_radio_fill(app.clone(), state.clone(), ra, rt, rm);
+    }
 
     if let Some((artist, title, mut auth, signed_in)) = need_resolve {
         if !signed_in {
@@ -1494,31 +1528,96 @@ fn select_track(app: AppHandle, state: State<'_, SharedState>, idx: usize) -> Re
     Ok(())
 }
 
-#[tauri::command]
-fn play_or_inject_track(app: AppHandle, state: State<'_, SharedState>, track: TrackItem) -> Result<(), String> {
-    let action = {
-        let mut guard = state.lock().map_err(|e| e.to_string())?;
-        let existing = guard.tracks.iter().position(|t| {
-            (!track.video_id.trim().is_empty() && t.video_id == track.video_id)
-                || (t.title.eq_ignore_ascii_case(&track.title)
-                    && t.artist.eq_ignore_ascii_case(&track.artist))
-        });
-        if let Some(idx) = existing {
-            Ok(idx)
-        } else if !track.video_id.trim().is_empty() {
-            guard.tracks.insert(0, track);
-            Ok(0)
-        } else {
-            Err((
-                format!("{} {} official audio", track.artist, track.title),
-                format!("{} — {}", track.artist, track.title),
-            ))
+fn spawn_vibe_radio_fill(app: AppHandle, state: SharedState, seed_artist: String, seed_title: String, mood_context: String) {
+    let exclude_ids: HashSet<String> = {
+        let mut guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if guard.radio_fetching {
+            return;
         }
+        guard.radio_fetching = true;
+        guard
+            .tracks
+            .iter()
+            .map(|t| t.video_id.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect()
     };
-    match action {
-        Ok(idx) => select_track_internal(app, state.inner().clone(), idx),
-        Err((query, label)) => search_and_play(app, state, query, label)?,
+
+    let _ = thread::Builder::new()
+        .name("vibe-radio-fill".to_string())
+        .spawn(move || {
+            let radio_tracks = fetch_vibe_radio_tracks(
+                &seed_artist,
+                &seed_title,
+                &mood_context,
+                &exclude_ids,
+                14,
+            );
+            let mut appended = 0usize;
+            if let Ok(mut guard) = state.lock() {
+                guard.radio_fetching = false;
+                if guard.radio_mode && !radio_tracks.is_empty() {
+                    let mut existing: HashSet<String> = guard
+                        .tracks
+                        .iter()
+                        .map(|t| t.video_id.trim().to_string())
+                        .collect();
+                    for tr in radio_tracks {
+                        if existing.insert(tr.video_id.trim().to_string()) {
+                            guard.tracks.push(tr);
+                            appended += 1;
+                        }
+                    }
+                }
+            }
+            if appended > 0 {
+                emit_snapshot(&app, &state);
+            }
+        });
+}
+
+#[tauri::command]
+fn play_or_inject_track(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    track: TrackItem,
+    context_query: Option<String>,
+) -> Result<(), String> {
+    let mood_ctx = context_query.unwrap_or_default().trim().to_string();
+    let seed_artist = clean_artist_name(&track.artist);
+    let seed_title = track.title.trim().to_string();
+
+    if track.video_id.trim().is_empty() {
+        let query = format!("{} {} official audio", track.artist, track.title);
+        let label = format!("{} — {}", track.artist, track.title);
+        search_and_play(app, state, query, label)?;
+        return Ok(());
     }
+
+    let radio_label = if !mood_ctx.is_empty() {
+        format!("Vibe Radio • {mood_ctx}")
+    } else if !seed_artist.is_empty() && !seed_artist.eq_ignore_ascii_case("YouTube Music") {
+        format!("Vibe Radio • {seed_artist}")
+    } else {
+        format!("Vibe Radio • {seed_title}")
+    };
+
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.selected_playlist_id = None;
+        guard.tracks = vec![track];
+        guard.current_idx = 0;
+        guard.radio_mode = true;
+        guard.radio_seed_label = radio_label;
+        guard.radio_mood_context = mood_ctx.clone();
+        guard.radio_fetching = false;
+    }
+
+    select_track_internal(app.clone(), state.inner().clone(), 0);
+    spawn_vibe_radio_fill(app, state.inner().clone(), seed_artist, seed_title, mood_ctx);
     Ok(())
 }
 
@@ -2333,6 +2432,8 @@ fn load_playlist_tracks(app: AppHandle, state: State<'_, SharedState>, playlist_
     let mut auth = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         guard.selected_playlist_id = Some(playlist_id.clone());
+                    guard.radio_mode = false;
+                    guard.radio_seed_label.clear();
         guard.status = format!("Loading playlist '{playlist_title}'...");
         guard.store.yt_auth.clone()
     };
@@ -2455,6 +2556,25 @@ fn add_current_to_playlist(app: AppHandle, state: State<'_, SharedState>, playli
 fn reload_lyrics(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
     trigger_lyrics_fetch(app, state.inner().clone(), true);
     Ok(())
+}
+
+#[tauri::command]
+fn resync_lyrics(app: AppHandle, state: State<'_, SharedState>) -> Result<f32, String> {
+    let (pos, playing, dur) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        let t = guard.current_track();
+        (guard.position_sec, guard.is_playing, t.duration_sec as f32)
+    };
+    let _ = app.emit(
+        "playback-tick",
+        serde_json::json!({
+            "playing": playing,
+            "position_sec": pos,
+            "duration_sec": dur
+        }),
+    );
+    trigger_lyrics_fetch(app, state.inner().clone(), true);
+    Ok(pos)
 }
 
 #[tauri::command]
@@ -2697,6 +2817,12 @@ fn main() {
         lyrics_cache: HashMap::new(),
         lyrics_is_synced: false,
         lyrics_status: "Select a track to load synced lyrics.".to_string(),
+        lyrics_fetched_key: String::new(),
+        lyrics_fetched_duration: 0,
+        radio_mode: false,
+        radio_seed_label: String::new(),
+        radio_mood_context: String::new(),
+        radio_fetching: false,
         update_info: None,
         search_cache: HashMap::new(),
         weather_cache: None,
@@ -2724,6 +2850,7 @@ fn main() {
                             logger::log_event(&category, &message);
                         }
                         PlayerEvent::State { playing, current_time, duration } => {
+                            let mut need_dur_lyrics_resync = false;
                             let mut should_scrobble = None;
                             if let Ok(mut guard) = state_bg.lock() {
                                 let prev_pos = guard.position_sec;
@@ -2736,7 +2863,17 @@ fn main() {
                                 }
                                 if duration > 1.0 && !guard.tracks.is_empty() {
                                     let idx = guard.current_idx % guard.tracks.len();
-                                    guard.tracks[idx].duration_sec = duration.round() as u32;
+                                    let real_dur = duration.round() as u32;
+                                    guard.tracks[idx].duration_sec = real_dur;
+                                    let cur_key = guard.current_lyrics_key();
+                                    if !cur_key.is_empty()
+                                        && guard.lyrics_fetched_key == cur_key
+                                        && guard.lyrics_fetched_duration > 0
+                                        && real_dur.abs_diff(guard.lyrics_fetched_duration) >= 6
+                                    {
+                                        guard.lyrics_fetched_duration = real_dur;
+                                        need_dur_lyrics_resync = true;
+                                    }
                                 }
                                 if !guard.scrobbled_this_track && guard.listened_sec >= 30.0 {
                                     guard.scrobbled_this_track = true;
@@ -2762,6 +2899,9 @@ fn main() {
                                     "duration_sec": duration
                                 }),
                             );
+                            if need_dur_lyrics_resync {
+                                trigger_lyrics_fetch(app_handle.clone(), Arc::clone(&state_bg), true);
+                            }
                             if should_scrobble.is_some() {
                                 emit_snapshot(&app_handle, &state_bg);
                             }
@@ -2928,7 +3068,8 @@ fn main() {
             apply_imported_taste,
             run_pending_batches_now,
             clear_pending_batches,
-            get_local_weather
+            get_local_weather,
+            resync_lyrics
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");

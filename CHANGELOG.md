@@ -4,6 +4,15 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.36] — 2026-12-26
+### Precision Lyrics Resync & Vibe-Locked Smart Radio
+* **Precision Lyrics Sync & "Resync Lyrics" Button:**
+  * Added a **Resync Lyrics** button right in the **Lyrics Stage** top bar (plus `-0.5s / 0.0s / +0.5s` timing offset controls in Stage Options) that re-syncs lyrics against LRCLIB and snaps the active highlight to your exact live playback position—without restarting or interrupting the song.
+  * Automatically re-verifies LRCLIB with the track's **true YouTube duration** as soon as playback metadata loads, and runs a smooth real-time recursive clock sync loop while Lyrics Stage is open.
+* **Vibe-Locked Smart Radio (Home & Search):**
+  * Starting a song from **Home** or **Search** now launches a dedicated **Vibe Radio** station seeded by that song's artist, title, and your active search mood—instead of falling back to an unrelated saved playlist on Next.
+  * Uses **zero-quota YouTube discovery** and automatically refills the queue as you approach the end so your current mood stays consistent indefinitely.
+
 ## [v0.4.35] — 2026-12-26
 ### 99.9% Uptime YouTube Search Optimization & Living Winter Snow Theme
 * **99.9% Uptime Search & Quota Overhaul:**

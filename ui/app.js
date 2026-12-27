@@ -33,6 +33,11 @@
   let lastActiveLyricIdx = -1;
   let toastTimer = null;
   let lastStageFrameMs = 0; // Hard 60 FPS cap (>= 16.6ms)
+  let lastTickPerfMs = 0;
+  let lyricSyncOffsetSec = 0.0;
+  let lyricSyncTimer = null;
+  let lastAutoLyricCheckMs = 0;
+  let activeSearchContext = "";
 
   const $ = (id) => document.getElementById(id);
 
@@ -1182,7 +1187,8 @@
   }
 
   function renderLyricsStage() {
-    if (!stageOpen || !state) return;
+    if (!stageOpen || !state) { stopRecursiveLyricSync(); return; }
+    startRecursiveLyricSync();
     const t = currentTrack();
     if (!t) return;
 
@@ -1247,16 +1253,57 @@
     renderStageDrawers();
   }
 
+  function getInterpolatedPosSec() {
+    if (!state) return 0;
+    let pos = Number(state.position_sec) || 0;
+    if (state.is_playing && lastTickPerfMs > 0) {
+      const elapsed = Math.min(2.0, Math.max(0, (performance.now() - lastTickPerfMs) / 1000));
+      pos += elapsed;
+    }
+    return Math.max(0, pos + lyricSyncOffsetSec);
+  }
+
+  function startRecursiveLyricSync() {
+    if (lyricSyncTimer) return;
+    const loop = () => {
+      if (!stageOpen) {
+        lyricSyncTimer = null;
+        return;
+      }
+      if (state?.is_playing) {
+        updateActiveLyric(false);
+        const now = performance.now();
+        if (
+          (!state.lyrics?.lines?.length || !state.lyrics?.is_synced) &&
+          now - lastAutoLyricCheckMs > 30000
+        ) {
+          lastAutoLyricCheckMs = now;
+          invoke("resync_lyrics").catch(() => {});
+        }
+      }
+      lyricSyncTimer = setTimeout(loop, 110);
+    };
+    lyricSyncTimer = setTimeout(loop, 110);
+  }
+
+  function stopRecursiveLyricSync() {
+    if (lyricSyncTimer) {
+      clearTimeout(lyricSyncTimer);
+      lyricSyncTimer = null;
+    }
+  }
+
   function updateActiveLyric(forceScroll = false) {
     if (!stageOpen || !state?.lyrics?.lines?.length) return;
     const nowMs = performance.now();
     if (!forceScroll && nowMs - lastStageFrameMs < 16.6) return; // Hard 60 FPS cap
     lastStageFrameMs = nowMs;
 
+    const effectivePos = getInterpolatedPosSec();
     const lines = state.lyrics.lines;
     let activeIdx = 0;
     for (let i = 0; i < lines.length; i++) {
-      if (state.position_sec >= lines[i][0]) activeIdx = i;
+      if (effectivePos >= lines[i][0]) activeIdx = i;
     }
     if (!forceScroll && activeIdx === lastActiveLyricIdx) return;
     lastActiveLyricIdx = activeIdx;
@@ -1309,9 +1356,17 @@
         <label style="display:flex;gap:8px;align-items:center;margin:10px 0;cursor:pointer">
           <input type="checkbox" id="st-glow" ${state.lyric_glow ? "checked" : ""} /> Subtle Lyric Glow
         </label>
-        <div>
+        <div style="margin-bottom:10px">
           <div style="font-size:12px;color:var(--text-muted)">Text Size (${Math.round(state.lyric_font_size)}px)</div>
           <input type="range" id="st-fs" min="18" max="42" value="${state.lyric_font_size}" style="width:100%" />
+        </div>
+        <div>
+          <div style="font-size:12px;color:var(--text-muted);margin-bottom:6px">Lyric Timing Offset (${lyricSyncOffsetSec >= 0 ? "+" : ""}${lyricSyncOffsetSec.toFixed(1)}s)</div>
+          <div class="chip-row">
+            <button class="pill-btn" id="st-off-minus">-0.5s</button>
+            <button class="pill-btn" id="st-off-reset">0.0s</button>
+            <button class="pill-btn" id="st-off-plus">+0.5s</button>
+          </div>
         </div>
       `;
       $("stage-drawer-options").querySelectorAll("[data-st-theme]").forEach((b) => {
@@ -1322,6 +1377,9 @@
       });
       $("st-glow").onchange = (e) => invoke("update_settings", { patch: { lyric_glow: e.target.checked } });
       $("st-fs").oninput = (e) => invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
+      $("st-off-minus").onclick = () => { lyricSyncOffsetSec = Math.round((lyricSyncOffsetSec - 0.5) * 10) / 10; updateActiveLyric(true); renderStageDrawers(); };
+      $("st-off-reset").onclick = () => { lyricSyncOffsetSec = 0; updateActiveLyric(true); renderStageDrawers(); };
+      $("st-off-plus").onclick = () => { lyricSyncOffsetSec = Math.round((lyricSyncOffsetSec + 0.5) * 10) / 10; updateActiveLyric(true); renderStageDrawers(); };
     } else if (stageDrawer === "history") {
       const recent = [...state.scrobbles].reverse().slice(0, 20);
       $("stage-drawer-history").innerHTML = `
@@ -2068,7 +2126,7 @@
           const item = lastSearchResult.tracks[Number(btn.dataset.sdTrack)];
           if (item) {
             hideSearchDropdown();
-            invoke("play_or_inject_track", { track: item.track });
+            invoke("play_or_inject_track", { track: item.track, contextQuery: activeSearchContext || $("search-input")?.value?.trim() || "" });
           }
         };
       });
@@ -2155,6 +2213,27 @@
     // Lyrics Stage controls
     $("stage-btn-close").onclick = () => closeLyricsStage();
     $("stage-btn-options").onclick = () => { stageDrawer = stageDrawer === "options" ? null : "options"; renderStageDrawers(); };
+    $("stage-btn-resync").onclick = async () => {
+      const btn = $("stage-btn-resync");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Syncing...";
+      }
+      try {
+        await invoke("resync_lyrics");
+        lastTickPerfMs = performance.now();
+        lastActiveLyricIdx = -1;
+        updateActiveLyric(true);
+        showToast("Lyrics resynced to current playback position.", false);
+      } catch (e) {
+        showToast(String(e), true);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Resync Lyrics";
+        }
+      }
+    };
     $("stage-btn-history").onclick = () => { stageDrawer = stageDrawer === "history" ? null : "history"; renderStageDrawers(); };
     $("stage-btn-upnext").onclick = () => { stageDrawer = stageDrawer === "upnext" ? null : "upnext"; renderStageDrawers(); };
 
@@ -2180,6 +2259,7 @@
         if (!state) return;
         state.is_playing = ev.payload.playing;
         state.position_sec = ev.payload.position_sec;
+        lastTickPerfMs = performance.now();
         const t = currentTrack();
         if (t && ev.payload.duration_sec > 1) t.duration_sec = Math.round(ev.payload.duration_sec);
         renderTransport();
