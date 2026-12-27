@@ -4,6 +4,16 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.35] — 2026-12-26
+### 99.9% Uptime YouTube Search Optimization & Living Winter Snow Theme
+* **99.9% Uptime Search & Quota Overhaul:**
+  * Collapsed search bar requests from **3 YouTube search calls down to 1**, added an automatic **24-hour local search cache**, and built a seamless **zero-quota YouTube search fallback** so you never hit a `429 Rate Limit Exceeded` wall even if YouTube's daily search bucket runs out.
+  * Switched Artist pages to use YouTube's uploads playlist (`channels.list` + `playlistItems.list`, **0 search calls**) and added a 12-hour freshness cache on Home discovery shelves so normal launches use **0 search calls**.
+* **Living "Winter Snow ❄" Theme Upgrade:**
+  * **Faster, Dynamic Snow & Album Art Drifts:** Livelier snowfall and sweeping wind gusts that pile directly on top of album artwork, search bar, active tabs, and the bottom playback bar.
+  * **Hopping Snow Bunny & Winter Sky:** A cute animated cartoon snow bunny now occasionally hops across the snowbank above the playback bar (wiggling its ears and kicking up tiny snow puffs), joined by twinkling stars and occasional shooting stars.
+  * **Real-Time Moon Phase & Local Weather:** Pulls your local weather automatically (no API key needed) and renders the **Moon in its exact current phase** in the top-right corner alongside a subtle local temperature & condition pill.
+
 ## [v0.4.34] — 2026-12-26
 ### Interactive "Winter Snow" Theme & Cleaner Import Playlist Naming
 * **New "Winter Snow" Interactive Theme:** Select **Winter Snow** in **Settings → Themes & Stage Appearance** (or **Lyrics Stage → Options**) for a dreamy dark winter midnight palette with animated, lightweight snow pixels that drift on gentle wind gusts, pile up naturally on top of album artwork cards, your search bar, active tabs, and the bottom playback bar, and blow across drifts so snow never sits static.

@@ -201,9 +201,16 @@ fn format_ureq_err(context: &str, err: ureq::Error) -> String {
         ureq::Error::Status(403, _) => {
             "YouTube write permission required — open Connect Account and click 'Reconnect Google OAuth' once.".to_string()
         }
+        ureq::Error::Status(429, _) => {
+            "YouTube daily search quota reached — FREQ switched to local/zero-quota mode automatically.".to_string()
+        }
         ureq::Error::Status(code, resp) => {
             let body = resp.into_string().unwrap_or_default();
-            format!("{context} ({code}): {body}")
+            if body.contains("RATE_LIMIT_EXCEEDED") || body.contains("quotaExceeded") {
+                "YouTube daily quota reached — FREQ is using cached/zero-quota mode until midnight PT.".to_string()
+            } else {
+                format!("{context} ({code}): {body}")
+            }
         }
         ureq::Error::Transport(t) => format!("{context}: {t}"),
     }
@@ -796,6 +803,339 @@ pub fn resolve_video_id_zero_quota(artist: &str, title: &str) -> Option<String> 
     None
 }
 
+fn extract_yt_initial_data(html: &str) -> Option<serde_json::Value> {
+    let markers = [
+        "var ytInitialData = ",
+        "window[\"ytInitialData\"] = ",
+        "ytInitialData = ",
+    ];
+    for marker in markers {
+        if let Some(pos) = html.find(marker) {
+            let rest = &html[pos + marker.len()..];
+            if let Some(end) = rest.find(";</script>") {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(rest[..end].trim()) {
+                    return Some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn yt_text_field(val: &serde_json::Value) -> String {
+    if let Some(s) = val.get("simpleText").and_then(|v| v.as_str()) {
+        return decode_html_entities(s.trim());
+    }
+    if let Some(runs) = val.get("runs").and_then(|v| v.as_array()) {
+        let joined: String = runs
+            .iter()
+            .filter_map(|r| r.get("text").and_then(|t| t.as_str()))
+            .collect();
+        return decode_html_entities(joined.trim());
+    }
+    String::new()
+}
+
+fn yt_parse_duration_str(s: &str) -> u32 {
+    let parts: Vec<u32> = s
+        .trim()
+        .split(':')
+        .filter_map(|p| p.trim().parse::<u32>().ok())
+        .collect();
+    match parts.as_slice() {
+        [m, sec] => m * 60 + sec,
+        [h, m, sec] => h * 3600 + m * 60 + sec,
+        _ => 210,
+    }
+}
+
+fn collect_yt_search_renderers(
+    val: &serde_json::Value,
+    artists: &mut Vec<SearchArtistResult>,
+    playlists: &mut Vec<SearchPlaylistResult>,
+    tracks: &mut Vec<RankedTrackResult>,
+    seen_vids: &mut std::collections::HashSet<String>,
+    seen_pls: &mut std::collections::HashSet<String>,
+    seen_chs: &mut std::collections::HashSet<String>,
+) {
+    match val {
+        serde_json::Value::Object(map) => {
+            if let Some(vr) = map.get("videoRenderer") {
+                if tracks.len() < 18 {
+                    let vid = vr
+                        .get("videoId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if vid.len() == 11 && seen_vids.insert(vid.to_string()) {
+                        let title = vr.get("title").map(yt_text_field).unwrap_or_default();
+                        let raw_ch = vr
+                            .get("ownerText")
+                            .or_else(|| vr.get("longBylineText"))
+                            .map(yt_text_field)
+                            .unwrap_or_default();
+                        let artist = clean_artist_name(&raw_ch);
+                        let dur_str = vr.get("lengthText").map(yt_text_field).unwrap_or_default();
+                        let duration_sec = yt_parse_duration_str(&dur_str);
+                        let view_label = vr
+                            .get("shortViewCountText")
+                            .or_else(|| vr.get("viewCountText"))
+                            .map(yt_text_field)
+                            .unwrap_or_default();
+                        let thumb = upgrade_artwork_url("", vid);
+                        if !title.is_empty() {
+                            tracks.push(RankedTrackResult {
+                                track: TrackItem {
+                                    id: vid.to_string(),
+                                    video_id: vid.to_string(),
+                                    title,
+                                    artist: if artist.is_empty() {
+                                        "YouTube Music".to_string()
+                                    } else {
+                                        artist
+                                    },
+                                    album: "YouTube Music".to_string(),
+                                    genre: "YouTube Music".to_string(),
+                                    thumbnail_url: thumb,
+                                    duration_sec,
+                                    lyrics: Vec::new(),
+                                },
+                                view_count: 0,
+                                view_label,
+                            });
+                        }
+                    }
+                }
+            }
+            if let Some(pr) = map.get("playlistRenderer") {
+                if playlists.len() < 6 {
+                    let pid = pr
+                        .get("playlistId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if !pid.is_empty() && seen_pls.insert(pid.to_string()) {
+                        let title = pr.get("title").map(yt_text_field).unwrap_or_default();
+                        let channel = pr
+                            .get("shortBylineText")
+                            .or_else(|| pr.get("longBylineText"))
+                            .map(yt_text_field)
+                            .unwrap_or_else(|| "YouTube".to_string());
+                        let thumb = pr
+                            .pointer("/thumbnails/0/thumbnails/0/url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if !title.is_empty() {
+                            playlists.push(SearchPlaylistResult {
+                                playlist_id: pid.to_string(),
+                                title,
+                                channel,
+                                thumbnail_url: thumb,
+                                is_album_match: false,
+                            });
+                        }
+                    }
+                }
+            }
+            if let Some(cr) = map.get("channelRenderer") {
+                if artists.len() < 3 {
+                    let cid = cr
+                        .get("channelId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if !cid.is_empty() && seen_chs.insert(cid.to_string()) {
+                        let name = cr.get("title").map(yt_text_field).unwrap_or_default();
+                        let mut thumb = cr
+                            .pointer("/thumbnail/thumbnails/0/url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        if thumb.starts_with("//") {
+                            thumb = format!("https:{thumb}");
+                        }
+                        if !name.is_empty() {
+                            artists.push(SearchArtistResult {
+                                channel_id: cid.to_string(),
+                                name,
+                                thumbnail_url: thumb,
+                            });
+                        }
+                    }
+                }
+            }
+            for v in map.values() {
+                collect_yt_search_renderers(
+                    v, artists, playlists, tracks, seen_vids, seen_pls, seen_chs,
+                );
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for v in arr {
+                collect_yt_search_renderers(
+                    v, artists, playlists, tracks, seen_vids, seen_pls, seen_chs,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn search_music_ranked_zero_quota(query: &str) -> Result<SearchDropdownResult, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(SearchDropdownResult {
+            query: String::new(),
+            album_intent: false,
+            artists: Vec::new(),
+            playlists: Vec::new(),
+            tracks: Vec::new(),
+        });
+    }
+    let url = format!(
+        "https://www.youtube.com/results?search_query={}",
+        urlencoding::encode(trimmed)
+    );
+    let html = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .build()
+        .get(&url)
+        .set("Accept-Language", "en-US,en;q=0.9")
+        .call()
+        .map_err(|e| format!("Zero-quota search failed: {e}"))?
+        .into_string()
+        .map_err(|e| format!("Failed reading search page: {e}"))?;
+
+    let mut artists = Vec::new();
+    let mut playlists = Vec::new();
+    let mut tracks = Vec::new();
+    let mut seen_vids = std::collections::HashSet::new();
+    let mut seen_pls = std::collections::HashSet::new();
+    let mut seen_chs = std::collections::HashSet::new();
+
+    if let Some(data) = extract_yt_initial_data(&html) {
+        collect_yt_search_renderers(
+            &data,
+            &mut artists,
+            &mut playlists,
+            &mut tracks,
+            &mut seen_vids,
+            &mut seen_pls,
+            &mut seen_chs,
+        );
+    }
+
+    tracks.truncate(10);
+    let album_intent =
+        trimmed.to_lowercase().contains("album") || trimmed.split_whitespace().count() >= 3;
+    Ok(SearchDropdownResult {
+        query: trimmed.to_string(),
+        album_intent,
+        artists,
+        playlists,
+        tracks,
+    })
+}
+
+pub fn search_tracks_zero_quota(query: &str, max_items: usize) -> Vec<TrackItem> {
+    match search_music_ranked_zero_quota(query) {
+        Ok(res) => res
+            .tracks
+            .into_iter()
+            .take(max_items)
+            .map(|r| r.track)
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalWeather {
+    pub city: String,
+    pub temp_f: i32,
+    pub condition: String,
+    pub wind_mph: f32,
+    pub is_snowing: bool,
+    pub is_day: bool,
+}
+
+fn wmo_code_to_condition(code: i64) -> (&'static str, bool) {
+    match code {
+        0 => ("Clear", false),
+        1 | 2 => ("Partly Cloudy", false),
+        3 => ("Overcast", false),
+        45 | 48 => ("Foggy", false),
+        51 | 53 | 55 | 56 | 57 => ("Drizzle", false),
+        61 | 63 | 65 | 66 | 67 | 80 | 81 | 82 => ("Rain", false),
+        71 | 73 | 75 | 77 | 85 | 86 => ("Snowing", true),
+        95 | 96 | 99 => ("Storm", false),
+        _ => ("Winter Sky", false),
+    }
+}
+
+pub fn fetch_local_weather() -> Result<LocalWeather, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(8))
+        .user_agent("FREQ-Desktop/0.4.35")
+        .build();
+
+    let (city, lat, lon) = match agent
+        .get("http://ip-api.com/json/?fields=status,city,regionName,lat,lon")
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<serde_json::Value>().ok())
+    {
+        Some(v) if v.get("status").and_then(|s| s.as_str()) == Some("success") => {
+            let c = v.get("city").and_then(|s| s.as_str()).unwrap_or("Local").to_string();
+            let la = v.get("lat").and_then(|n| n.as_f64()).unwrap_or(43.6591);
+            let lo = v.get("lon").and_then(|n| n.as_f64()).unwrap_or(-70.2568);
+            (c, la, lo)
+        }
+        _ => ("Local".to_string(), 43.6591, -70.2568),
+    };
+
+    let wx_url = format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,weather_code,wind_speed_10m,is_day&temperature_unit=fahrenheit&wind_speed_unit=mph"
+    );
+    let resp = agent
+        .get(&wx_url)
+        .call()
+        .map_err(|e| format!("Weather fetch failed: {e}"))?;
+    let val: serde_json::Value = resp
+        .into_json()
+        .map_err(|e| format!("Weather JSON error: {e}"))?;
+
+    let cur = val
+        .get("current")
+        .ok_or_else(|| "Weather payload missing current block".to_string())?;
+    let temp_f = cur
+        .get("temperature_2m")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(28.0)
+        .round() as i32;
+    let code = cur
+        .get("weather_code")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let wind_mph = cur
+        .get("wind_speed_10m")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(5.0) as f32;
+    let is_day = cur.get("is_day").and_then(|v| v.as_i64()).unwrap_or(0) == 1;
+    let (cond_str, is_snowing) = wmo_code_to_condition(code);
+
+    Ok(LocalWeather {
+        city,
+        temp_f,
+        condition: cond_str.to_string(),
+        wind_mph,
+        is_snowing,
+        is_day,
+    })
+}
+
 pub fn resolve_video_id_recursive(
     token: &str,
     artist: &str,
@@ -861,6 +1201,10 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
     if effective_seed.is_empty() {
         effective_seed = "youtube music mix".to_string();
     }
+    let zq = search_tracks_zero_quota(&effective_seed, 15);
+    if !zq.is_empty() {
+        return Ok(zq);
+    }
 
     let low = effective_seed.to_lowercase();
     let is_podcast = low.contains("podcast") || low.contains("episode") || low.contains("interview");
@@ -920,59 +1264,37 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
 pub fn fetch_channel_tracks(token: &str, channel_id: &str, channel_name: &str) -> Result<Vec<TrackItem>, String> {
     let cid = channel_id.trim();
     if !cid.is_empty() {
-        let url = format!(
-            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&channelId={}&order=viewCount&videoEmbeddable=true&maxResults=15",
+        // 1 unit from 10,000-unit pool, 0 calls from the 100/day search.list bucket
+        let ch_url = format!(
+            "https://www.googleapis.com/youtube/v3/channels?part=contentDetails&id={}",
             urlencoding::encode(cid)
         );
         if let Ok(resp) = http_agent()
-            .get(&url)
+            .get(&ch_url)
             .set("Authorization", &format!("Bearer {token}"))
             .call()
         {
-            if let Ok(data) = resp.into_json::<SearchListResponse>() {
-                let tracks: Vec<TrackItem> = data
-                    .items
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|it| {
-                        let vid = it.id.video_id.unwrap_or_default();
-                        if vid.is_empty() {
-                            return None;
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(uploads_id) = val
+                    .pointer("/items/0/contentDetails/relatedPlaylists/uploads")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    if let Ok(tracks) = fetch_playlist_tracks(token, uploads_id) {
+                        if !tracks.is_empty() {
+                            return Ok(tracks);
                         }
-                        let artist = it
-                            .snippet
-                            .channel_title
-                            .as_deref()
-                            .map(clean_artist_name)
-                            .unwrap_or_else(|| channel_name.to_string());
-                        let raw_thumb = it
-                            .snippet
-                            .thumbnails
-                            .map(|t| t.best_url())
-                            .unwrap_or_default();
-                        let thumbnail_url = upgrade_artwork_url(&raw_thumb, &vid);
-                        Some(TrackItem {
-                            id: vid.clone(),
-                            video_id: vid,
-                            title: decode_html_entities(&it.snippet.title),
-                            artist,
-                            album: format!("Channel • {}", channel_name),
-                            genre: "YouTube Music".to_string(),
-                            thumbnail_url,
-                            duration_sec: 210,
-                            lyrics: Vec::new(),
-                        })
-                    })
-                    .collect();
-                if !tracks.is_empty() {
-                    return Ok(tracks);
+                    }
                 }
             }
         }
     }
-    fetch_suggested_music(token, &format!("{} official audio", channel_name))
+    let zq = search_tracks_zero_quota(&format!("{channel_name} official audio"), 15);
+    if !zq.is_empty() {
+        return Ok(zq);
+    }
+    fetch_suggested_music(token, &format!("{channel_name} official audio"))
 }
-
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchArtistResult {
@@ -1131,266 +1453,126 @@ pub fn search_music_ranked(token: &str, query: &str) -> Result<SearchDropdownRes
         });
     }
 
-    let tokens = tokenize_keywords(trimmed);
-    let token_count = tokens.len();
-    let encoded_q = urlencoding::encode(trimmed).into_owned();
-    let music_query = if token_count >= 3 {
-        trimmed.to_string()
-    } else {
-        format!("{trimmed} official audio")
-    };
-    let encoded_music = urlencoding::encode(&music_query).into_owned();
-    let album_query = format!("{trimmed} album");
-    let encoded_album = urlencoding::encode(&album_query).into_owned();
-
-    // 1. Search Albums & Playlists (prioritized when searching "Artist + Album Name")
-    let mut scored_playlists: Vec<(usize, SearchPlaylistResult)> = Vec::new();
-    let pl_url = format!(
-        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=playlist&maxResults=6&q={}",
-        if token_count >= 3 { &encoded_q } else { &encoded_album }
+    // Single combined search.list call (down from 3 calls per search!)
+    let encoded_q = urlencoding::encode(trimmed);
+    let url = format!(
+        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video,playlist,channel&maxResults=18&q={encoded_q}"
     );
-    if let Ok(resp) = ureq::get(&pl_url)
+
+    let resp = match http_agent()
+        .get(&url)
         .set("Authorization", &format!("Bearer {token}"))
         .call()
     {
-        if let Ok(val) = resp.into_json::<serde_json::Value>() {
-            if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
-                for item in items {
-                    let pid = item
-                        .pointer("/id/playlistId")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .trim();
-                    if pid.is_empty() {
-                        continue;
-                    }
-                    let title = decode_html_entities(
-                        item.pointer("/snippet/title")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(""),
-                    );
-                    let channel = clean_artist_name(
-                        item.pointer("/snippet/channelTitle")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("YouTube Music"),
-                    );
-                    if title.is_empty() {
-                        continue;
-                    }
-                    let combined = format!("{title} {channel}");
-                    let hits = keyword_hit_count(&combined, &tokens);
-                    if token_count > 0 && hits == 0 {
-                        continue;
-                    }
-                    let title_lower = title.to_lowercase();
-                    let is_album_match = (token_count >= 3 && hits * 4 >= token_count * 3)
-                        || title_lower.contains("album")
-                        || title_lower.starts_with("album - ");
-                    let mut score = hits * 10;
-                    if is_album_match {
-                        score += 12;
-                    }
-                    if title_lower.starts_with("album - ") || channel.to_lowercase().contains("topic") {
-                        score += 8;
-                    }
-                    let thumb = item
-                        .pointer("/snippet/thumbnails/high/url")
-                        .or_else(|| item.pointer("/snippet/thumbnails/medium/url"))
-                        .or_else(|| item.pointer("/snippet/thumbnails/default/url"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    scored_playlists.push((
-                        score,
-                        SearchPlaylistResult {
-                            playlist_id: pid.to_string(),
-                            title,
-                            channel,
-                            thumbnail_url: thumb,
-                            is_album_match,
-                        },
-                    ));
-                }
-            }
+        Ok(r) => r,
+        Err(_) => {
+            // Quota (429) or network hiccup -> seamless zero-quota YouTube search fallback
+            return search_music_ranked_zero_quota(trimmed);
         }
-    }
-    scored_playlists.sort_by(|a, b| b.0.cmp(&a.0));
-    let playlists: Vec<SearchPlaylistResult> = scored_playlists
-        .into_iter()
-        .take(4)
-        .map(|(_, pl)| pl)
-        .collect();
+    };
 
-    let album_intent = (token_count >= 3 || trimmed.to_lowercase().contains("album"))
-        && playlists.iter().any(|p| p.is_album_match);
+    let val: serde_json::Value = match resp.into_json() {
+        Ok(v) => v,
+        Err(_) => return search_music_ranked_zero_quota(trimmed),
+    };
 
-    // 2. Search top matching artist channels (up to 3)
     let mut artists: Vec<SearchArtistResult> = Vec::new();
-    let ch_url = format!(
-        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=channel&maxResults=3&q={encoded_q}"
-    );
-    if let Ok(resp) = ureq::get(&ch_url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .call()
-    {
-        if let Ok(val) = resp.into_json::<serde_json::Value>() {
-            if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
-                for item in items {
-                    let cid = item
-                        .pointer("/id/channelId")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .trim();
-                    let name = clean_artist_name(
-                        item.pointer("/snippet/title")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(""),
-                    );
-                    if cid.is_empty() || name.is_empty() {
-                        continue;
-                    }
-                    if token_count > 0 && keyword_hit_count(&name, &tokens) == 0 {
-                        continue;
-                    }
-                    let thumb = item
-                        .pointer("/snippet/thumbnails/medium/url")
-                        .or_else(|| item.pointer("/snippet/thumbnails/default/url"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
+    let mut playlists: Vec<SearchPlaylistResult> = Vec::new();
+    let mut tracks: Vec<RankedTrackResult> = Vec::new();
+    let mut seen_vids: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
+        for item in items {
+            let kind = item
+                .pointer("/id/kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let title = decode_html_entities(
+                item.pointer("/snippet/title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            );
+            let ch_title = decode_html_entities(
+                item.pointer("/snippet/channelTitle")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            );
+            let thumb = item
+                .pointer("/snippet/thumbnails/high/url")
+                .or_else(|| item.pointer("/snippet/thumbnails/medium/url"))
+                .or_else(|| item.pointer("/snippet/thumbnails/default/url"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+
+            if kind == "youtube#channel" && artists.len() < 3 {
+                let cid = item
+                    .pointer("/id/channelId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if !cid.is_empty() {
                     artists.push(SearchArtistResult {
                         channel_id: cid.to_string(),
-                        name,
+                        name: if title.is_empty() { ch_title } else { title },
                         thumbnail_url: thumb,
+                    });
+                }
+            } else if kind == "youtube#playlist" && playlists.len() < 6 {
+                let pid = item
+                    .pointer("/id/playlistId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if !pid.is_empty() {
+                    playlists.push(SearchPlaylistResult {
+                        playlist_id: pid.to_string(),
+                        title,
+                        channel: ch_title,
+                        thumbnail_url: thumb,
+                        is_album_match: false,
+                    });
+                }
+            } else if kind == "youtube#video" && tracks.len() < 10 {
+                let vid = item
+                    .pointer("/id/videoId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if !vid.is_empty() && seen_vids.insert(vid.to_string()) {
+                    let artist = clean_artist_name(&ch_title);
+                    tracks.push(RankedTrackResult {
+                        track: TrackItem {
+                            id: vid.to_string(),
+                            video_id: vid.to_string(),
+                            title,
+                            artist: if artist.is_empty() {
+                                "YouTube Music".to_string()
+                            } else {
+                                artist
+                            },
+                            album: "YouTube Music".to_string(),
+                            genre: "YouTube Music".to_string(),
+                            thumbnail_url: upgrade_artwork_url(&thumb, vid),
+                            duration_sec: 210,
+                            lyrics: Vec::new(),
+                        },
+                        view_count: 0,
+                        view_label: String::new(),
                     });
                 }
             }
         }
     }
 
-    // 3. Search top music videos (category 10 = Music)
-    let vid_url = format!(
-        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&maxResults=12&q={encoded_music}"
-    );
-    let resp = ureq::get(&vid_url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .call()
-        .map_err(|e| format!("Search failed: {e}"))?;
-    let val: serde_json::Value = resp
-        .into_json()
-        .map_err(|e| format!("Search JSON parse failed: {e}"))?;
-
-    let mut raw_tracks: Vec<(usize, TrackItem)> = Vec::new();
-    let mut video_ids: Vec<String> = Vec::new();
-    if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
-        for item in items {
-            let vid = item
-                .pointer("/id/videoId")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .trim();
-            if vid.len() != 11 {
-                continue;
-            }
-            let title = decode_html_entities(
-                item.pointer("/snippet/title")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("Unknown Track"),
-            );
-            let artist = clean_artist_name(
-                item.pointer("/snippet/channelTitle")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("YouTube Music"),
-            );
-            let combined = format!("{title} {artist}");
-            let hits = keyword_hit_count(&combined, &tokens);
-            if token_count > 0 && hits == 0 {
-                continue;
-            }
-            let thumb_raw = item
-                .pointer("/snippet/thumbnails/high/url")
-                .or_else(|| item.pointer("/snippet/thumbnails/medium/url"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let thumb = upgrade_artwork_url(thumb_raw, vid);
-            video_ids.push(vid.to_string());
-            raw_tracks.push((
-                hits,
-                TrackItem {
-                    id: format!("yt-{vid}"),
-                    video_id: vid.to_string(),
-                    title,
-                    artist,
-                    album: String::new(),
-                    genre: "YouTube Music".to_string(),
-                    thumbnail_url: thumb,
-                    duration_sec: 210,
-                    lyrics: Vec::new(),
-                },
-            ));
+    if tracks.is_empty() && playlists.is_empty() && artists.is_empty() {
+        if let Ok(zq) = search_music_ranked_zero_quota(trimmed) {
+            return Ok(zq);
         }
     }
 
-    // 4. Batch-fetch viewCount statistics (1 quota unit) to sort descending by relevance + popularity
-    let mut view_map: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
-    if !video_ids.is_empty() {
-        let ids_joined = video_ids.join(",");
-        let stats_url = format!(
-            "https://www.googleapis.com/youtube/v3/videos?part=statistics&id={ids_joined}"
-        );
-        if let Ok(sresp) = ureq::get(&stats_url)
-            .set("Authorization", &format!("Bearer {token}"))
-            .call()
-        {
-            if let Ok(sval) = sresp.into_json::<serde_json::Value>() {
-                if let Some(sitems) = sval.get("items").and_then(|v| v.as_array()) {
-                    for si in sitems {
-                        let id = si.get("id").and_then(|v| v.as_str()).unwrap_or("");
-                        let vc = si
-                            .pointer("/statistics/viewCount")
-                            .and_then(|v| v.as_str())
-                            .and_then(|s| s.parse::<u64>().ok())
-                            .unwrap_or(0);
-                        if !id.is_empty() {
-                            view_map.insert(id.to_string(), vc);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Keep stringent matches: if any tracks match all/most tokens, drop weak 1-token noise
-    let max_hits = raw_tracks.iter().map(|(h, _)| *h).max().unwrap_or(0);
-    let min_hits = if token_count >= 2 && max_hits >= 2 {
-        max_hits.saturating_sub(1).max(2)
-    } else {
-        1
-    };
-
-    let mut ranked_scored: Vec<(usize, RankedTrackResult)> = raw_tracks
-        .into_iter()
-        .filter(|(hits, _)| token_count == 0 || *hits >= min_hits)
-        .map(|(hits, track)| {
-            let vc = view_map.get(&track.video_id).copied().unwrap_or(0);
-            (
-                hits,
-                RankedTrackResult {
-                    view_label: format_compact_views(vc),
-                    view_count: vc,
-                    track,
-                },
-            )
-        })
-        .collect();
-
-    ranked_scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.view_count.cmp(&a.1.view_count)));
-    let tracks: Vec<RankedTrackResult> = ranked_scored
-        .into_iter()
-        .take(8)
-        .map(|(_, r)| r)
-        .collect();
-
+    let album_intent =
+        trimmed.to_lowercase().contains("album") || trimmed.split_whitespace().count() >= 3;
     Ok(SearchDropdownResult {
         query: trimmed.to_string(),
         album_intent,

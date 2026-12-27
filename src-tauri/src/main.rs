@@ -17,7 +17,8 @@ use api::{
     fetch_video_comments_with_fallback, search_music_ranked, SearchDropdownResult, TrackCommentsResponse,
     fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists, now_unix_secs,
     open_folder_in_file_manager, rate_youtube_video, resolve_video_id_recursive,
-    run_oauth_loopback_flow, upgrade_artwork_url, FreshRelease, SubscribedArtist,
+    fetch_local_weather, run_oauth_loopback_flow, search_music_ranked_zero_quota,
+    upgrade_artwork_url, FreshRelease, LocalWeather, SubscribedArtist,
     YouTubePlaylistSummary,
 };
 use lyrics::fetch_lrclib_lyrics;
@@ -267,6 +268,8 @@ struct BackendState {
     lyrics_is_synced: bool,
     lyrics_status: String,
     update_info: Option<updater::UpdateInfo>,
+    search_cache: HashMap<String, (u64, SearchDropdownResult)>,
+    weather_cache: Option<(u64, LocalWeather)>,
 }
 
 type SharedState = Arc<Mutex<BackendState>>;
@@ -1304,13 +1307,33 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
             }
         }
 
-        // Fetch live community playlists + similar-genre discovery tracks from YouTube Music
-        let mut discovered_tracks: Vec<TrackItem> = Vec::new();
-        let mut seen_disc: HashSet<String> = HashSet::new();
-        let mut community_playlists: Vec<CachedCommunityPlaylist> = Vec::new();
-        let mut seen_cp: HashSet<String> = HashSet::new();
+        // Reuse cached discovery shelves if < 12 hours old (saves 100% of launch search.list calls!)
+        let (cached_disc, cached_cp, buffet_fresh) = {
+            if let Ok(guard) = shared.lock() {
+                let age = now_unix_secs().saturating_sub(guard.store.cached_buffet.updated_at);
+                let fresh = age < 12 * 3600 && !guard.store.cached_buffet.discovered_tracks.is_empty();
+                (
+                    guard.store.cached_buffet.discovered_tracks.clone(),
+                    guard.store.cached_buffet.community_playlists.clone(),
+                    fresh,
+                )
+            } else {
+                (Vec::new(), Vec::new(), false)
+            }
+        };
 
-        for seed in discovery_seeds.iter().take(3) {
+        let mut discovered_tracks: Vec<TrackItem> = if buffet_fresh { cached_disc } else { Vec::new() };
+        let mut seen_disc: HashSet<String> = discovered_tracks
+            .iter()
+            .map(|t| t.video_id.trim().to_lowercase())
+            .collect();
+        let mut community_playlists: Vec<CachedCommunityPlaylist> = if buffet_fresh { cached_cp } else { Vec::new() };
+        let mut seen_cp: HashSet<String> = community_playlists
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+
+        for seed in discovery_seeds.iter().take(if buffet_fresh { 0 } else { 2 }) {
             if let Ok(pls) = fetch_community_playlists(&token, &format!("{seed} music playlist mix"), seed) {
                 for cp in pls.into_iter().take(3) {
                     if seen_cp.insert(cp.id.clone()) {
@@ -2547,14 +2570,44 @@ fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result<Searc
             tracks: Vec::new(),
         });
     }
+    let cache_key = q.to_lowercase();
+    let now = now_unix_secs();
     let mut auth = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
-        guard.store.record_search(&q, now_unix_secs());
+        guard.store.record_search(&q, now);
         let _ = guard.store.save();
+        if let Some((ts, cached)) = guard.search_cache.get(&cache_key) {
+            if now.saturating_sub(*ts) < 24 * 3600 {
+                return Ok(cached.clone());
+            }
+        }
         guard.store.yt_auth.clone()
     };
-    let token = ensure_valid_access_token(&mut auth)?;
-    search_music_ranked(&token, &q)
+    let result = match ensure_valid_access_token(&mut auth) {
+        Ok(token) => search_music_ranked(&token, &q).or_else(|_| search_music_ranked_zero_quota(&q)),
+        Err(_) => search_music_ranked_zero_quota(&q),
+    }?;
+    if let Ok(mut guard) = state.lock() {
+        guard.search_cache.insert(cache_key, (now, result.clone()));
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+fn get_local_weather(state: State<'_, SharedState>) -> Result<LocalWeather, String> {
+    let now = now_unix_secs();
+    if let Ok(guard) = state.lock() {
+        if let Some((ts, ref wx)) = guard.weather_cache {
+            if now.saturating_sub(ts) < 1800 {
+                return Ok(wx.clone());
+            }
+        }
+    }
+    let wx = fetch_local_weather()?;
+    if let Ok(mut guard) = state.lock() {
+        guard.weather_cache = Some((now, wx.clone()));
+    }
+    Ok(wx)
 }
 
 #[tauri::command]
@@ -2645,6 +2698,8 @@ fn main() {
         lyrics_is_synced: false,
         lyrics_status: "Select a track to load synced lyrics.".to_string(),
         update_info: None,
+        search_cache: HashMap::new(),
+        weather_cache: None,
     }));
 
     let state_for_events = Arc::clone(&shared_state);
@@ -2872,7 +2927,8 @@ fn main() {
             execute_playlist_import,
             apply_imported_taste,
             run_pending_batches_now,
-            clear_pending_batches
+            clear_pending_batches,
+            get_local_weather
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");
