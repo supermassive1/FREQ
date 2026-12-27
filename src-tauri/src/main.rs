@@ -18,7 +18,7 @@ use api::{
     fetch_playlist_tracks, fetch_video_comments_with_fallback, rename_youtube_playlist,
     search_music_ranked, ArtistInfo, SearchDropdownResult, TrackCommentsResponse, fetch_subscribed_artists,
     fetch_suggested_music, fetch_user_playlists, now_unix_secs, open_folder_in_file_manager,
-    rate_youtube_video, resolve_video_id_recursive, fetch_local_weather, fetch_vibe_radio_tracks,
+    rate_youtube_video, resolve_track_artist, resolve_video_id_recursive, fetch_local_weather, fetch_vibe_radio_tracks,
     fetch_vibe_radio_tracks_with_peers, run_oauth_loopback_flow, search_music_ranked_zero_quota,
     upgrade_artwork_url, FreshRelease, LocalWeather, SubscribedArtist, YouTubePlaylistSummary,
 };
@@ -3693,7 +3693,10 @@ fn main() {
             resync_lyrics,
             record_achievement_unlock,
             record_ui_milestone,
-            get_artist_info
+            get_artist_info,
+            browse_playlist_tracks,
+            browse_genre_tracks,
+            play_collection_tracks
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");
@@ -3743,9 +3746,11 @@ fn record_ui_milestone(
 async fn get_artist_info(
     state: State<'_, SharedState>,
     artist_name: String,
+    track_title: Option<String>,
 ) -> Result<ArtistInfo, String> {
-    let clean = clean_artist_name(&artist_name);
-    let lookup = if clean.is_empty() { artist_name.trim().to_string() } else { clean };
+    let raw_title = track_title.as_deref().unwrap_or("");
+    let (resolved, _label) = resolve_track_artist(&artist_name, raw_title);
+    let lookup = if resolved.is_empty() { artist_name.trim().to_string() } else { resolved };
     if lookup.is_empty() {
         return Err("No artist specified.".to_string());
     }
@@ -3753,7 +3758,83 @@ async fn get_artist_info(
         let guard = state.lock().map_err(|e| e.to_string())?;
         guard.store.artist_graphs.get(&lookup.to_lowercase()).cloned()
     };
-    tauri::async_runtime::spawn_blocking(move || fetch_artist_info(&lookup, cached_graph.as_ref()))
+    let raw_artist = artist_name.clone();
+    let title_owned = track_title.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        fetch_artist_info(&raw_artist, title_owned.as_deref(), cached_graph.as_ref())
+    })
         .await
         .map_err(|e| format!("Artist info lookup failed: {e}"))
 }
+
+#[tauri::command]
+async fn browse_playlist_tracks(
+    state: State<'_, SharedState>,
+    playlist_id: String,
+) -> Result<Vec<TrackItem>, String> {
+    let mut auth = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.yt_auth.clone()
+    };
+    let pid = playlist_id.trim().to_string();
+    if pid.is_empty() {
+        return Err("Missing playlist ID.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = ensure_valid_access_token(&mut auth)?;
+        fetch_playlist_tracks(&token, &pid)
+    })
+    .await
+    .map_err(|e| format!("Could not load playlist: {e}"))?
+}
+
+#[tauri::command]
+async fn browse_genre_tracks(
+    state: State<'_, SharedState>,
+    query: String,
+) -> Result<Vec<TrackItem>, String> {
+    let mut auth = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.yt_auth.clone()
+    };
+    let q = query.trim().to_string();
+    if q.is_empty() {
+        return Err("Missing genre query.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = ensure_valid_access_token(&mut auth).unwrap_or_default();
+        fetch_suggested_music(&token, &q)
+    })
+    .await
+    .map_err(|e| format!("Could not load genre mix: {e}"))?
+}
+
+#[tauri::command]
+fn play_collection_tracks(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    tracks: Vec<TrackItem>,
+    start_idx: usize,
+    label: String,
+    playlist_id: Option<String>,
+    shuffle: Option<bool>,
+) -> Result<(), String> {
+    if tracks.is_empty() {
+        return Err("No playable tracks in this collection.".to_string());
+    }
+    let idx = start_idx.min(tracks.len().saturating_sub(1));
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.tracks = tracks;
+        guard.selected_playlist_id = playlist_id.filter(|s| !s.trim().is_empty());
+        guard.radio_mode = false;
+        guard.radio_seed_label.clear();
+        if let Some(sh) = shuffle {
+            guard.shuffle = sh;
+        }
+        guard.status = format!("Playing '{label}'");
+    }
+    select_track_internal(app, state.inner().clone(), idx);
+    Ok(())
+}
+

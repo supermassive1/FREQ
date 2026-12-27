@@ -142,7 +142,7 @@
           <span id="time-display" class="time-display">0:00 / 0:00</span>
         </div>
 
-        <div class="transport-center" id="mini-now-playing" role="button" tabindex="0" title="Open Lyrics Stage">
+        <div class="transport-center" id="mini-now-playing" role="button" tabindex="0" title="Open Lyrics">
           <div id="mini-art" class="mini-art"></div>
           <div class="mini-meta">
             <div id="mini-title" class="mini-title">Not Playing</div>
@@ -173,21 +173,24 @@
               <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
             </svg>
           </button>
-          <button id="btn-lyrics-stage" class="pill-btn">Lyrics Stage</button>
+          <button id="btn-lyrics-stage" class="pill-btn" title="Open Lyrics" aria-label="Open Lyrics">Lyrics</button>
         </div>
       </div>
     </footer>
   </div>
 
-  <!-- FULLSCREEN LYRICS STAGE OVERLAY -->
-  <div id="lyrics-stage" class="lyrics-stage hidden" role="dialog" aria-label="Lyrics Stage">
+  <!-- FULLSCREEN LYRICS OVERLAY -->
+  <div id="lyrics-stage" class="lyrics-stage hidden" role="dialog" aria-label="Lyrics">
     <div id="stage-backdrop" class="stage-backdrop"></div>
     <div class="stage-scrim"></div>
     <div class="stage-topbar">
       <div class="stage-pill-group">
         <button id="stage-btn-options" class="stage-pill-btn">Options</button>
         <button id="stage-btn-resync" class="stage-pill-btn" title="Re-sync lyrics to current playback position without restarting">Resync Lyrics</button>
-        <button id="stage-btn-close" class="stage-pill-btn" aria-label="Exit Lyrics Stage">✕</button>
+        <button id="stage-btn-close" class="stage-pill-btn stage-home-btn" aria-label="Return Home" title="Return to Home">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg>
+          <span>Home</span>
+        </button>
       </div>
       <div class="stage-pill-group" id="stage-right-pills">
         <button id="stage-btn-history" class="stage-pill-btn">History</button>

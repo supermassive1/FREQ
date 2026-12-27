@@ -60,6 +60,15 @@
 
   let nextSnowmanIcicleAt = 13.0;
 
+  // Lyrics Stage musical cast & smooth carousel snow-tracking state
+  let isStageMode = false;
+  let stageArtPerch = null;
+  let fastScanUntil = 0;
+  let snowCouple = { blend: 0, noteTimer: 0.7, spawnedPuff: false };
+  let bunnyFamily = { blend: 0, noteTimer: 0.5, burrowX: 0, puffsDone: [false, false, false, false] };
+  let blackBird = null;
+  let nextStageBirdNoteAt = 0;
+
   let moonProgress = 0.16; // Starts gently rising on the left-upper sky
   let lastMoonX = 0.2;
 
@@ -238,18 +247,41 @@
     }
   }
 
-  function seedGentleDrift(bins, maxH, baseH) {
+  function seedGentleDrift(bins, maxH, baseH, organic = false) {
     const n = bins.length;
     const p1 = Math.random() * Math.PI * 2;
     const p2 = Math.random() * Math.PI * 2;
+    if (!organic) {
+      for (let i = 0; i < n; i++) {
+        const t = i / Math.max(1, n - 1);
+        const edgeFade = Math.sin(t * Math.PI);
+        const wave =
+          0.58 +
+          0.26 * Math.sin(t * 5.2 + p1) +
+          0.16 * Math.cos(t * 9.7 + p2);
+        bins[i] = Math.min(maxH, Math.max(1.2, baseH * wave * Math.pow(edgeFade, 0.36)));
+      }
+      return;
+    }
+
+    // Organic per-card snow profile: distinct snow depths, wind-sculpted slopes, and natural mounds
+    const depthMult = 0.36 + Math.random() * 1.18; // ranges from light frost dusting to cozy pillowy drift
+    const peakCenter = 0.22 + Math.random() * 0.56; // off-center wind-blown peak
+    const skewSlope = (Math.random() - 0.5) * 0.55;
+    const freq1 = 3.2 + Math.random() * 3.6;
+    const freq2 = 7.4 + Math.random() * 5.2;
+    const hasDip = Math.random() < 0.45;
+    const dipPos = 0.28 + Math.random() * 0.44;
     for (let i = 0; i < n; i++) {
       const t = i / Math.max(1, n - 1);
-      const edgeFade = Math.sin(t * Math.PI);
-      const wave =
-        0.58 +
-        0.26 * Math.sin(t * 5.2 + p1) +
-        0.16 * Math.cos(t * 9.7 + p2);
-      bins[i] = Math.min(maxH, Math.max(1.2, baseH * wave * Math.pow(edgeFade, 0.36)));
+      const edgeFade = Math.pow(Math.sin(t * Math.PI), 0.32 + Math.random() * 0.08);
+      const distPeak = Math.abs(t - peakCenter);
+      const mound = 0.65 + 0.58 * Math.exp(-(distPeak * distPeak) / 0.14);
+      const tilt = 1 + (t - 0.5) * skewSlope;
+      const wave = 0.72 + 0.24 * Math.sin(t * freq1 + p1) + 0.14 * Math.cos(t * freq2 + p2);
+      const dip = hasDip ? 1 - 0.34 * Math.exp(-Math.pow(t - dipPos, 2) / 0.03) : 1;
+      const val = baseH * depthMult * mound * tilt * wave * dip * edgeFade;
+      bins[i] = Math.min(maxH, Math.max(0.75, val));
     }
   }
 
@@ -359,13 +391,38 @@
 
     const stageEl = document.getElementById("lyrics-stage");
     const stageVisible = !!(stageEl && !stageEl.classList.contains("hidden"));
+    isStageMode = stageVisible;
+    stageArtPerch = null;
     const launcherEl = document.getElementById("launcher-screen");
     const launcherVisible = !!(launcherEl && !launcherEl.classList.contains("hidden"));
 
     const mainEl = document.querySelector(".main-view");
     const mainRect = mainEl ? mainEl.getBoundingClientRect() : null;
 
-    if (launcherVisible) {
+    if (stageVisible) {
+      const stageArtEl = document.getElementById("stage-art");
+      if (stageArtEl) {
+        const sr = stageArtEl.getBoundingClientRect();
+        if (sr.width >= 90 && sr.height >= 90 && sr.top >= 24 && sr.bottom < vh - 70) {
+          stageArtPerch = {
+            el: stageArtEl,
+            left: sr.left,
+            right: sr.right,
+            top: sr.top,
+            width: sr.width,
+            whiteX: sr.left + sr.width * 0.42,
+            blackX: sr.left + sr.width * 0.58,
+            y: sr.top - 1
+          };
+          perches.push({
+            key: "stage-art-white",
+            el: stageArtEl,
+            x: stageArtPerch.whiteX,
+            y: stageArtPerch.y
+          });
+        }
+      }
+    } else if (launcherVisible) {
       // Launcher owl perches: top edge of launcher card & FREQ launcher title
       const lInner = document.querySelector(".launcher-inner");
       if (lInner) {
@@ -397,7 +454,7 @@
           });
         }
       }
-    } else if (!stageVisible) {
+    } else {
       // Perch 1: FREQ brand logo in the top-left near the hamburger menu
       const brandNameEl = document.querySelector(".brand-name") || document.getElementById("btn-brand-home");
       if (brandNameEl) {
@@ -444,14 +501,17 @@
     const selectors = launcherVisible
       ? [
           { sel: ".launcher-inner", maxH: 15, radius: 18, seed: 4.8 },
-          { sel: ".platform-card", maxH: 11, radius: 12, seed: 3.2 }
+          { sel: ".platform-card", maxH: 11, radius: 12, seed: 3.2, organic: true }
         ]
       : stageVisible
-        ? [{ sel: ".transport-bar", maxH: 34, radius: 4, seed: 13.5 }]
+        ? [
+            { sel: "#stage-art", maxH: 10, radius: 14, seed: 2.8, organic: true },
+            { sel: ".transport-bar", maxH: 34, radius: 4, seed: 13.5 }
+          ]
         : [
             { sel: ".search-pill", maxH: 15, radius: 10, seed: 4.5, icicles: true },
             { sel: ".nav-item.active", maxH: 10, radius: 8, seed: 3.0 },
-            { sel: ".card-art-wrap, .card-art, .np-art-frame, .explore-spot-card", maxH: 13, radius: 10, seed: 4.0, owlPerch: true, inMain: true },
+            { sel: ".card-art-wrap, .card-art, .np-art-frame, .explore-spot-card", maxH: 14, radius: 10, seed: 4.2, owlPerch: true, inMain: true, organic: true },
             { sel: ".panel-box", maxH: 12, radius: 12, seed: 3.2, inMain: true },
             { sel: ".transport-bar", maxH: 34, radius: 4, seed: 14.0 }
           ];
@@ -471,11 +531,27 @@
 
         let clipLeft = r.left + 3;
         let clipRight = r.right - 3;
+        let fadeAlpha = 1;
 
         if (cfg.inMain && mainRect) {
           if (r.top < mainRect.top + 18 || r.top > mainRect.bottom - 14) continue;
           clipLeft = Math.max(clipLeft, mainRect.left + 6);
           clipRight = Math.min(clipRight, mainRect.right - 6);
+          // Clip card snow cleanly inside its carousel row & fade near soft carousel edges
+          const rowEl = el.closest ? el.closest(".card-row") : null;
+          if (rowEl) {
+            const rr = rowEl.getBoundingClientRect();
+            clipLeft = Math.max(clipLeft, rr.left + 2);
+            clipRight = Math.min(clipRight, rr.right - 2);
+            if (rowEl.classList.contains("can-scroll-right") && r.right > rr.right - 46) {
+              const vis = Math.max(0, rr.right - r.left);
+              fadeAlpha = Math.min(fadeAlpha, Math.max(0.12, Math.min(1, vis / 86)));
+            }
+            if (rowEl.classList.contains("can-scroll-left") && r.left < rr.left + 46) {
+              const vis = Math.max(0, r.right - rr.left);
+              fadeAlpha = Math.min(fadeAlpha, Math.max(0.12, Math.min(1, vis / 86)));
+            }
+          }
         }
 
         const visibleW = clipRight - clipLeft;
@@ -483,23 +559,28 @@
 
         const binCount = Math.max(8, Math.floor(visibleW / BIN_PX));
         let cached = ledgeCache.get(el);
-        if (!cached || cached.bins.length !== binCount || cached.maxH !== cfg.maxH) {
+        if (!cached || cached.bins.length !== binCount || cached.baseMaxH !== cfg.maxH) {
           const bins = new Float32Array(binCount);
-          seedGentleDrift(bins, cfg.maxH, cfg.seed);
-          cached = { bins, maxH: cfg.maxH };
+          const variedMaxH = cfg.organic
+            ? Math.max(6.5, cfg.maxH * (0.62 + Math.random() * 0.62))
+            : cfg.maxH;
+          seedGentleDrift(bins, variedMaxH, cfg.seed, !!cfg.organic);
+          cached = { bins, baseMaxH: cfg.maxH, maxH: variedMaxH };
           ledgeCache.set(el, cached);
         }
 
         found.push({
           sel: cfg.sel,
+          el,
           left: clipLeft,
           right: clipRight,
           top: r.top,
           bottom: r.bottom,
           width: visibleW,
-          maxH: cfg.maxH,
+          maxH: cached.maxH,
           radius: cfg.radius,
-          bins: cached.bins
+          bins: cached.bins,
+          fadeAlpha
         });
 
         // Add visible album artwork cards as scenic owl perches (decoupled from search-bar-only icicles)
@@ -872,11 +953,13 @@
     }
   }
 
-  function drawDrift(leftX, topY, width, bins, maxH = 18) {
+  function drawDrift(leftX, topY, width, bins, maxH = 18, alpha = 1) {
     const n = bins.length;
-    if (n < 3) return;
+    if (n < 3 || alpha <= 0.02) return;
     const step = width / (n - 1);
 
+    ctx.save();
+    if (alpha < 0.99) ctx.globalAlpha = alpha;
     ctx.beginPath();
     ctx.moveTo(leftX, topY + 1.5);
     for (let i = 0; i < n; i++) {
@@ -912,6 +995,7 @@
     ctx.strokeStyle = "rgba(255, 255, 255, 0.82)";
     ctx.lineWidth = 1.1;
     ctx.stroke();
+    ctx.restore();
   }
 
   // Sculpted snow-capped alpine mountain range + distant cozy glowing cabin with billowing chimney smoke
@@ -1646,8 +1730,9 @@
       ctx.restore();
     }
 
-    // Periodic stray high roof icicle dropping straight toward the standing snowman!
+    // Periodic stray high roof icicle dropping straight toward the standing snowman (paused while dancing on Lyrics Stage!)
     if (
+      !isStageMode &&
       barLedge &&
       snowman &&
       snowman.state === "standing" &&
@@ -1863,7 +1948,60 @@
 
   // Snowy Owl that glides in, puffs snow clouds on landing/takeoff, and very rarely takes the bunny for a cozy hangout!
   function updateAndDrawSnowOwl(dt, barLedge) {
-    if (!owlPerches.length) {
+    // On Lyrics Stage, invite the white owl straight onto the top of the album artwork for a musical duet!
+    if (isStageMode && stageArtPerch) {
+      if (!owl) {
+        const startX = -44;
+        const startY = Math.max(36, stageArtPerch.y - 68);
+        owl = {
+          state: "stage_duet_approach",
+          perch: { key: "stage-art-white", x: stageArtPerch.whiteX, y: stageArtPerch.y, onSnow: false },
+          visitCabin: false,
+          carryingBunny: false,
+          inBackground: false,
+          depthScale: 1,
+          depthAlpha: 1,
+          x: startX,
+          y: startY,
+          startX,
+          startY,
+          ctrlX: (startX + stageArtPerch.whiteX) * 0.52,
+          ctrlY: Math.max(24, Math.min(startY, stageArtPerch.y) - 42),
+          t: 0,
+          dur: 1.5,
+          dir: 1,
+          wingPhase: 0,
+          perchTimer: 0,
+          perchDur: 9999,
+          blinkTimer: 1.6,
+          blinking: 0,
+          headTilt: 0,
+          headTarget: 0.08,
+          headTimer: 1.4,
+          exitRight: false
+        };
+      } else if (owl.state !== "stage_duet_approach" && owl.state !== "stage_duet_perched") {
+        if (owl.carryingBunny && bunny) {
+          bunny.state = "stage_family";
+          bunny.y = undefined;
+          owl.carryingBunny = false;
+        }
+        setBrandJamming(false);
+        owl.state = "stage_duet_approach";
+        owl.perch = { key: "stage-art-white", x: stageArtPerch.whiteX, y: stageArtPerch.y, onSnow: false };
+        owl.inBackground = false;
+        owl.depthScale = 1;
+        owl.depthAlpha = 1;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.ctrlX = (owl.x + stageArtPerch.whiteX) * 0.5;
+        owl.ctrlY = Math.max(24, Math.min(owl.y, stageArtPerch.y) - 46);
+        owl.t = 0;
+        owl.dur = 1.35;
+      }
+    }
+
+    if (!owlPerches.length && !(isStageMode && stageArtPerch)) {
       if (bunny && (bunny.state === "carried" || bunny.state === "hangout")) {
         bunny.state = "hop";
       }
@@ -2432,6 +2570,74 @@
         // Billowing snow-cloud poof on takeoff!
         spawnOwlSnowCloud(owl.x, owl.y + 1, -owl.dir, owl.perch?.onSnow ? barLedge : null, 1.05);
       }
+    } else if (owl.state === "stage_duet_approach") {
+      setBrandJamming(false);
+      if (!isStageMode || !stageArtPerch) {
+        owl.state = "depart";
+        owl.t = 0;
+        owl.dur = 2.0;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.exitRight = false;
+        owl.ctrlX = Math.max(40, owl.x * 0.5);
+        owl.ctrlY = Math.max(22, owl.y - 45);
+      } else {
+        owl.t += dt / owl.dur;
+        const u = Math.min(1, owl.t);
+        const e = 1 - Math.pow(1 - u, 2.2);
+        const inv = 1 - e;
+        const prevX = owl.x;
+        owl.x = inv * inv * owl.startX + 2 * inv * e * owl.ctrlX + e * e * stageArtPerch.whiteX;
+        owl.y = inv * inv * owl.startY + 2 * inv * e * owl.ctrlY + e * e * stageArtPerch.y;
+        owl.dir = owl.x < prevX ? -1 : 1;
+
+        const flapSpeed = u > 0.76 ? 17 : 10.5;
+        owl.wingPhase += dt * flapSpeed;
+        wingLift = Math.sin(owl.wingPhase) * (u > 0.78 ? 10 : 13.5);
+        bodyLean = u > 0.78 ? (1 - u) * 1.0 : 0.24;
+
+        if (u >= 1) {
+          owl.state = "stage_duet_perched";
+          owl.x = stageArtPerch.whiteX;
+          owl.y = stageArtPerch.y;
+          owl.dir = 1;
+          spawnOwlSnowCloud(stageArtPerch.whiteX, stageArtPerch.y + 1, 0, null, 0.72);
+        }
+      }
+    } else if (owl.state === "stage_duet_perched") {
+      setBrandJamming(false);
+      if (!isStageMode || !stageArtPerch) {
+        owl.state = "depart";
+        owl.t = 0;
+        owl.dur = 2.1;
+        owl.startX = owl.x;
+        owl.startY = owl.y;
+        owl.exitRight = false;
+        owl.ctrlX = Math.max(40, owl.x * 0.45);
+        owl.ctrlY = Math.max(22, owl.y - 54);
+        owl.dir = -1;
+        spawnOwlSnowCloud(owl.x, owl.y + 1, 1, null, 0.75);
+      } else {
+        isFlying = false;
+        owl.x = stageArtPerch.whiteX;
+        owl.y = stageArtPerch.y;
+
+        owl.blinkTimer -= dt;
+        if (owl.blinkTimer <= 0) {
+          owl.blinking = 0.16;
+          owl.blinkTimer = 2.1 + Math.random() * 2.5;
+        }
+        if (owl.blinking > 0) owl.blinking = Math.max(0, owl.blinking - dt);
+
+        // Gentle musical sway & affectionate tilt toward the black bird beside it
+        owl.headTilt = 0.08 + Math.sin(simTime * 3.1) * 0.16;
+
+        if (simTime >= nextStageBirdNoteAt) {
+          nextStageBirdNoteAt = simTime + 1.15 + Math.random() * 0.95;
+          const midX = stageArtPerch.whiteX + (stageArtPerch.blackX - stageArtPerch.whiteX) * (0.25 + Math.random() * 0.5);
+          spawnOwlMusicNote(midX, stageArtPerch.y - 6);
+        }
+      }
     } else if (owl.state === "depart") {
       setBrandJamming(false);
       owl.t += dt / owl.dur;
@@ -2529,15 +2735,20 @@
       g.arc(7.8, -11.4, 4.9, 0, Math.PI * 2);
       g.fill();
 
-      // Golden owl eye & dark beak
-      g.fillStyle = "#f59e0b";
+      // Friendly sky-blue owl eye & dark beak
+      g.fillStyle = "#38bdf8";
       g.beginPath();
-      g.arc(9.4, -12.0, 1.45, 0, Math.PI * 2);
+      g.arc(9.4, -12.0, 1.5, 0, Math.PI * 2);
       g.fill();
-      g.fillStyle = "#111827";
+      g.fillStyle = "#0f172a";
       g.beginPath();
-      g.arc(9.6, -12.0, 0.75, 0, Math.PI * 2);
+      g.arc(9.6, -12.0, 0.72, 0, Math.PI * 2);
       g.fill();
+      g.fillStyle = "#ffffff";
+      g.beginPath();
+      g.arc(9.25, -12.35, 0.35, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = "#1e293b";
       g.beginPath();
       g.moveTo(12.2, -11.3);
       g.lineTo(14.5, -10.5);
@@ -2576,10 +2787,11 @@
       const isJammingBrand =
         (owl.state === "perched" || owl.state === "hangout") &&
         !!(owl.perch && (owl.perch.key === "brand" || owl.perch.key === "launcher-brand"));
-      const jamBeat = simTime * 6.8;
-      const jamBob = isJammingBrand ? Math.abs(Math.sin(jamBeat)) * 2.1 : 0;
-      const jamSway = isJammingBrand ? Math.sin(jamBeat * 0.5) * 0.08 : 0;
-      const breathe = isJammingBrand ? jamBob * 0.55 : Math.sin(simTime * 2.4) * 0.4;
+      const isStageDuet = owl.state === "stage_duet_perched";
+      const jamBeat = simTime * (isStageDuet ? 5.6 : 6.8);
+      const jamBob = isJammingBrand ? Math.abs(Math.sin(jamBeat)) * 2.1 : isStageDuet ? Math.abs(Math.sin(jamBeat)) * 1.45 : 0;
+      const jamSway = isJammingBrand ? Math.sin(jamBeat * 0.5) * 0.08 : isStageDuet ? Math.sin(jamBeat * 0.5) * 0.07 : 0;
+      const breathe = isJammingBrand || isStageDuet ? jamBob * 0.55 : Math.sin(simTime * 2.4) * 0.4;
 
       // Soft pulsing luminous aura behind the owl while jamming on the FREQ logo
       if (isJammingBrand) {
@@ -2660,16 +2872,17 @@
         g.strokeStyle = "#334155";
         g.lineWidth = 1.05;
         g.beginPath();
-        g.moveTo(-3.2, -0.2);
-        g.lineTo(-1.0, -0.2);
-        g.moveTo(1.0, -0.2);
-        g.lineTo(3.2, -0.2);
+        g.arc(-2.1, -0.1, 1.15, Math.PI * 1.12, Math.PI * 1.88);
+        g.stroke();
+        g.beginPath();
+        g.arc(2.1, -0.1, 1.15, Math.PI * 1.12, Math.PI * 1.88);
         g.stroke();
       } else {
-        g.fillStyle = "#f59e0b";
+        // Friendly bright sky-blue eyes with gentle pupils & warm catchlights
+        g.fillStyle = "#38bdf8";
         g.beginPath();
-        g.arc(-2.1, -0.3, 1.5, 0, Math.PI * 2);
-        g.arc(2.1, -0.3, 1.5, 0, Math.PI * 2);
+        g.arc(-2.1, -0.3, 1.6, 0, Math.PI * 2);
+        g.arc(2.1, -0.3, 1.6, 0, Math.PI * 2);
         g.fill();
 
         g.fillStyle = "#0f172a";
@@ -2680,8 +2893,8 @@
 
         g.fillStyle = "#ffffff";
         g.beginPath();
-        g.arc(-2.45, -0.65, 0.35, 0, Math.PI * 2);
-        g.arc(1.75, -0.65, 0.35, 0, Math.PI * 2);
+        g.arc(-2.5, -0.7, 0.42, 0, Math.PI * 2);
+        g.arc(1.7, -0.7, 0.42, 0, Math.PI * 2);
         g.fill();
       }
 
@@ -2720,6 +2933,332 @@
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  // Sleek Midnight-Ebony Black Bird that joins the White Bird atop the Lyrics Stage album artwork!
+  function updateAndDrawBlackBird(dt) {
+    if (isStageMode && stageArtPerch) {
+      if (!blackBird) {
+        const startX = vw + 44;
+        const startY = Math.max(40, stageArtPerch.y - 62);
+        blackBird = {
+          state: "approach", // approach | perched | depart
+          x: startX,
+          y: startY,
+          startX,
+          startY,
+          ctrlX: (startX + stageArtPerch.blackX) * 0.5,
+          ctrlY: Math.max(24, Math.min(startY, stageArtPerch.y) - 44),
+          t: 0,
+          dur: 1.72,
+          dir: -1,
+          wingPhase: 0,
+          blinkTimer: 1.9,
+          blinking: 0,
+          headTilt: -0.08
+        };
+      } else if (blackBird.state === "depart") {
+        blackBird.state = "approach";
+        blackBird.startX = blackBird.x;
+        blackBird.startY = blackBird.y;
+        blackBird.ctrlX = (blackBird.x + stageArtPerch.blackX) * 0.5;
+        blackBird.ctrlY = Math.max(24, Math.min(blackBird.y, stageArtPerch.y) - 40);
+        blackBird.t = 0;
+        blackBird.dur = 1.25;
+      }
+    } else if (blackBird && blackBird.state !== "depart") {
+      blackBird.state = "depart";
+      blackBird.t = 0;
+      blackBird.dur = 1.85;
+      blackBird.startX = blackBird.x;
+      blackBird.startY = blackBird.y;
+      blackBird.ctrlX = Math.min(vw - 40, blackBird.x + vw * 0.28);
+      blackBird.ctrlY = Math.max(22, blackBird.y - 52);
+      blackBird.dir = 1;
+      spawnPowderPuff(blackBird.x, blackBird.y + 1, -1, 5, 0.7);
+    }
+
+    if (!blackBird) return;
+
+    let isFlying = true;
+    let wingLift = 0;
+    let bodyLean = 0;
+
+    if (blackBird.state === "approach" && stageArtPerch) {
+      blackBird.t += dt / blackBird.dur;
+      const u = Math.min(1, blackBird.t);
+      const e = 1 - Math.pow(1 - u, 2.25);
+      const inv = 1 - e;
+      const prevX = blackBird.x;
+      blackBird.x = inv * inv * blackBird.startX + 2 * inv * e * blackBird.ctrlX + e * e * stageArtPerch.blackX;
+      blackBird.y = inv * inv * blackBird.startY + 2 * inv * e * blackBird.ctrlY + e * e * stageArtPerch.y;
+      blackBird.dir = blackBird.x < prevX ? -1 : 1;
+
+      const flapSpeed = u > 0.78 ? 19 : 13.5;
+      blackBird.wingPhase += dt * flapSpeed;
+      wingLift = Math.sin(blackBird.wingPhase) * (u > 0.8 ? 9 : 12.5);
+      bodyLean = u > 0.8 ? (1 - u) * 0.9 : 0.22;
+
+      if (u >= 1) {
+        blackBird.state = "perched";
+        blackBird.x = stageArtPerch.blackX;
+        blackBird.y = stageArtPerch.y;
+        blackBird.dir = -1;
+        spawnPowderPuff(stageArtPerch.blackX, stageArtPerch.y + 1, 1, 6, 0.75);
+      }
+    } else if (blackBird.state === "perched" && stageArtPerch) {
+      isFlying = false;
+      blackBird.x = stageArtPerch.blackX;
+      blackBird.y = stageArtPerch.y;
+
+      blackBird.blinkTimer -= dt;
+      if (blackBird.blinkTimer <= 0) {
+        blackBird.blinking = 0.14;
+        blackBird.blinkTimer = 1.9 + Math.random() * 2.6;
+      }
+      if (blackBird.blinking > 0) blackBird.blinking = Math.max(0, blackBird.blinking - dt);
+
+      // Gentle opposite-beat musical head bob leaning fondly toward the white bird
+      blackBird.headTilt = -0.09 + Math.sin(simTime * 3.1 + 1.15) * 0.15;
+    } else if (blackBird.state === "depart") {
+      blackBird.t += dt / blackBird.dur;
+      const u = Math.min(1, blackBird.t);
+      const e = u * u * (3 - 2 * u);
+      const inv = 1 - e;
+      const endX = vw + 54;
+      const endY = Math.max(24, blackBird.startY - 64);
+      blackBird.x = inv * inv * blackBird.startX + 2 * inv * e * blackBird.ctrlX + e * e * endX;
+      blackBird.y = inv * inv * blackBird.startY + 2 * inv * e * blackBird.ctrlY + e * e * endY;
+      blackBird.dir = 1;
+
+      blackBird.wingPhase += dt * 15;
+      wingLift = Math.sin(blackBird.wingPhase) * 12;
+      bodyLean = 0.22;
+
+      if (u >= 1) {
+        blackBird = null;
+        return;
+      }
+    }
+
+    drawBlackBird(blackBird, isFlying, wingLift, bodyLean);
+  }
+
+  function drawBlackBird(b, isFlying, wingLift, bodyLean) {
+    ctx.save();
+    ctx.translate(b.x, b.y);
+
+    // Exact same plump owl model as the White Snowy Owl — in friendly midnight-black plumage with bright white eyes!
+    if (isFlying) {
+      ctx.scale(b.dir, 1);
+      ctx.rotate(bodyLean * 0.45);
+
+      // Far dark wing behind body
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath();
+      ctx.moveTo(-2, -10);
+      ctx.quadraticCurveTo(-13, -15 - wingLift * 0.85, -24, -10 - wingLift * 0.95);
+      ctx.quadraticCurveTo(-12, -5 - wingLift * 0.35, -3, -6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tail feathers
+      ctx.fillStyle = "#172033";
+      ctx.beginPath();
+      ctx.moveTo(-6, -6);
+      ctx.lineTo(-15, -3);
+      ctx.lineTo(-13, -8.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Plump midnight-black owl body
+      ctx.fillStyle = "#111827";
+      ctx.beginPath();
+      ctx.ellipse(0, -8.5, 9.5, 5.8, -0.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(148, 163, 184, 0.28)";
+      ctx.fillRect(-4, -10, 2.2, 1.1);
+      ctx.fillRect(-1, -8, 2.4, 1.1);
+
+      // Round owl head
+      ctx.fillStyle = "#182132";
+      ctx.beginPath();
+      ctx.arc(7.8, -11.4, 4.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Friendly crisp white eye & soft slate beak
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(9.4, -12.0, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.arc(9.6, -12.0, 0.72, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#e0f2fe";
+      ctx.beginPath();
+      ctx.arc(9.25, -12.35, 0.32, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#94a3b8";
+      ctx.beginPath();
+      ctx.moveTo(12.2, -11.3);
+      ctx.lineTo(14.5, -10.5);
+      ctx.lineTo(12.1, -9.8);
+      ctx.closePath();
+      ctx.fill();
+
+      // Near outstretched dark wing with soft silver feather bars
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.moveTo(1, -10);
+      ctx.quadraticCurveTo(-8, -19 - wingLift, -22, -13 - wingLift * 1.15);
+      ctx.quadraticCurveTo(-11, -6 - wingLift * 0.35, 3, -6.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.32)";
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(-10, -13 - wingLift * 0.65);
+      ctx.lineTo(-14, -12 - wingLift * 0.78);
+      ctx.moveTo(-14, -11.5 - wingLift * 0.75);
+      ctx.lineTo(-18, -10.5 - wingLift * 0.92);
+      ctx.stroke();
+
+      // Tucked talons
+      ctx.strokeStyle = "#64748b";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(1, -3);
+      ctx.lineTo(2.5, 0);
+      ctx.moveTo(4, -3);
+      ctx.lineTo(5.2, 0);
+      ctx.stroke();
+    } else {
+      const jamBeat = simTime * 5.6 + 0.85;
+      const jamBob = Math.abs(Math.sin(jamBeat)) * 1.45;
+      const jamSway = Math.sin(jamBeat * 0.5) * 0.07;
+      const breathe = jamBob * 0.55;
+
+      // Ground shadow on snowy album art edge
+      ctx.fillStyle = "rgba(15, 23, 42, 0.34)";
+      ctx.beginPath();
+      ctx.ellipse(0, 0.5, 6.8, 1.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Owl talons
+      ctx.strokeStyle = "#64748b";
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-2.6, -1.5);
+      ctx.lineTo(-3.2, 0.6);
+      ctx.moveTo(2.6, -1.5);
+      ctx.lineTo(3.2, 0.6);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.rotate(jamSway);
+
+      // Tucked tail feathers mirrored outward to the right
+      ctx.fillStyle = "#172033";
+      ctx.beginPath();
+      ctx.moveTo(3.5, -3);
+      ctx.lineTo(7.5, 2.2);
+      ctx.lineTo(2.5, 1.4);
+      ctx.closePath();
+      ctx.fill();
+
+      // Plump midnight-ebony owl body (same exact silhouette as the white owl!)
+      const bodyGrad = ctx.createRadialGradient(-1.5, -10, 1, 0, -8, 10);
+      bodyGrad.addColorStop(0, "#334155");
+      bodyGrad.addColorStop(0.58, "#172033");
+      bodyGrad.addColorStop(1, "#090d16");
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, -8.2 + breathe * 0.4, 6.8, 8.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Soft tucked wing arcs & delicate silver feather bars
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.32)";
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.arc(-2.5, -7.8, 5.2, Math.PI * 0.65, Math.PI * 1.45);
+      ctx.arc(2.5, -7.8, 5.2, -Math.PI * 0.45, Math.PI * 0.35);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(148, 163, 184, 0.32)";
+      ctx.fillRect(-4.2, -9.5, 1.8, 1);
+      ctx.fillRect(2.4, -9.2, 1.8, 1);
+      ctx.fillRect(-3.6, -6.4, 1.9, 1);
+      ctx.fillRect(1.8, -6.2, 1.9, 1);
+
+      // Round front-facing owl head (exact same geometry as the white owl!)
+      ctx.save();
+      ctx.translate(0, -15.6 + breathe);
+      ctx.rotate(b.headTilt);
+
+      const headGrad = ctx.createRadialGradient(-1.2, -1.6, 0.8, 0, 0, 5.6);
+      headGrad.addColorStop(0, "#334155");
+      headGrad.addColorStop(0.62, "#151e30");
+      headGrad.addColorStop(1, "#0a0f1c");
+      ctx.fillStyle = headGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Soft facial disc around eyes
+      ctx.fillStyle = "rgba(51, 65, 85, 0.55)";
+      ctx.beginPath();
+      ctx.ellipse(0, 0.4, 4.3, 3.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Friendly crisp white owl eyes (happy curved arcs when blinking!)
+      if (b.blinking > 0) {
+        ctx.strokeStyle = "#e2e8f0";
+        ctx.lineWidth = 1.05;
+        ctx.beginPath();
+        ctx.arc(-2.1, -0.1, 1.15, Math.PI * 1.12, Math.PI * 1.88);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(2.1, -0.1, 1.15, Math.PI * 1.12, Math.PI * 1.88);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(-2.1, -0.3, 1.6, 0, Math.PI * 2);
+        ctx.arc(2.1, -0.3, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.arc(-2.1, -0.3, 0.78, 0, Math.PI * 2);
+        ctx.arc(2.1, -0.3, 0.78, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#e0f2fe";
+        ctx.beginPath();
+        ctx.arc(-2.48, -0.68, 0.36, 0, Math.PI * 2);
+        ctx.arc(1.72, -0.68, 0.36, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Cute diamond owl beak
+      ctx.fillStyle = "#94a3b8";
+      ctx.beginPath();
+      ctx.moveTo(0, 0.4);
+      ctx.lineTo(-1.1, 1.7);
+      ctx.lineTo(0, 2.5);
+      ctx.lineTo(1.1, 1.7);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+      ctx.restore();
+    }
+
+    ctx.restore();
   }
 
   function getSnowYAt(barLedge, x) {
@@ -2920,6 +3459,28 @@
     if (!snowman || !barLedge) return;
     const groundY = getSnowYAt(barLedge, snowman.x);
 
+    // Smoothly spawn Mrs. Snowwoman beside Mr. Snowman so they dance together on Lyrics Stage!
+    const coupleTarget = isStageMode ? 1 : 0;
+    snowCouple.blend += (coupleTarget - snowCouple.blend) * Math.min(1, dt * (isStageMode ? 2.4 : 2.8));
+    if (Math.abs(snowCouple.blend - coupleTarget) < 0.005) snowCouple.blend = coupleTarget;
+
+    if (isStageMode) {
+      if (snowman.state === "knocked") {
+        snowman.state = "rebuilding";
+        snowman.rebuildProgress = 0.25;
+      }
+      if (snowman.hatState !== "on") {
+        snowman.hatState = "on";
+        snowman.fallenHat = null;
+      }
+      if (snowCouple.blend > 0.12 && !snowCouple.spawnedPuff) {
+        snowCouple.spawnedPuff = true;
+        spawnPowderPuff(snowman.x + 17, groundY - 12, 1, 9, 0.95);
+      }
+    } else if (snowCouple.blend < 0.04) {
+      snowCouple.spawnedPuff = false;
+    }
+
     if (snowman.state === "knocked") {
       snowman.rebuildTimer -= dt;
       snowman.baseSlump = Math.max(0, snowman.baseSlump - dt * 0.16);
@@ -2941,7 +3502,7 @@
     }
 
     if (snowman.state === "rebuilding") {
-      snowman.rebuildProgress = Math.min(1, snowman.rebuildProgress + dt * 1.45);
+      snowman.rebuildProgress = Math.min(1, snowman.rebuildProgress + dt * (isStageMode ? 2.6 : 1.45));
       if (snowman.rebuildProgress >= 1) {
         snowman.state = "standing";
         snowman.wobble = 0.08;
@@ -3051,14 +3612,31 @@
       ? 0.25 + 0.75 * (1 - Math.pow(1 - snowman.rebuildProgress, 3))
       : 1;
 
+    const coupleE = snowCouple.blend * snowCouple.blend * (3 - 2 * snowCouple.blend);
+    const isDancingCouple = coupleE > 0.02 && snowman.state === "standing";
+    const dancePhase = simTime * 4.5;
+    const manDanceHop = isDancingCouple ? Math.abs(Math.sin(dancePhase)) * 3.8 * coupleE : 0;
+    const manDanceSway = isDancingCouple ? Math.sin(dancePhase) * 0.115 * coupleE : 0;
+    const manShiftX = isDancingCouple ? -9.5 * coupleE + Math.sin(dancePhase * 0.5) * 2.2 * coupleE : 0;
+    const manX = snowman.x + manShiftX;
+    const manGroundY = getSnowYAt(barLedge, manX);
+
+    if (isDancingCouple && coupleE > 0.65) {
+      snowCouple.noteTimer -= dt;
+      if (snowCouple.noteTimer <= 0) {
+        snowCouple.noteTimer = 1.65 + Math.random() * 1.05;
+        spawnOwlMusicNote(snowman.x + 3 + (Math.random() - 0.5) * 14, manGroundY - 44);
+      }
+    }
+
     ctx.save();
-    ctx.translate(snowman.x, groundY);
-    ctx.rotate(snowman.wobble + pickupLean);
+    ctx.translate(manX, manGroundY - manDanceHop);
+    ctx.rotate(snowman.wobble + pickupLean + manDanceSway);
     ctx.scale(scale, scale);
 
     ctx.fillStyle = "rgba(86, 114, 152, 0.3)";
     ctx.beginPath();
-    ctx.ellipse(0, 1, 13, 3, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 1 + manDanceHop, Math.max(8, 13 - manDanceHop * 0.45), 3, 0, 0, Math.PI * 2);
     ctx.fill();
 
     const drawBall = (cy, r) => {
@@ -3074,10 +3652,11 @@
 
     drawBall(-8.5, 11.2);
 
-    // Twig arms react expressively: startled raise when looking up, or reaching to pick up the dropped hat!
+    // Twig arms react expressively: dancing waltz with Mrs. Snowwoman, startled raise, or hat pickup!
     const isLookingUp = snowman.hatState === "bonked_look_up";
     const isPickingHat = snowman.hatState === "pickup_hat" && snowman.fallenHat;
     const hatSide = snowman.fallenHat ? snowman.fallenHat.side : 1;
+    const waltzLift = Math.sin(dancePhase) * 3.2;
 
     ctx.strokeStyle = "#6b4730";
     ctx.lineWidth = 1.65;
@@ -3095,6 +3674,11 @@
       ctx.lineTo(-16.2, -31.5);
       ctx.moveTo(-13.5, -28);
       ctx.lineTo(-17.8, -33.8);
+    } else if (isDancingCouple && coupleE > 0.35) {
+      ctx.moveTo(-7.5, -20);
+      ctx.lineTo(-16.5, -28.5 + waltzLift);
+      ctx.moveTo(-13.2, -25.8 + waltzLift * 0.65);
+      ctx.lineTo(-17.5, -31.5 + waltzLift);
     } else {
       ctx.moveTo(-7.5, -20);
       ctx.lineTo(-17, -26);
@@ -3102,7 +3686,7 @@
       ctx.lineTo(-16.5, -29);
     }
 
-    // Right arm
+    // Right arm (reaches warmly to hold Mrs. Snowwoman's hand while dancing!)
     if (isPickingHat && hatSide > 0 && hatWorldDraw) {
       const localX = hatWorldDraw.x - snowman.x;
       const localY = hatWorldDraw.y - groundY;
@@ -3113,6 +3697,9 @@
       ctx.lineTo(16.2, -31.0);
       ctx.moveTo(13.5, -27.5);
       ctx.lineTo(17.8, -33.2);
+    } else if (isDancingCouple && coupleE > 0.35) {
+      ctx.moveTo(7.5, -20);
+      ctx.lineTo(14.2, -21.8 - waltzLift * 0.45);
     } else {
       ctx.moveTo(7.5, -20);
       ctx.lineTo(17, -25.5);
@@ -3143,9 +3730,9 @@
     ctx.arc(0, -16.6, 1.3, 0, Math.PI * 2);
     ctx.fill();
 
-    // Eyes & expression shift upward when bonked by an icicle, or glance toward his hat while picking it up
+    // Eyes & expression shift upward when bonked by an icicle, glance toward hat, or look happily toward Snow Woman
     const eyeShiftY = isLookingUp ? -2.2 : (isPickingHat && pickupProgress < 0.55 ? 0.9 : 0);
-    const eyeShiftX = isPickingHat && pickupProgress < 0.55 ? hatSide * 1.1 : 0;
+    const eyeShiftX = isPickingHat && pickupProgress < 0.55 ? hatSide * 1.1 : isDancingCouple ? 0.65 * coupleE : 0;
 
     ctx.beginPath();
     ctx.arc(-2.3 + eyeShiftX, -33.5 + eyeShiftY, 1.05, 0, Math.PI * 2);
@@ -3186,7 +3773,7 @@
     if (snowman.hatState === "on") {
       ctx.save();
       ctx.translate(0, -38);
-      ctx.rotate(-0.07);
+      ctx.rotate(-0.07 + (isDancingCouple ? Math.sin(dancePhase) * 0.08 * coupleE : 0));
       ctx.fillStyle = "#181e2c";
       ctx.fillRect(-8, -1, 16, 2.3);
       ctx.fillRect(-5.2, -9.2, 10.4, 8.6);
@@ -3196,6 +3783,13 @@
     }
 
     ctx.restore();
+
+    // Draw Mrs. Snowwoman spawning & dancing hand-in-hand beside Mr. Snowman on Lyrics Stage!
+    if (coupleE > 0.015) {
+      const womanX = snowman.x + 16.5 * coupleE + Math.sin(dancePhase * 0.5) * 2.2 * coupleE;
+      const womanGroundY = getSnowYAt(barLedge, womanX);
+      drawSnowwoman(womanX, womanGroundY, coupleE, dancePhase);
+    }
 
     // Render the dropped / being-picked-up top hat in world space
     if (hatWorldDraw) {
@@ -3209,6 +3803,143 @@
       ctx.fillRect(-5.2, -3.1, 10.4, 2.1);
       ctx.restore();
     }
+  }
+
+  function drawSnowwoman(wx, groundY, blend, dancePhase) {
+    const hop = Math.abs(Math.sin(dancePhase + 0.32)) * 4.0 * blend;
+    const sway = -Math.sin(dancePhase) * 0.12 * blend;
+    const popScale = 0.25 + 0.75 * blend;
+    const waltzLift = Math.sin(dancePhase) * 3.0;
+
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, blend * 1.35);
+    ctx.translate(wx, groundY - hop);
+    ctx.rotate(sway);
+    ctx.scale(popScale, popScale);
+
+    // Soft snow shadow
+    ctx.fillStyle = "rgba(86, 114, 152, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(0, 1 + hop, Math.max(7, 11.8 - hop * 0.45), 2.7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const drawBall = (cy, r) => {
+      const g = ctx.createRadialGradient(-r * 0.3, cy - r * 0.3, r * 0.12, 0, cy, r);
+      g.addColorStop(0, "#ffffff");
+      g.addColorStop(0.72, "#f3f6fe");
+      g.addColorStop(1, "#cad9f0");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    // Graceful tapered base snowball
+    drawBall(-8.0, 10.2);
+
+    // Twig arms: left arm holds Mr. Snowman's hand, right arm lifts in a graceful waltz!
+    ctx.strokeStyle = "#6b4730";
+    ctx.lineWidth = 1.55;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-6.8, -19);
+    ctx.lineTo(-13.8, -21.2 - waltzLift * 0.45);
+    ctx.moveTo(6.8, -19);
+    ctx.lineTo(15.6, -27.2 - waltzLift);
+    ctx.moveTo(12.2, -24.6 - waltzLift * 0.65);
+    ctx.lineTo(16.6, -30.2 - waltzLift);
+    ctx.stroke();
+
+    drawBall(-19.8, 7.8);
+    drawBall(-30.0, 6.1);
+
+    // Berry-rose knit scarf with fluttering ribbon tail
+    const scarfWave = Math.sin(simTime * 4.8 + 1.2) * 2.1;
+    ctx.fillStyle = "#db2777";
+    ctx.beginPath();
+    ctx.roundRect(-6.4, -25.6, 12.8, 3.4, 1.7);
+    ctx.fill();
+    ctx.strokeStyle = "#f472b6";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-3.6, -24.0);
+    ctx.quadraticCurveTo(-8.2, -20.6 + scarfWave, -9.2, -15.4 + scarfWave * 0.7);
+    ctx.stroke();
+
+    // Rose-pearl snow buttons
+    ctx.fillStyle = "#f472b6";
+    ctx.beginPath();
+    ctx.arc(0, -19.8, 1.25, 0, Math.PI * 2);
+    ctx.arc(0, -15.5, 1.25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rosy cheeks
+    ctx.fillStyle = "rgba(244, 114, 182, 0.36)";
+    ctx.beginPath();
+    ctx.ellipse(-3.2, -29.2, 1.35, 0.85, 0, 0, Math.PI * 2);
+    ctx.ellipse(3.0, -29.2, 1.35, 0.85, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Eyes with cute eyelashes glancing warmly toward Mr. Snowman
+    ctx.fillStyle = "#1a202e";
+    ctx.beginPath();
+    ctx.arc(-2.4, -31.5, 1.0, 0, Math.PI * 2);
+    ctx.arc(1.9, -31.5, 1.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#1a202e";
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(-3.2, -32.2);
+    ctx.lineTo(-4.1, -33.0);
+    ctx.moveTo(2.7, -32.2);
+    ctx.lineTo(3.6, -33.0);
+    ctx.stroke();
+
+    // Happy smile
+    ctx.fillStyle = "#1a202e";
+    for (let m = -2; m <= 2; m++) {
+      ctx.beginPath();
+      ctx.arc(m * 1.25 - 0.2, -27.8 - (m * m) * 0.12, 0.52, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Petite carrot nose pointing gently toward Mr. Snowman
+    ctx.fillStyle = "#fb923c";
+    ctx.beginPath();
+    ctx.moveTo(-0.2, -30.4);
+    ctx.lineTo(-5.8, -29.4);
+    ctx.lineTo(-0.2, -28.6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Stylish berry-plum winter beret with fluffy pom-pom & tiny holly accent!
+    ctx.save();
+    ctx.translate(0.4, -35.2);
+    ctx.rotate(0.12 - Math.sin(dancePhase) * 0.07);
+    ctx.fillStyle = "#be185d";
+    ctx.beginPath();
+    ctx.ellipse(0, -1.6, 7.6, 3.8, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f9a8d4";
+    ctx.beginPath();
+    ctx.roundRect(-6.2, -0.4, 12.4, 2.0, 1.0);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(0.5, -5.6, 1.9, 0, Math.PI * 2);
+    ctx.fill();
+    // Tiny holly leaf + berry
+    ctx.fillStyle = "#16a34a";
+    ctx.beginPath();
+    ctx.ellipse(4.5, -0.8, 1.9, 0.9, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f43f5e";
+    ctx.beginPath();
+    ctx.arc(3.6, -0.4, 0.85, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
   }
 
   function pickBunnyOutcome() {
@@ -3225,6 +3956,179 @@
   function updateAndDrawBunny(dt, barLedge) {
     if (!barLedge) {
       bunny = null;
+      return;
+    }
+
+    // On Lyrics Stage: Mr. Rabbit stops jumping, sits facing the screen, and Mrs. Rabbit + 3 baby bunnies emerge from the snow burrow to dance with music notes!
+    const familyTarget = isStageMode ? 1 : 0;
+    bunnyFamily.blend += (familyTarget - bunnyFamily.blend) * Math.min(1, dt * (isStageMode ? 1.55 : 2.6));
+    if (Math.abs(bunnyFamily.blend - familyTarget) < 0.005) bunnyFamily.blend = familyTarget;
+
+    const maxSafeBurrow = snowman ? snowman.x - 110 : barLedge.left + barLedge.width * 0.34;
+    const desiredBurrowX = Math.max(
+      barLedge.left + 86,
+      Math.min(barLedge.left + barLedge.width * 0.31, maxSafeBurrow)
+    );
+    bunnyFamily.burrowX = desiredBurrowX;
+
+    if (isStageMode) {
+      if (!bunny) {
+        bunny = {
+          x: desiredBurrowX - 24,
+          dir: 1,
+          state: "stage_family",
+          stageFromX: desiredBurrowX - 24,
+          stageMoveT: 1,
+          hopPhase: 0,
+          pauseTimer: 0,
+          wiggleTime: 0,
+          hopsUntilPause: 4,
+          interactedSnowman: false,
+          actionT: 0,
+          actionDur: 0.8,
+          startX: 0,
+          targetX: 0,
+          arcH: 48,
+          jumpY: 0,
+          rot: 0,
+          knockedTriggered: false,
+          blinkTimer: 1.8,
+          blinking: 0
+        };
+      } else if (
+        bunny.state !== "stage_family" &&
+        bunny.state !== "carried" &&
+        bunny.state !== "hangout" &&
+        bunny.state !== "in_cabin"
+      ) {
+        bunny.state = "stage_family";
+        bunny.stageFromX = Math.max(barLedge.left + 32, Math.min(barLedge.right - 32, bunny.x));
+        bunny.stageMoveT = 0;
+        bunny.hopPhase = 0;
+        bunny.rot = 0;
+      }
+    } else if (bunny && bunny.state === "stage_family" && bunnyFamily.blend <= 0.02) {
+      bunny.state = "hop";
+      bunny.dir = 1;
+      bunny.hopPhase = 0;
+      bunny.interactedSnowman = false;
+      bunnyFamily.puffsDone = [false, false, false, false];
+    }
+
+    if ((bunny && bunny.state === "stage_family") || bunnyFamily.blend > 0.01) {
+      const bxTarget = desiredBurrowX - 24;
+      if (bunny && bunny.state === "stage_family") {
+        bunny.stageMoveT = Math.min(1, (bunny.stageMoveT ?? 1) + dt * 1.65);
+        const mt = bunny.stageMoveT;
+        const me = mt * mt * (3 - 2 * mt);
+        bunny.x = (bunny.stageFromX ?? bxTarget) + (bxTarget - (bunny.stageFromX ?? bxTarget)) * me;
+
+        bunny.blinkTimer = (bunny.blinkTimer ?? 2.0) - dt;
+        if (bunny.blinkTimer <= 0) {
+          bunny.blinking = 0.14;
+          bunny.blinkTimer = 2.0 + Math.random() * 2.5;
+        }
+        if (bunny.blinking > 0) bunny.blinking = Math.max(0, bunny.blinking - dt);
+      }
+
+      const bBlend = bunnyFamily.blend;
+      const burrowCenterX = desiredBurrowX + 14;
+      const burrowGroundY = getSnowYAt(barLedge, burrowCenterX);
+
+      // Draw cozy snow-burrow opening where Mrs. Rabbit & the babies emerge from the snow!
+      if (bBlend > 0.03) {
+        const holeAlpha = Math.min(1, bBlend * 1.8);
+        const holeW = 28 * Math.min(1, bBlend * 1.6);
+        ctx.save();
+        ctx.globalAlpha = holeAlpha;
+        ctx.fillStyle = "rgba(30, 48, 78, 0.56)";
+        ctx.beginPath();
+        ctx.ellipse(burrowCenterX, burrowGroundY + 0.5, holeW, 4.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(232, 243, 255, 0.92)";
+        ctx.beginPath();
+        ctx.ellipse(burrowCenterX - holeW * 0.78, burrowGroundY + 0.6, 8.5, 3.6, -0.1, 0, Math.PI * 2);
+        ctx.ellipse(burrowCenterX + holeW * 0.78, burrowGroundY + 0.6, 8.5, 3.6, 0.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const beat = simTime * 5.4;
+
+      // 1. Mr. Rabbit sitting front-facing, gently bobbing & dancing to the music!
+      if (bunny && bunny.state === "stage_family") {
+        const mrGroundY = getSnowYAt(barLedge, bunny.x);
+        const mrBob = Math.abs(Math.sin(beat)) * 2.4;
+        const mrSway = Math.sin(beat * 0.5) * 0.08;
+        drawFrontFacingBunny(bunny.x, mrGroundY - mrBob, {
+          jumpOffset: mrBob,
+          scaleX: 1,
+          scale: 1,
+          swayRot: mrSway,
+          earWiggle: Math.sin(beat) * 0.22,
+          blinking: bunny.blinking > 0,
+          showShadow: true,
+          variant: "mr"
+        });
+      }
+
+      // 2. Mrs. Rabbit & 3 Baby Bunnies popping up out of the snow burrow to sit & dance facing the screen!
+      const familyCast = [
+        { idx: 0, xOff: -3, start: 0.08, end: 0.52, scale: 0.95, variant: "mrs", scarfColor: "#db2777", scarfAccent: "#f9a8d4", phase: 0.55 },
+        { idx: 1, xOff: 14, start: 0.28, end: 0.70, scale: 0.62, variant: "baby", scarfColor: "#38bdf8", scarfAccent: "#bae6fd", phase: 1.15 },
+        { idx: 2, xOff: 26, start: 0.44, end: 0.84, scale: 0.56, variant: "baby", scarfColor: "#34d399", scarfAccent: "#a7f3d0", phase: 1.85 },
+        { idx: 3, xOff: 37, start: 0.58, end: 0.96, scale: 0.52, variant: "baby", scarfColor: "#fbbf24", scarfAccent: "#fde68a", phase: 2.55 }
+      ];
+
+      for (const m of familyCast) {
+        const raw = (bBlend - m.start) / Math.max(0.01, m.end - m.start);
+        const prog = Math.max(0, Math.min(1, raw));
+        if (prog <= 0.01) continue;
+
+        const ease = 1 - Math.pow(1 - prog, 3);
+        const mx = desiredBurrowX + m.xOff;
+        const mGroundY = getSnowYAt(barLedge, mx);
+
+        if (prog > 0.22 && !bunnyFamily.puffsDone[m.idx]) {
+          bunnyFamily.puffsDone[m.idx] = true;
+          spawnPowderPuff(mx, mGroundY, 0, m.variant === "mrs" ? 6 : 4, m.variant === "mrs" ? 0.78 : 0.55);
+        }
+
+        const riseOffset = (1 - ease) * 26 * m.scale;
+        const danceBob = ease > 0.7 ? Math.abs(Math.sin(beat + m.phase)) * (m.variant === "baby" ? 2.8 : 2.3) : 0;
+        const danceSway = ease > 0.7 ? Math.sin((beat + m.phase) * 0.5) * (m.variant === "baby" ? 0.12 : 0.09) : 0;
+
+        // Clip cleanly at the snowbank top while emerging so they genuinely come up out of the ground!
+        ctx.save();
+        if (ease < 0.98) {
+          ctx.beginPath();
+          ctx.rect(mx - 22, mGroundY - 56, 44, 57);
+          ctx.clip();
+        }
+        drawFrontFacingBunny(mx, mGroundY + riseOffset - danceBob, {
+          jumpOffset: danceBob,
+          scaleX: 1,
+          scale: m.scale,
+          swayRot: danceSway,
+          earWiggle: Math.sin(beat + m.phase) * 0.26,
+          blinking: Math.sin(simTime * 0.9 + m.phase * 3.1) > 0.965,
+          showShadow: ease > 0.85,
+          variant: m.variant,
+          scarfColor: m.scarfColor,
+          scarfAccent: m.scarfAccent
+        });
+        ctx.restore();
+      }
+
+      // Floating music notes dancing right over the bunny family's heads!
+      if (isStageMode && bBlend > 0.52) {
+        bunnyFamily.noteTimer -= dt;
+        if (bunnyFamily.noteTimer <= 0) {
+          bunnyFamily.noteTimer = 1.05 + Math.random() * 0.9;
+          const noteX = desiredBurrowX - 18 + Math.random() * 54;
+          spawnOwlMusicNote(noteX, burrowGroundY - 22);
+        }
+      }
       return;
     }
 
@@ -3671,7 +4575,20 @@
   }
 
   function drawFrontFacingBunny(bx, by, opts) {
-    const { jumpOffset = 0, scaleX = 1, earWiggle = 0, blinking = false, showShadow = true } = opts;
+    const {
+      jumpOffset = 0,
+      scaleX = 1,
+      scale = 1,
+      swayRot = 0,
+      earWiggle = 0,
+      blinking = false,
+      showShadow = true,
+      variant = "mr",
+      scarfColor = "#e11d48",
+      scarfAccent = "#fda4af"
+    } = opts;
+    const isMrs = variant === "mrs";
+    const isBaby = variant === "baby";
     const breathe = Math.sin(simTime * 2.8) * 0.35;
 
     ctx.save();
@@ -3680,23 +4597,24 @@
     if (showShadow) {
       ctx.fillStyle = "rgba(15, 23, 42, 0.3)";
       ctx.beginPath();
-      ctx.ellipse(0, jumpOffset + 0.8, Math.max(3.6, 7.6 - jumpOffset * 0.16), 2.0, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, jumpOffset + 0.8, Math.max(3.0, (7.6 - jumpOffset * 0.16) * scale), 2.0 * scale, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    ctx.scale(scaleX, 1);
+    if (swayRot) ctx.rotate(swayRot);
+    ctx.scale(scaleX * scale, scale);
 
     // Cozy sitting plump snowy-white body
     const bodyGrad = ctx.createRadialGradient(-1.2, -7.5, 1, 0, -6.2, 8.5);
     bodyGrad.addColorStop(0, "#ffffff");
-    bodyGrad.addColorStop(0.8, "#f1f6fd");
-    bodyGrad.addColorStop(1, "#d8e5f5");
+    bodyGrad.addColorStop(0.8, isMrs ? "#fdf5fa" : "#f1f6fd");
+    bodyGrad.addColorStop(1, isMrs ? "#e8d8ec" : "#d8e5f5");
     ctx.fillStyle = bodyGrad;
     ctx.beginPath();
     ctx.ellipse(0, -6.0 + breathe * 0.3, 6.8, 6.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Cute tucked front paws resting forward on the FREQ logo / perch
+    // Cute tucked front paws resting forward
     ctx.fillStyle = "#e6eef9";
     ctx.beginPath();
     ctx.ellipse(-3.6, -1.2, 2.3, 1.5, 0.15, 0, Math.PI * 2);
@@ -3709,21 +4627,21 @@
     ctx.ellipse(0, -5.2, 3.6, 3.8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Matching crimson knit scarf wrapped across chest with two front tails
+    // Knit scarf wrapped across chest with two fluttering front tails
     const tailSway = Math.sin(simTime * 4.2) * 0.7;
-    ctx.fillStyle = "#be123c";
+    ctx.fillStyle = scarfColor;
     ctx.beginPath();
-    ctx.roundRect(1.1 + tailSway * 0.35, -9.2, 2.1, 4.9, 1.0);
+    ctx.roundRect(1.1 + tailSway * 0.35, -9.2, 2.1, isBaby ? 3.8 : 4.9, 1.0);
     ctx.fill();
-    ctx.fillStyle = "#f43f5e";
+    ctx.fillStyle = scarfAccent;
     ctx.beginPath();
-    ctx.roundRect(-2.6 + tailSway * 0.25, -9.0, 2.0, 4.2, 1.0);
+    ctx.roundRect(-2.6 + tailSway * 0.25, -9.0, 2.0, isBaby ? 3.2 : 4.2, 1.0);
     ctx.fill();
-    ctx.fillStyle = "#e11d48";
+    ctx.fillStyle = scarfColor;
     ctx.beginPath();
     ctx.ellipse(0, -9.6 + breathe * 0.4, 5.2, 1.85, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#fda4af";
+    ctx.fillStyle = scarfAccent;
     ctx.fillRect(-2.4, -10.5 + breathe * 0.4, 1.1, 1.8);
     ctx.fillRect(1.3, -10.5 + breathe * 0.4, 1.1, 1.8);
 
@@ -3736,51 +4654,65 @@
     ctx.ellipse(0, 0, 5.4, 4.9, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Cozy crimson winter beanie sitting squarely atop the bunny's head
-    ctx.fillStyle = "#e11d48";
-    ctx.beginPath();
-    ctx.arc(0, -1.8, 5.1, Math.PI, 0, false);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#fda4af";
-    ctx.lineWidth = 1.05;
-    ctx.beginPath();
-    ctx.arc(0, -1.8, 3.6, Math.PI * 1.12, Math.PI * 1.88, false);
-    ctx.stroke();
-    // Pom-pom centered behind the ears on the crown
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(0, -6.9, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-    // Fluffy white ribbed cuff brim
-    ctx.fillStyle = "#f8fafc";
-    ctx.beginPath();
-    ctx.roundRect(-5.4, -2.7, 10.8, 2.0, 1.0);
-    ctx.fill();
-
-    // Left & right ears poking straight up through the beanie ear holes!
-    for (const side of [-1, 1]) {
-      ctx.save();
-      ctx.translate(side * 2.5, -4.6);
-      ctx.rotate(side * 0.16 + earWiggle * side * 0.65);
+    // Mr. Rabbit wears his signature crimson winter beanie; Mrs. Rabbit wears a pretty pink ribbon bow; babies show fluffy snow-white ears!
+    if (!isMrs && !isBaby) {
+      ctx.fillStyle = "#e11d48";
+      ctx.beginPath();
+      ctx.arc(0, -1.8, 5.1, Math.PI, 0, false);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#fda4af";
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.arc(0, -1.8, 3.6, Math.PI * 1.12, Math.PI * 1.88, false);
+      ctx.stroke();
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.ellipse(0, -4.6, 1.85, 5.1, 0, 0, Math.PI * 2);
+      ctx.arc(0, -6.9, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f8fafc";
+      ctx.beginPath();
+      ctx.roundRect(-5.4, -2.7, 10.8, 2.0, 1.0);
+      ctx.fill();
+    }
+
+    // Left & right ears
+    for (const side of [-1, 1]) {
+      ctx.save();
+      ctx.translate(side * 2.5, -4.4);
+      ctx.rotate(side * (isBaby ? 0.24 : 0.16) + earWiggle * side * 0.65);
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.ellipse(0, -4.6, 1.85, isBaby ? 4.5 : 5.1, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#f9b4c4";
       ctx.beginPath();
-      ctx.ellipse(0, -4.4, 0.88, 3.1, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -4.4, 0.88, isBaby ? 2.7 : 3.1, 0, 0, Math.PI * 2);
       ctx.fill();
-      // Tiny knit grommet rim where each ear pokes through the beanie
-      ctx.fillStyle = "#be123c";
-      ctx.beginPath();
-      ctx.ellipse(0, -0.2, 2.0, 0.78, 0, 0, Math.PI * 2);
-      ctx.fill();
+      if (!isMrs && !isBaby) {
+        ctx.fillStyle = "#be123c";
+        ctx.beginPath();
+        ctx.ellipse(0, -0.2, 2.0, 0.78, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
+    // Pretty rose-pink bow nestled between Mrs. Rabbit's ears!
+    if (isMrs) {
+      ctx.fillStyle = "#ec4899";
+      ctx.beginPath();
+      ctx.ellipse(-2.1, -4.6, 2.2, 1.35, -0.35, 0, Math.PI * 2);
+      ctx.ellipse(2.1, -4.6, 2.2, 1.35, 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f9a8d4";
+      ctx.beginPath();
+      ctx.arc(0, -4.5, 1.05, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Rosy winter cheeks
-    ctx.fillStyle = "rgba(244, 114, 182, 0.28)";
+    ctx.fillStyle = isMrs ? "rgba(244, 114, 182, 0.42)" : "rgba(244, 114, 182, 0.28)";
     ctx.beginPath();
     ctx.ellipse(-3.1, 1.4, 1.25, 0.8, 0, 0, Math.PI * 2);
     ctx.ellipse(3.1, 1.4, 1.25, 0.8, 0, 0, Math.PI * 2);
@@ -3799,14 +4731,24 @@
     } else {
       ctx.fillStyle = "#0f172a";
       ctx.beginPath();
-      ctx.arc(-2.05, 0.1, 1.15, 0, Math.PI * 2);
-      ctx.arc(2.05, 0.1, 1.15, 0, Math.PI * 2);
+      ctx.arc(-2.05, 0.1, isBaby ? 1.28 : 1.15, 0, Math.PI * 2);
+      ctx.arc(2.05, 0.1, isBaby ? 1.28 : 1.15, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
-      ctx.arc(-2.38, -0.25, 0.4, 0, Math.PI * 2);
-      ctx.arc(1.72, -0.25, 0.4, 0, Math.PI * 2);
+      ctx.arc(-2.38, -0.25, 0.42, 0, Math.PI * 2);
+      ctx.arc(1.72, -0.25, 0.42, 0, Math.PI * 2);
       ctx.fill();
+      if (isMrs) {
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 0.72;
+        ctx.beginPath();
+        ctx.moveTo(-3.0, -0.5);
+        ctx.lineTo(-3.9, -1.1);
+        ctx.moveTo(3.0, -0.5);
+        ctx.lineTo(3.9, -1.1);
+        ctx.stroke();
+      }
     }
 
     // Tiny pink nose & happy little :3 bunny mouth
@@ -3885,10 +4827,12 @@
     lastFrameTs = ts;
     simTime += dt;
 
-    if (ts - lastScanTs > 220) {
+    if (ts < fastScanUntil || ts - lastScanTs > 220) {
       scanLedges();
-      syncTopBarReadout(true);
-      lastScanTs = ts;
+      if (ts - lastScanTs > 220) {
+        syncTopBarReadout(true);
+        lastScanTs = ts;
+      }
     }
 
     // Keep clouds, mountains, and snowfall calm and natural (never shifted by mouse movement)
@@ -3954,7 +4898,7 @@
     for (const ledge of ledges) {
       const isGround = ledge.sel === ".transport-bar";
       relaxAndErode(ledge.bins, ledge.maxH, dt, ledge.left, ledge.top, isGround);
-      drawDrift(ledge.left, ledge.top, ledge.width, ledge.bins, ledge.maxH);
+      drawDrift(ledge.left, ledge.top, ledge.width, ledge.bins, ledge.maxH, ledge.fadeAlpha ?? 1);
     }
 
     // Only draw bottom-edge floor drift if there is no transport bar present
@@ -3966,12 +4910,13 @@
     // 3. Search-bar-only growing, wiggling, breaking icicles + shattering shards
     updateAndDrawIcicles(dt, barLedge);
 
-    // 4. Snowman & winter-bundled Snow Bunny (hat + scarf)
+    // 4. Snowman (+ dancing Snow Woman on Lyrics Stage) & Snow Bunny (+ family burrow on Lyrics Stage)
     updateAndDrawSnowman(dt, barLedge);
     updateAndDrawBunny(dt, barLedge);
 
-    // 5. Snowy Owl + 20s FREQ Jamming Music Notes + rare Owl & Bunny Hangout + billowing snow-cloud poofs
+    // 5. Snowy Owl + Black Bird Lyrics Stage Duet + Music Notes + Owl & Bunny Hangout + billowing snow clouds
     updateAndDrawSnowOwl(dt, barLedge);
+    updateAndDrawBlackBird(dt);
     updateAndDrawMusicNotes(dt);
     updateAndDrawSnowClouds(dt, groundClipY);
 
@@ -4114,6 +5059,13 @@
     musicNotes = [];
     mountainHikers = null;
     summitFlag = null;
+    isStageMode = false;
+    stageArtPerch = null;
+    fastScanUntil = 0;
+    snowCouple = { blend: 0, noteTimer: 0.7, spawnedPuff: false };
+    bunnyFamily = { blend: 0, noteTimer: 0.5, burrowX: 0, puffsDone: [false, false, false, false] };
+    blackBird = null;
+    nextStageBirdNoteAt = 0;
     setBrandJamming(false);
     document.body.style.cursor = "";
     syncTopBarReadout(false);
@@ -4134,6 +5086,38 @@
 
   function rescan() {
     if (active) lastScanTs = 0;
+  }
+
+  // Gently disturb snow caps on visible cards when the user shifts a carousel shelf left or right!
+  function disruptCarousel(rowEl, dir = 1) {
+    if (!active || !rowEl) return;
+    fastScanUntil = performance.now() + 650;
+    lastScanTs = 0;
+
+    const rowRect = rowEl.getBoundingClientRect();
+    const cards = rowEl.querySelectorAll(".card-art-wrap, .card-art");
+    const inertiaDir = dir >= 0 ? -1 : 1;
+
+    for (const el of cards) {
+      const r = el.getBoundingClientRect();
+      if (r.width < 20 || r.right < rowRect.left + 8 || r.left > rowRect.right - 8) continue;
+      if (r.top < 20 || r.top > vh - 70) continue;
+
+      const entry = ledgeCache.get(el);
+      if (entry && entry.bins && entry.bins.length > 4) {
+        const bins = entry.bins;
+        const copy = new Float32Array(bins);
+        const keep = 0.78 + Math.random() * 0.08; // Shed a subtle 14–22% powder
+        for (let i = 1; i < bins.length - 1; i++) {
+          const srcIdx = Math.min(bins.length - 1, Math.max(0, i - inertiaDir));
+          bins[i] = Math.max(0.4, (copy[i] * 0.65 + copy[srcIdx] * 0.35) * keep);
+        }
+      }
+
+      // Delicate powder wisps drifting slightly opposite to scroll movement (nothing crazy)
+      const puffX = Math.max(rowRect.left + 12, Math.min(rowRect.right - 12, r.left + r.width * (0.28 + Math.random() * 0.44)));
+      spawnPowderPuff(puffX, r.top - 1, inertiaDir * 0.6, 4 + Math.floor(Math.random() * 3), 0.52);
+    }
   }
 
   function isPointInCabin(x, y, target) {
@@ -4219,5 +5203,5 @@
     true
   );
 
-  window.FreqWinterSnow = { syncTheme, start, stop, rescan };
+  window.FreqWinterSnow = { syncTheme, start, stop, rescan, disruptCarousel };
 })();

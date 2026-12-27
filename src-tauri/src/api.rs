@@ -57,6 +57,195 @@ pub fn clean_artist_name(raw: &str) -> String {
     }
 }
 
+pub fn is_record_label_channel(raw: &str) -> bool {
+    let low = clean_artist_name(raw).to_lowercase();
+    if low.is_empty() || low == "youtube music" || low == "various artists" {
+        return true;
+    }
+    let suffix_or_phrase_cues = [
+        " records",
+        " recordings",
+        " record label",
+        " music group",
+        " entertainment",
+        " worldwide",
+        " distribution",
+        " promotions",
+        " music tv",
+        " music channel",
+        " official videos",
+        " sessions",
+        " archives",
+        " records official",
+        " music official",
+        " label",
+    ];
+    if suffix_or_phrase_cues.iter().any(|cue| low.contains(cue)) {
+        return true;
+    }
+    let known_labels = [
+        "sumerian",
+        "nuclear blast",
+        "rise records",
+        "fearless",
+        "epitaph",
+        "sharptone",
+        "century media",
+        "roadrunner",
+        "metal blade",
+        "napalm",
+        "pure noise",
+        "monstercat",
+        "nocopyrightsounds",
+        "trap nation",
+        "proximity",
+        "sub pop",
+        "matador",
+        "4ad",
+        "warp records",
+        "spinnin'",
+        "spinnin",
+        "armada music",
+        "ultra music",
+        "fueled by ramen",
+        "spinefarm",
+        "solid state",
+        "prosthetic",
+        "unique leader",
+        "season of mist",
+        "relapse",
+        "willowtip",
+        "unfd",
+        "better noise",
+        "equal vision",
+        "victory records",
+        "triple crown",
+        "run for cover",
+        "deathwish",
+        "closed casket",
+        "arising empire",
+        "hopeless",
+        "dreambound",
+        "spaceuntravel",
+        "kexp",
+        "npr music",
+        "audiotree",
+        "colors",
+        "triple j",
+        "atlantic records",
+        "interscope",
+        "republic records",
+        "def jam",
+        "columbia records",
+        "capitol records",
+        "universal music",
+        "sony music",
+        "warner records",
+        "warner music",
+        "vevo",
+    ];
+    known_labels
+        .iter()
+        .any(|lbl| low == *lbl || low.starts_with(&format!("{lbl} ")) || low.ends_with(&format!(" {lbl}")))
+}
+
+fn normalize_extracted_artist_case(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let alpha_chars: Vec<char> = trimmed.chars().filter(|c| c.is_alphabetic()).collect();
+    let is_all_caps = alpha_chars.len() > 4 && alpha_chars.iter().all(|c| c.is_uppercase());
+    if !is_all_caps {
+        return trimmed.to_string();
+    }
+    let minor_words = ["of", "the", "and", "in", "on", "at", "for", "to", "by", "a", "an", "with"];
+    trimmed
+        .split_whitespace()
+        .enumerate()
+        .map(|(idx, word)| {
+            let low = word.to_lowercase();
+            if idx > 0 && minor_words.contains(&low.as_str()) {
+                low
+            } else {
+                let mut chars = low.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<String>>()
+        .join(" ")
+}
+
+pub fn extract_artist_from_title(raw_title: &str) -> Option<String> {
+    let decoded = decode_html_entities(raw_title);
+    let trimmed = decoded.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let separators = [" - ", " – ", " — ", " | ", ": "];
+    let mut left_part: Option<&str> = None;
+    for sep in &separators {
+        if let Some(pos) = trimmed.find(sep) {
+            let candidate = trimmed[..pos].trim();
+            let right = trimmed[pos + sep.len()..].trim();
+            if !candidate.is_empty() && !right.is_empty() {
+                left_part = Some(candidate);
+                break;
+            }
+        }
+    }
+    let mut candidate = left_part?.trim().trim_matches('"').trim_matches('\'').trim();
+    // Strip leading numeric track index like "01. " or "1) "
+    if let Some(dot_pos) = candidate.find(". ") {
+        if dot_pos <= 3 && candidate[..dot_pos].chars().all(|c| c.is_ascii_digit()) {
+            candidate = candidate[dot_pos + 2..].trim();
+        }
+    }
+    // Strip featuring credits from primary artist name
+    let cand_low = candidate.to_lowercase();
+    for feat in [" feat.", " ft.", " featuring ", " (feat.", " (ft."] {
+        if let Some(p) = cand_low.find(feat) {
+            candidate = candidate[..p].trim();
+            break;
+        }
+    }
+    let candidate = candidate.trim_matches(|c: char| c == '[' || c == ']' || c == '(' || c == ')' || c == ' ');
+    let len = candidate.chars().count();
+    if len < 2 || len > 58 {
+        return None;
+    }
+    let check_low = candidate.to_lowercase();
+    let invalid_lefts = [
+        "official",
+        "music video",
+        "lyric video",
+        "official audio",
+        "full album",
+        "live",
+        "audio",
+        "video",
+        "hd",
+        "4k",
+        "premiere",
+    ];
+    if invalid_lefts.iter().any(|bad| check_low == *bad || check_low.starts_with(&format!("{bad} "))) {
+        return None;
+    }
+    Some(normalize_extracted_artist_case(candidate))
+}
+
+pub fn resolve_track_artist(raw_channel: &str, raw_title: &str) -> (String, Option<String>) {
+    let cleaned_ch = clean_artist_name(raw_channel);
+    if is_record_label_channel(&cleaned_ch) {
+        if let Some(extracted) = extract_artist_from_title(raw_title) {
+            if !extracted.eq_ignore_ascii_case(&cleaned_ch) {
+                return (extracted, Some(cleaned_ch));
+            }
+        }
+    }
+    (cleaned_ch, None)
+}
+
 pub fn upgrade_artwork_url(url: &str, video_id: &str) -> String {
     let trimmed = url.trim();
     if !trimmed.is_empty() {
@@ -584,12 +773,12 @@ pub fn fetch_playlist_tracks(token: &str, playlist_id: &str) -> Result<Vec<Track
             if title == "Private video" || title == "Deleted video" {
                 return None;
             }
-            let artist = it
+            let raw_channel = it
                 .snippet
                 .video_owner_channel_title
                 .as_deref()
-                .map(clean_artist_name)
-                .unwrap_or_else(|| "YouTube Music".to_string());
+                .unwrap_or("YouTube Music");
+            let (artist, _label) = resolve_track_artist(raw_channel, &title);
             let video_id = it
                 .snippet
                 .resource_id
@@ -740,12 +929,13 @@ pub fn fetch_liked_music(token: &str) -> Result<Vec<TrackItem>, String> {
         .into_iter()
         .filter(|it| it.snippet.category_id.as_deref() == Some("10"))
         .map(|it| {
-            let artist = it
+            let title = decode_html_entities(&it.snippet.title);
+            let raw_channel = it
                 .snippet
                 .channel_title
                 .as_deref()
-                .map(clean_artist_name)
-                .unwrap_or_else(|| "YouTube Music".to_string());
+                .unwrap_or("YouTube Music");
+            let (artist, _label) = resolve_track_artist(raw_channel, &title);
             let raw_thumb = it
                 .snippet
                 .thumbnails
@@ -755,7 +945,7 @@ pub fn fetch_liked_music(token: &str) -> Result<Vec<TrackItem>, String> {
             TrackItem {
                 id: it.id.clone(),
                 video_id: it.id,
-                title: decode_html_entities(&it.snippet.title),
+                title,
                 artist,
                 album: "Liked Music".to_string(),
                 genre: "YouTube Music".to_string(),
@@ -943,7 +1133,7 @@ fn collect_yt_search_renderers(
                             .or_else(|| vr.get("longBylineText"))
                             .map(yt_text_field)
                             .unwrap_or_default();
-                        let artist = clean_artist_name(&raw_ch);
+                        let (artist, _label) = resolve_track_artist(&raw_ch, &title);
                         let dur_str = vr.get("lengthText").map(yt_text_field).unwrap_or_default();
                         let duration_sec = yt_parse_duration_str(&dur_str);
                         let view_label = vr
@@ -1354,12 +1544,13 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
             if vid.is_empty() {
                 return None;
             }
-            let artist = it
+            let title = decode_html_entities(&it.snippet.title);
+            let raw_channel = it
                 .snippet
                 .channel_title
                 .as_deref()
-                .map(clean_artist_name)
-                .unwrap_or_else(|| "YouTube Music".to_string());
+                .unwrap_or("YouTube Music");
+            let (artist, _label) = resolve_track_artist(raw_channel, &title);
             let raw_thumb = it
                 .snippet
                 .thumbnails
@@ -1369,7 +1560,7 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
             Some(TrackItem {
                 id: vid.clone(),
                 video_id: vid,
-                title: decode_html_entities(&it.snippet.title),
+                title,
                 artist,
                 album: format!("Suggested • {}", effective_seed.trim()),
                 genre: "YouTube Music".to_string(),
@@ -2522,6 +2713,10 @@ pub struct ArtistInfo {
     pub related_artists: Vec<String>,
     pub affiliated_artists: Vec<String>,
     pub source_label: String,
+    #[serde(default)]
+    pub uploaded_by_label: String,
+    #[serde(default)]
+    pub official_verified: bool,
 }
 
 fn looks_like_music_wiki(text: &str) -> bool {
@@ -2536,7 +2731,6 @@ fn looks_like_music_wiki(text: &str) -> bool {
         "producer",
         "disc jockey",
         "dj",
-        "record label",
         "studio album",
         "album",
         "musical",
@@ -2544,6 +2738,7 @@ fn looks_like_music_wiki(text: &str) -> bool {
         "pop",
         "hip hop",
         "metal",
+        "metalcore",
         "electronic",
         "synth",
         "indie",
@@ -2558,6 +2753,30 @@ fn looks_like_music_wiki(text: &str) -> bool {
         "discography",
     ];
     cues.iter().any(|c| low.contains(c))
+}
+
+fn looks_like_label_only_wiki(desc: &str, extract: &str) -> bool {
+    let low = format!("{desc} {extract}").to_lowercase();
+    let label_cues = [
+        "record label",
+        "independent label",
+        "music label",
+        "recording company",
+        "music publisher",
+        "entertainment company",
+        "youtube channel",
+    ];
+    let artist_cues = [
+        "is an american rock band",
+        "is an american metal",
+        "is a british band",
+        "is a singer",
+        "is a musician",
+        "is a rapper",
+        "musical duo",
+        "music project",
+    ];
+    label_cues.iter().any(|c| low.contains(c)) && !artist_cues.iter().any(|a| low.contains(a))
 }
 
 fn fetch_wikipedia_page_details(agent: &ureq::Agent, title: &str) -> Option<(String, String, String, String, String, bool)> {
@@ -2595,35 +2814,28 @@ fn fetch_wikipedia_page_details(agent: &ureq::Agent, title: &str) -> Option<(Str
     None
 }
 
-pub fn fetch_artist_info(artist_name: &str, cached_graph: Option<&CachedArtistGraph>) -> ArtistInfo {
-    let clean = clean_artist_name(artist_name);
-    let display_name = if clean.is_empty() {
-        artist_name.trim().to_string()
-    } else {
-        clean.clone()
-    };
-
-    let agent = ureq::AgentBuilder::new()
-        .timeout(std::time::Duration::from_secs(10))
-        .user_agent("FREQ/0.4.38 (Desktop Music Player; https://github.com/freq-music)")
-        .build();
-
+fn fetch_artist_info_core(
+    agent: &ureq::Agent,
+    display_name: &str,
+    cached_graph: Option<&CachedArtistGraph>,
+    uploaded_by_label: String,
+) -> (ArtistInfo, bool) {
     let mut summary = String::new();
     let mut full_extract = String::new();
     let mut image_url = String::new();
     let mut wikipedia_url = String::new();
     let mut disambiguation = String::new();
     let mut source_parts: Vec<&str> = Vec::new();
+    let mut wiki_is_label_only = false;
 
     // 1. Try direct Wikipedia lookups with music-aware disambiguation
     let mut candidate_titles: Vec<String> = vec![
         format!("{display_name} (band)"),
         format!("{display_name} (musician)"),
         format!("{display_name} (singer)"),
-        display_name.clone(),
+        display_name.to_string(),
     ];
 
-    // Also query Wikipedia search API for music-specific titles if needed
     let search_q = format!("\"{display_name}\" musician OR band OR singer OR rapper");
     let search_url = format!(
         "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=4&format=json",
@@ -2649,12 +2861,12 @@ pub fn fetch_artist_info(artist_name: &str, cached_graph: Option<&CachedArtistGr
 
     let mut fallback_wiki: Option<(String, String, String, String)> = None;
     for title in &candidate_titles {
-        if let Some((_rt, desc, extract, thumb, url, is_disambig)) = fetch_wikipedia_page_details(&agent, title) {
+        if let Some((_rt, desc, extract, thumb, url, is_disambig)) = fetch_wikipedia_page_details(agent, title) {
             if is_disambig {
                 continue;
             }
             let combined = format!("{desc} {extract}");
-            if looks_like_music_wiki(&combined) {
+            if looks_like_music_wiki(&combined) && !looks_like_label_only_wiki(&desc, &extract) {
                 full_extract = extract.clone();
                 summary = extract.split('\n').next().unwrap_or(&extract).trim().to_string();
                 image_url = thumb;
@@ -2672,6 +2884,7 @@ pub fn fetch_artist_info(artist_name: &str, cached_graph: Option<&CachedArtistGr
 
     if full_extract.is_empty() {
         if let Some((desc, extract, thumb, url)) = fallback_wiki {
+            wiki_is_label_only = looks_like_label_only_wiki(&desc, &extract);
             full_extract = extract.clone();
             summary = extract.split('\n').next().unwrap_or(&extract).trim().to_string();
             image_url = thumb;
@@ -2689,6 +2902,7 @@ pub fn fetch_artist_info(artist_name: &str, cached_graph: Option<&CachedArtistGr
     let mut active_years = String::new();
     let mut genres: Vec<String> = Vec::new();
     let mut genre_seen: HashSet<String> = HashSet::new();
+    let mut mb_verified = false;
 
     let mb_query = format!("artist:\"{}\"", display_name.replace('"', ""));
     let mb_url = format!(
@@ -2700,6 +2914,7 @@ pub fn fetch_artist_info(artist_name: &str, cached_graph: Option<&CachedArtistGr
             if let Some(first) = val.get("artists").and_then(|a| a.as_array()).and_then(|a| a.first()) {
                 let score = first.get("score").and_then(|v| v.as_u64()).unwrap_or(0);
                 if score >= 80 {
+                    mb_verified = score >= 85;
                     source_parts.push("MusicBrainz");
                     if let Some(t) = first.get("type").and_then(|v| v.as_str()) {
                         artist_type = t.to_string();
@@ -2782,21 +2997,71 @@ pub fn fetch_artist_info(artist_name: &str, cached_graph: Option<&CachedArtistGr
         source_parts.join(" · ")
     };
 
-    ArtistInfo {
-        name: display_name,
-        summary,
-        full_extract,
-        image_url,
-        wikipedia_url,
-        artist_type,
-        country,
-        active_years,
-        disambiguation,
-        genres,
-        related_artists,
-        affiliated_artists,
-        source_label,
+    let official_verified = mb_verified || (!wikipedia_url.is_empty() && !full_extract.is_empty() && !wiki_is_label_only);
+
+    (
+        ArtistInfo {
+            name: display_name.to_string(),
+            summary,
+            full_extract,
+            image_url,
+            wikipedia_url,
+            artist_type,
+            country,
+            active_years,
+            disambiguation,
+            genres,
+            related_artists,
+            affiliated_artists,
+            source_label,
+            uploaded_by_label,
+            official_verified,
+        },
+        wiki_is_label_only,
+    )
+}
+
+pub fn fetch_artist_info(
+    artist_name: &str,
+    track_title: Option<&str>,
+    cached_graph: Option<&CachedArtistGraph>,
+) -> ArtistInfo {
+    let raw_title = track_title.unwrap_or("").trim();
+    let (resolved_name, detected_label) = resolve_track_artist(artist_name, raw_title);
+    let display_name = if resolved_name.is_empty() {
+        artist_name.trim().to_string()
+    } else {
+        resolved_name
+    };
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("FREQ/0.4.38 (Desktop Music Player; https://github.com/freq-music)")
+        .build();
+
+    let (info, wiki_is_label_only) = fetch_artist_info_core(
+        &agent,
+        &display_name,
+        cached_graph,
+        detected_label.clone().unwrap_or_default(),
+    );
+
+    // Fallback: if the channel wasn't in our static label list, yet Wikipedia/MusicBrainz
+    // returned a record-label page or no artist match, extract the true performing artist
+    // from "Artist - Song Title" and look up the real artist instead!
+    if detected_label.is_none() && !raw_title.is_empty() && (wiki_is_label_only || !info.official_verified) {
+        if let Some(extracted) = extract_artist_from_title(raw_title) {
+            if !extracted.eq_ignore_ascii_case(&display_name) {
+                let (alt_info, _alt_label_only) =
+                    fetch_artist_info_core(&agent, &extracted, cached_graph, display_name.clone());
+                if alt_info.official_verified || !alt_info.full_extract.is_empty() {
+                    return alt_info;
+                }
+            }
+        }
     }
+
+    info
 }
 
 

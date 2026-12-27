@@ -16,6 +16,9 @@ pub enum ThemeMode {
     Light,
     Spotify,
     AppleMusic,
+    Kazaa,
+    LimeWire,
+    Napster,
 }
 
 impl Default for ThemeMode {
