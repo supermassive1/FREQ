@@ -21,7 +21,183 @@ pub struct UpdateInfo {
     pub asset_api_url: String,
     pub asset_name: String,
     pub is_installer: bool,
+    pub sha256sums_url: String,
+    pub sha256sums_api_url: String,
+    pub has_sha256sums: bool,
     pub status_note: String,
+}
+
+/// Compact, zero-dependency streaming FIPS 180-4 SHA-256 hasher for verifying release binaries.
+struct Sha256Hasher {
+    state: [u32; 8],
+    block: [u8; 64],
+    block_len: usize,
+    total_bytes: u64,
+}
+
+impl Sha256Hasher {
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+            ],
+            block: [0u8; 64],
+            block_len: 0,
+            total_bytes: 0,
+        }
+    }
+
+    fn compress(&mut self, chunk: &[u8; 64]) {
+        const K: [u32; 64] = [
+            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+        ];
+
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = self.state;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let temp1 = h
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let temp2 = s0.wrapping_add(maj);
+
+            h = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(temp1);
+            d = c;
+            c = b;
+            b = a;
+            a = temp1.wrapping_add(temp2);
+        }
+
+        self.state[0] = self.state[0].wrapping_add(a);
+        self.state[1] = self.state[1].wrapping_add(b);
+        self.state[2] = self.state[2].wrapping_add(c);
+        self.state[3] = self.state[3].wrapping_add(d);
+        self.state[4] = self.state[4].wrapping_add(e);
+        self.state[5] = self.state[5].wrapping_add(f);
+        self.state[6] = self.state[6].wrapping_add(g);
+        self.state[7] = self.state[7].wrapping_add(h);
+    }
+
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_bytes = self.total_bytes.wrapping_add(data.len() as u64);
+        if self.block_len > 0 {
+            let take = (64 - self.block_len).min(data.len());
+            self.block[self.block_len..self.block_len + take].copy_from_slice(&data[..take]);
+            self.block_len += take;
+            data = &data[take..];
+            if self.block_len == 64 {
+                let blk = self.block;
+                self.compress(&blk);
+                self.block_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut blk = [0u8; 64];
+            blk.copy_from_slice(&data[..64]);
+            self.compress(&blk);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.block[..data.len()].copy_from_slice(data);
+            self.block_len = data.len();
+        }
+    }
+
+    fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_bytes.wrapping_mul(8);
+        self.block[self.block_len] = 0x80;
+        self.block_len += 1;
+        if self.block_len > 56 {
+            for b in &mut self.block[self.block_len..64] {
+                *b = 0;
+            }
+            let blk = self.block;
+            self.compress(&blk);
+            self.block_len = 0;
+        }
+        for b in &mut self.block[self.block_len..56] {
+            *b = 0;
+        }
+        self.block[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let blk = self.block;
+        self.compress(&blk);
+
+        let mut out = String::with_capacity(64);
+        for word in &self.state {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "{word:08x}");
+        }
+        out
+    }
+}
+
+fn leaf_filename(path: &str) -> &str {
+    path.trim()
+        .trim_start_matches('*')
+        .trim_start_matches("./")
+        .trim_start_matches(".\\")
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim()
+}
+
+/// Parses a standard GNU `sha256sum` manifest (`<64-hex>  <filename>`) for `target_asset`.
+fn parse_sha256sums_for_asset(manifest: &str, target_asset: &str) -> Option<String> {
+    let target_leaf = leaf_filename(target_asset);
+    if target_leaf.is_empty() {
+        return None;
+    }
+    let clean = manifest.strip_prefix('\u{feff}').unwrap_or(manifest);
+    for raw_line in clean.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.splitn(2, |c: char| c.is_ascii_whitespace());
+        let hash = parts.next().unwrap_or("").trim();
+        let file_part = parts.next().unwrap_or("").trim();
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        if leaf_filename(file_part).eq_ignore_ascii_case(target_leaf) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
 }
 
 #[derive(Deserialize)]
@@ -146,6 +322,9 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
                 asset_api_url: String::new(),
                 asset_name: String::new(),
                 is_installer: false,
+                sha256sums_url: String::new(),
+                sha256sums_api_url: String::new(),
+                has_sha256sums: false,
                 status_note: "No published GitHub Releases found yet (or private repo needs GitHub auth).".to_string(),
             });
         }
@@ -165,17 +344,25 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
 
     let assets = rel.assets.unwrap_or_default();
     let selected = select_release_asset(&assets);
+    let sha_asset = assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+        .cloned();
 
     let available = parse_semver(&latest_clean) > parse_semver(&current) && selected.is_some();
     let (download_url, asset_api_url, asset_name, is_installer) = match selected {
         Some((a, is_inst)) => (a.browser_download_url, a.url, a.name, is_inst),
         None => (String::new(), String::new(), String::new(), false),
     };
+    let (sha256sums_url, sha256sums_api_url, has_sha256sums) = match sha_asset {
+        Some(a) => (a.browser_download_url, a.url, true),
+        None => (String::new(), String::new(), false),
+    };
 
     logger::log_event(
         "UPDATER",
         &format!(
-            "Checked GitHub releases: current=v{current} latest=v{latest_clean} available={available} asset={asset_name} is_installer={is_installer}"
+            "Checked GitHub releases: current=v{current} latest=v{latest_clean} available={available} asset={asset_name} is_installer={is_installer} has_sha256sums={has_sha256sums}"
         ),
     );
 
@@ -190,8 +377,15 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
         asset_api_url,
         asset_name,
         is_installer,
+        sha256sums_url,
+        sha256sums_api_url,
+        has_sha256sums,
         status_note: if available {
-            format!("FREQ v{latest_clean} is ready to download.")
+            if has_sha256sums {
+                format!("FREQ v{latest_clean} is ready to download (SHA-256 verified).")
+            } else {
+                format!("FREQ v{latest_clean} is ready to download.")
+            }
         } else {
             format!("You are on the latest version (v{latest_clean}).")
         },
@@ -337,6 +531,7 @@ where
     let mut downloaded: u64 = 0;
     let mut first_two = [0u8; 2];
     let mut have_header = 0usize;
+    let mut hasher = Sha256Hasher::new();
     let mut last_emit = Instant::now();
     let mut last_pct: u8 = 0;
 
@@ -355,6 +550,7 @@ where
             first_two[have_header..have_header + need].copy_from_slice(&buf[..need]);
             have_header += need;
         }
+        hasher.update(&buf[..n]);
         out_file.write_all(&buf[..n]).map_err(|e| {
             let _ = fs::remove_file(&staged_exe);
             format!("Disk write failed while saving update: {e}")
@@ -362,7 +558,7 @@ where
         downloaded += n as u64;
 
         let pct: u8 = if total_bytes > 0 {
-            ((downloaded.saturating_mul(95)) / total_bytes).clamp(3, 95) as u8
+            ((downloaded.saturating_mul(94)) / total_bytes).clamp(3, 94) as u8
         } else {
             // Indeterminate progress ramp up to 90%
             ((downloaded / 250_000).min(85) as u8).saturating_add(5)
@@ -388,7 +584,7 @@ where
     })?;
     drop(out_file);
 
-    on_progress(96, downloaded, total_bytes, "Verifying downloaded binary...");
+    on_progress(95, downloaded, total_bytes, "Verifying downloaded binary...");
 
     // Validate binary integrity: must be a real Windows PE executable ('MZ') and complete
     if downloaded < 500_000 {
@@ -411,11 +607,76 @@ where
         );
     }
 
+    let computed_sha256 = hasher.finalize_hex();
+    let mut sha_verified = false;
+    if info.has_sha256sums || !info.sha256sums_url.trim().is_empty() {
+        on_progress(
+            97,
+            downloaded,
+            total_bytes,
+            "Verifying SHA-256 checksum (SHA256SUMS.txt)...",
+        );
+        let sums_resp = fetch_asset_response(
+            &info.sha256sums_api_url,
+            &info.sha256sums_url,
+            token.as_deref(),
+        )
+        .map_err(|e| {
+            let _ = fs::remove_file(&staged_exe);
+            format!("Failed to download SHA256SUMS.txt for integrity verification: {e}")
+        })?;
+
+        let sums_text = sums_resp.into_string().map_err(|e| {
+            let _ = fs::remove_file(&staged_exe);
+            format!("Failed to read SHA256SUMS.txt manifest: {e}")
+        })?;
+
+        let expected = parse_sha256sums_for_asset(&sums_text, label_asset).ok_or_else(|| {
+            let _ = fs::remove_file(&staged_exe);
+            format!(
+                "SHA256SUMS.txt did not contain a checksum entry for '{label_asset}'. Update aborted for safety."
+            )
+        })?;
+
+        if computed_sha256 != expected {
+            let _ = fs::remove_file(&staged_exe);
+            logger::log_event(
+                "UPDATER",
+                &format!(
+                    "SHA-256 MISMATCH for {label_asset}! expected={expected} computed={computed_sha256}"
+                ),
+            );
+            return Err(format!(
+                "SHA-256 checksum mismatch for {label_asset} (expected {}..., got {}...). Download rejected for safety.",
+                &expected[..12],
+                &computed_sha256[..12]
+            ));
+        }
+
+        sha_verified = true;
+        logger::log_event(
+            "UPDATER",
+            &format!("SHA-256 checksum verified for {label_asset}: {computed_sha256}"),
+        );
+    } else {
+        logger::log_event(
+            "UPDATER",
+            &format!(
+                "Release v{} has no SHA256SUMS.txt asset; computed SHA-256 for {label_asset}: {computed_sha256}",
+                info.latest_version
+            ),
+        );
+    }
+
     on_progress(
         98,
         downloaded,
         total_bytes,
-        "Preparing clean update & relaunch...",
+        if sha_verified {
+            "SHA-256 verified — preparing clean relaunch..."
+        } else {
+            "Preparing clean update & relaunch..."
+        },
     );
 
     #[cfg(target_os = "windows")]

@@ -5,6 +5,12 @@ on:
     branches:
       - main
       - master
+    paths:
+      - "src-tauri/**"
+      - "ui/**"
+      - "installer/**"
+      - "CHANGELOG.md"
+      - ".github/workflows/build-windows.yml"
   workflow_dispatch:
 
 permissions:
@@ -25,7 +31,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             src-tauri -> target
@@ -44,7 +50,7 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.57"
+            $ver = "0.4.58"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
@@ -96,10 +102,20 @@ jobs:
           $zipName = "FREQ-v$ver-windows-x64.zip"
           $filesToZip = @("src-tauri/target/release/freq.exe")
           if (Test-Path "CHANGELOG.md") { $filesToZip += "CHANGELOG.md" }
+          if (Test-Path "LICENSE") { $filesToZip += "LICENSE" }
+          if (Test-Path "SECURITY.md") { $filesToZip += "SECURITY.md" }
           Compress-Archive -Path $filesToZip -DestinationPath $zipName -CompressionLevel Fastest -Force
           echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
 
-      - name: Publish GitHub Release (freq.exe, Fluent Setup.exe & Portable ZIP)
+          # Generate SHA-256 checksums for all release binaries
+          $assets = @("src-tauri/target/release/freq.exe", $setupName, $zipName)
+          $hashLines = foreach ($a in $assets) {
+            $h = (Get-FileHash -Path $a -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $(Split-Path $a -Leaf)"
+          }
+          Set-Content -Path "SHA256SUMS.txt" -Value ($hashLines -join "`n") -Encoding UTF8
+
+      - name: Publish GitHub Release (freq.exe, Fluent Setup.exe, Portable ZIP & SHA256SUMS.txt)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.build.outputs.tag }}
@@ -109,4 +125,5 @@ jobs:
             src-tauri/target/release/freq.exe
             ${{ steps.pkg.outputs.setup_exe }}
             ${{ steps.pkg.outputs.zip_name }}
+            SHA256SUMS.txt
           make_latest: true

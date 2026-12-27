@@ -65,15 +65,57 @@ if (-not $zip) {
 $zipSizeKb = [math]::Round($zip.Length / 1KB, 1)
 Write-Host "      Selected archive: $($zip.Name) ($zipSizeKb KB, modified $($zip.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')))" -ForegroundColor Green
 
-# Step 2: Extract archive & sync into local repo (preserving .git and src-tauri\Cargo.lock)
-Write-Host "[2/4] Extracting archive and syncing into $repoDir..." -ForegroundColor Cyan
+# Step 2: Pull latest origin/main, extract archive & sync into local repo
+# (preserving .git, src-tauri\Cargo.lock, and the repo's .github\workflows\build-windows.yml)
+Write-Host "[2/4] Pulling origin/main, extracting archive, and syncing into $repoDir..." -ForegroundColor Cyan
+
+Push-Location $repoDir
+try {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    git pull --rebase --autostash origin main 2>&1 | Out-Null
+    $pullExit = $LASTEXITCODE
+    if ($pullExit -ne 0) {
+        if ((Test-Path (Join-Path $repoDir ".git\rebase-merge")) -or (Test-Path (Join-Path $repoDir ".git\rebase-apply"))) {
+            git rebase --abort 2>&1 | Out-Null
+        }
+        Write-Host "      Note: git pull origin main exited $pullExit; continuing with local repo state." -ForegroundColor Yellow
+    } else {
+        Write-Host "      Synced local repo with origin/main." -ForegroundColor Gray
+    }
+    $ErrorActionPreference = $prevEap
+} finally {
+    Pop-Location
+}
+
 $tmp = Join-Path $env:TEMP "freq-extract"
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 Expand-Archive -LiteralPath $zip.FullName -DestinationPath $tmp -Force
 
-$lockBackup = Join-Path $env:TEMP "freq-Cargo.lock.bak"
-$lockPath   = Join-Path $repoDir "src-tauri\Cargo.lock"
-if (Test-Path $lockPath) { Copy-Item $lockPath $lockBackup -Force }
+$preserveRelPaths = @(
+    "src-tauri\Cargo.lock",
+    ".github\workflows\build-windows.yml",
+    "README.md",
+    "LICENSE",
+    "LICENSE.md",
+    "LICENSE.txt",
+    "SECURITY.md"
+)
+$preserveDir = Join-Path $env:TEMP "freq-preserve"
+if (Test-Path $preserveDir) { Remove-Item $preserveDir -Recurse -Force }
+New-Item -ItemType Directory -Path $preserveDir -Force | Out-Null
+
+$preservedList = @()
+foreach ($rel in $preserveRelPaths) {
+    $srcPath = Join-Path $repoDir $rel
+    if (Test-Path $srcPath) {
+        $bakPath = Join-Path $preserveDir $rel
+        $bakParent = Split-Path -Parent $bakPath
+        if (-not (Test-Path $bakParent)) { New-Item -ItemType Directory -Path $bakParent -Force | Out-Null }
+        Copy-Item $srcPath $bakPath -Force
+        $preservedList += $rel
+    }
+}
 
 foreach ($folder in @("src-tauri", "ui", ".github", "installer")) {
     $target = Join-Path $repoDir $folder
@@ -84,9 +126,20 @@ $sourceRoot = Join-Path $tmp "freq"
 if (-not (Test-Path $sourceRoot)) { $sourceRoot = $tmp }
 Copy-Item -Path "$sourceRoot\*" -Destination $repoDir -Recurse -Force
 
-if (Test-Path $lockBackup) {
-    Copy-Item $lockBackup $lockPath -Force
-    Remove-Item $lockBackup -Force
+$restoredVisible = @()
+foreach ($rel in $preservedList) {
+    $bakPath = Join-Path $preserveDir $rel
+    $dstPath = Join-Path $repoDir $rel
+    $dstParent = Split-Path -Parent $dstPath
+    if (-not (Test-Path $dstParent)) { New-Item -ItemType Directory -Path $dstParent -Force | Out-Null }
+    Copy-Item $bakPath $dstPath -Force
+    if ($rel -ne "src-tauri\Cargo.lock") {
+        $restoredVisible += $rel
+    }
+}
+if (Test-Path $preserveDir) { Remove-Item $preserveDir -Recurse -Force }
+if ($restoredVisible.Count -gt 0) {
+    Write-Host "      Preserved repo files: $($restoredVisible -join ', ')" -ForegroundColor Green
 }
 
 $version = "latest"

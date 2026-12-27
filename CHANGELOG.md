@@ -4,6 +4,17 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.58] — 2026-12-27
+### SHA-256 Release Verification, SECURITY.md & SignPath Foundation Readiness
+* **Automatic SHA-256 Verification in the Desktop Updater:**
+  * Added a streaming, zero-dependency FIPS 180-4 SHA-256 verifier directly into the FREQ updater (`updater.rs`).
+  * Whenever a GitHub Release includes `SHA256SUMS.txt`, FREQ computes the SHA-256 hash of the downloaded binary on the fly, verifies it against the release's `SHA256SUMS.txt` manifest, and aborts/deletes the file if there is any mismatch.
+  * Updated the Launcher Hub and Settings update status indicators to confirm SHA-256 verification when available.
+* **Security Policy & Release Integrity (`SECURITY.md`):**
+  * Added `SECURITY.md` with GitHub Private Vulnerability Reporting, PowerShell & `certutil` manual `SHA256SUMS.txt` verification instructions, automated CI build provenance, a SignPath-ready Code Signing Policy, and FREQ's privacy/local-first commitments.
+* **Protected Repo Docs & Workflow in `sync-freq.ps1`:**
+  * Updated `sync-freq.ps1` to pull `origin/main` first and preserve repository-maintained `README.md`, `LICENSE*`, `SECURITY.md`, `src-tauri/Cargo.lock`, and `.github/workflows/build-windows.yml` across future cloud syncs.
+
 ## [v0.4.57] — 2026-12-27
 ### Reliable Auto-Updater, Separated Installer vs. Launcher Hub & Single-Instance Guard
 * **Fixed Self-Updater Overwriting `freq.exe` with `Setup.exe`:**
