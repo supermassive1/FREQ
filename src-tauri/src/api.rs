@@ -1767,7 +1767,7 @@ fn find_comments_continuation(val: &serde_json::Value) -> Option<String> {
 fn find_any_continuation_token(val: &serde_json::Value) -> Option<String> {
     match val {
         serde_json::Value::Object(map) => {
-            if let Some(tok) = map
+            if let Some(tok) = val
                 .pointer("/continuationCommand/token")
                 .and_then(|v| v.as_str())
             {
@@ -1988,7 +1988,7 @@ pub fn fetch_video_comments_with_fallback(
             let fallback_query = format!("{clean_a} {title} official video");
             if let Ok(search) = search_music_ranked_zero_quota(&fallback_query) {
                 for item in search.tracks.into_iter().take(3) {
-                    let alt_vid = item.video_id.trim();
+                    let alt_vid = item.track.video_id.trim();
                     if alt_vid.len() == 11 && alt_vid != video_id.trim() {
                         if let CommentFetchOutcome::Ok(comments) = fetch_comments_public(alt_vid) {
                             if !comments.is_empty() {
