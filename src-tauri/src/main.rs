@@ -2348,7 +2348,7 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
             Ok(t) => {
                 if let Ok(mut guard) = shared.lock() {
                     guard.store.yt_auth.access_token = auth.access_token.clone();
-                    guard.store.yt_auth.expires_at_unix_unix = auth.expires_at_unix_unix;
+                    guard.store.yt_auth.expires_at_unix = auth.expires_at_unix;
                     if !auth.client_secret.trim().is_empty() {
                         guard.store.yt_auth.client_secret = auth.client_secret.clone();
                     }
@@ -2585,7 +2585,7 @@ fn start_google_signin(
                 if !refresh_token.is_empty() {
                     guard.store.yt_auth.refresh_token = refresh_token;
                 }
-                guard.store.yt_auth.expires_at_unix_unix = now_unix_secs() + expires_in;
+                guard.store.yt_auth.expires_at_unix = now_unix_secs() + expires_in;
                 guard.store.yt_auth.connected_account = account_label.clone();
                 guard.store.yt_auth.account_handle = account_handle;
                 guard.store.yt_auth.email_scope_consented = inc_email;
@@ -2637,7 +2637,7 @@ fn sign_out_google(app: AppHandle, state: State<'_, SharedState>) -> Result<(), 
         }
         guard.store.yt_auth.access_token.clear();
         guard.store.yt_auth.refresh_token.clear();
-        guard.store.yt_auth.expires_at_unix_unix = 0;
+        guard.store.yt_auth.expires_at_unix = 0;
         guard.store.yt_auth.connected_account.clear();
         guard.store.yt_auth.account_handle.clear();
         guard.store.yt_auth.connected_email.clear();
@@ -2683,7 +2683,7 @@ fn start_spotify_signin(
                 if !auth.refresh_token.is_empty() {
                     guard.store.spotify_auth.refresh_token = auth.refresh_token;
                 }
-                guard.store.spotify_auth.expires_at_unix_unix = now_unix_secs() + auth.expires_in;
+                guard.store.spotify_auth.expires_at_unix = now_unix_secs() + auth.expires_in;
                 guard.store.spotify_auth.connected_account = auth.summary.display_name.clone();
                 guard.store.spotify_auth.spotify_user_id = auth.summary.user_id.clone();
                 guard.store.spotify_auth.product = auth.summary.product.clone();
@@ -2725,7 +2725,7 @@ fn sync_spotify_library(app: AppHandle, state: State<'_, SharedState>) -> Result
             guard.store.spotify_auth.client_id.clone(),
             guard.store.spotify_auth.access_token.clone(),
             guard.store.spotify_auth.refresh_token.clone(),
-            guard.store.spotify_auth.expires_at_unix_unix,
+            guard.store.spotify_auth.expires_at_unix,
             guard.store.spotify_auth.email_scope_consented,
         )
     };
@@ -2755,7 +2755,7 @@ fn sync_spotify_library(app: AppHandle, state: State<'_, SharedState>) -> Result
                     if let Some((at, rt, exp)) = updated_tokens {
                         guard.store.spotify_auth.access_token = at;
                         guard.store.spotify_auth.refresh_token = rt;
-                        guard.store.spotify_auth.expires_at_unix_unix = now_unix_secs() + exp;
+                        guard.store.spotify_auth.expires_at_unix = now_unix_secs() + exp;
                     }
                     guard.store.spotify_auth.connected_account = summary.display_name.clone();
                     guard.store.spotify_auth.spotify_user_id = summary.user_id.clone();
@@ -2866,7 +2866,7 @@ fn sign_out_spotify(app: AppHandle, state: State<'_, SharedState>) -> Result<(),
         guard.store.spotify_auth.session_consent_accepted = false;
         guard.store.spotify_auth.access_token.clear();
         guard.store.spotify_auth.refresh_token.clear();
-        guard.store.spotify_auth.expires_at_unix_unix = 0;
+        guard.store.spotify_auth.expires_at_unix = 0;
         guard.store.spotify_auth.connected_account.clear();
         guard.store.spotify_auth.spotify_user_id.clear();
         guard.store.spotify_auth.connected_email.clear();
@@ -5809,7 +5809,7 @@ async fn browse_playlist_tracks(
     })
     .await
     .map_err(|e| format!("Could not load playlist: {e}"))?;
-    if updated_auth.access_token != prev_tok || updated_auth.expires_at_unix_unix != prev_exp {
+    if updated_auth.access_token != prev_tok || updated_auth.expires_at_unix != prev_exp {
         if let Ok(mut guard) = state.lock() {
             guard.store.yt_auth = updated_auth;
             let _ = guard.store.save();
@@ -5842,7 +5842,7 @@ async fn browse_channel_tracks(
     })
     .await
     .map_err(|e| format!("Could not load channel: {e}"))?;
-    if updated_auth.access_token != prev_tok || updated_auth.expires_at_unix_unix != prev_exp {
+    if updated_auth.access_token != prev_tok || updated_auth.expires_at_unix != prev_exp {
         if let Ok(mut guard) = state.lock() {
             guard.store.yt_auth = updated_auth;
             let _ = guard.store.save();
