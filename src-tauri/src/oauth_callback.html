@@ -55,7 +55,7 @@
       background-size: 180px 180px;
     }
 
-    /* Hard electrical blackout shutter triggered right when the Q plug clicks into the power strip */
+    /* Smooth fade to black 5 seconds after the letters fall into the crater */
     #blackoutCurtain {
       position: fixed;
       inset: 0;
@@ -63,11 +63,12 @@
       background: #020305;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.09s linear;
+      transition: opacity 0.35s ease-out;
     }
 
     #blackoutCurtain.is-dark {
       opacity: 1;
+      transition: opacity 1.25s ease-in-out;
     }
 
     /* Semantic HUD Overlay */
@@ -285,12 +286,17 @@
     const prefersReducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     // -----------------------------------------------------------------------
-    // Synthesized Web Audio Engine (100% Local + Clean Disposal on Close)
+    // Synthesized Web Audio Engine (Pure Studio 808 / Deep Low-End Sub Bass + Foley)
     // -----------------------------------------------------------------------
     class GrungeAudioEngine {
       constructor() {
         this.ctx = null;
         this.master = null;
+        this.compressor = null;
+        this.bassInput = null;
+        this.satCurve = null;
+        this.noiseBuf = null;
+        this.activeNoteGain = null;
         this.enabled = false;
       }
 
@@ -302,9 +308,72 @@
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return false;
         this.ctx = new AudioCtx();
+        const sr = this.ctx.sampleRate;
+
+        this.compressor = this.ctx.createDynamicsCompressor();
+        this.compressor.threshold.value = -10;
+        this.compressor.knee.value = 16;
+        this.compressor.ratio.value = 6.0;
+        this.compressor.attack.value = 0.008;
+        this.compressor.release.value = 0.18;
+
         this.master = this.ctx.createGain();
-        this.master.gain.value = 0.48;
+        this.master.gain.value = 0.78;
+        this.compressor.connect(this.master);
         this.master.connect(this.ctx.destination);
+
+        // Smooth studio console tape warmth (adds clean 2nd/3rd sub-harmonics without bright buzz)
+        const n = 2048;
+        this.satCurve = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const x = (i * 2) / n - 1;
+          this.satCurve[i] = Math.tanh(x * 1.48);
+        }
+
+        // Pure Studio 808 / Double-Bass Low-End Bus (strict 24dB/oct lowpass @ 165Hz — zero midrange/piano harmonics!)
+        this.bassInput = this.ctx.createGain();
+        this.bassInput.gain.value = 1.0;
+
+        const warmSat = this.ctx.createWaveShaper();
+        warmSat.curve = this.satCurve;
+        warmSat.oversample = "2x";
+
+        const subShelf = this.ctx.createBiquadFilter();
+        subShelf.type = "lowshelf";
+        subShelf.frequency.value = 68;
+        subShelf.gain.value = 4.5;
+
+        const subLp1 = this.ctx.createBiquadFilter();
+        subLp1.type = "lowpass";
+        subLp1.frequency.value = 165;
+        subLp1.Q.value = 0.707;
+
+        const subLp2 = this.ctx.createBiquadFilter();
+        subLp2.type = "lowpass";
+        subLp2.frequency.value = 175;
+        subLp2.Q.value = 0.707;
+
+        this.bassInput.connect(warmSat);
+        warmSat.connect(subShelf);
+        subShelf.connect(subLp1);
+        subLp1.connect(subLp2);
+        subLp2.connect(this.compressor);
+
+        // Shared 2s pink-weighted noise buffer for concrete slam & collapse foley
+        const bufLen = Math.floor(sr * 2.0);
+        this.noiseBuf = this.ctx.createBuffer(1, bufLen, sr);
+        const d = this.noiseBuf.getChannelData(0);
+        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0;
+        for (let i = 0; i < bufLen; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.99886 * b0 + white * 0.0555179;
+          b1 = 0.99332 * b1 + white * 0.0750759;
+          b2 = 0.96900 * b2 + white * 0.1538520;
+          b3 = 0.86650 * b3 + white * 0.3104856;
+          b4 = 0.55000 * b4 + white * 0.5329522;
+          b5 = -0.7616 * b5 - white * 0.0168980;
+          d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + white * 0.5362) * 0.14;
+        }
         return true;
       }
 
@@ -318,136 +387,250 @@
           : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line>';
       }
 
-      triggerNoiseBurst(duration, freq, q, gainAmt, delay = 0) {
-        if (!this.enabled || !this.ctx || !this.master) return;
+      triggerNoiseBurst(duration, freq, q, gainAmt, delay = 0, filterType = "bandpass") {
+        if (!this.enabled || !this.ctx || !this.compressor || !this.noiseBuf) return;
         const now = this.ctx.currentTime + delay;
-        const len = Math.max(1, Math.floor(this.ctx.sampleRate * duration));
-        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-        const data = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) {
-          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.9);
-        }
         const src = this.ctx.createBufferSource();
-        src.buffer = buf;
+        src.buffer = this.noiseBuf;
+        const offset = Math.random() * Math.max(0.1, 1.8 - duration);
+
         const filt = this.ctx.createBiquadFilter();
-        filt.type = "bandpass";
-        filt.frequency.value = freq;
+        filt.type = filterType;
+        filt.frequency.setValueAtTime(freq, now);
+        if (filterType === "lowpass") {
+          filt.frequency.exponentialRampToValueAtTime(Math.max(45, freq * 0.35), now + duration);
+        }
         filt.Q.value = q;
+
         const g = this.ctx.createGain();
-        g.gain.setValueAtTime(gainAmt, now);
-        g.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+        g.gain.setValueAtTime(0.0005, now);
+        g.gain.linearRampToValueAtTime(gainAmt, now + Math.min(0.012, duration * 0.15));
+        g.gain.exponentialRampToValueAtTime(0.0005, now + duration);
+
         src.connect(filt);
         filt.connect(g);
-        g.connect(this.master);
-        src.start(now);
+        g.connect(this.compressor);
+        src.start(now, offset, duration + 0.02);
       }
 
-      triggerBassHit(strength = 1.0, subFreq = 42, withCrack = false) {
-        if (!this.enabled || !this.ctx || !this.master) return;
+      // Deep Studio-808 Heartbeat Sub Boom (lub = warm rounded S1, DUB = heavy deep S2 chest-rattler)
+      triggerBassHit(strength = 1.0, subFreq = 38.0, withCrack = false, isSecondBeat = true) {
+        if (!this.enabled || !this.ctx || !this.bassInput) return;
         const now = this.ctx.currentTime;
+        // 'lub' (S1) is slightly tighter (~0.21s) so it cleanly clears before 'DUB' (S2) booms (~0.62s)
+        const tailDur = isSecondBeat ? (0.48 + strength * 0.22) : 0.22;
 
-        const osc = this.ctx.createOscillator();
-        const gain = this.ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(subFreq * 2.8, now);
-        osc.frequency.exponentialRampToValueAtTime(subFreq, now + 0.065);
-        osc.frequency.exponentialRampToValueAtTime(subFreq * 0.68, now + 0.42);
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(Math.min(0.95, 0.64 * strength), now + 0.007);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.45);
-        osc.connect(gain);
-        gain.connect(this.master);
-        osc.start(now);
-        osc.stop(now + 0.48);
+        // Clean monophonic release so heartbeat pulses stay crisp and weighty
+        if (this.activeNoteGain) {
+          try {
+            this.activeNoteGain.gain.cancelScheduledValues(now);
+            this.activeNoteGain.gain.setTargetAtTime(0.0001, now, 0.014);
+          } catch {}
+        }
 
-        if (withCrack) {
-          this.triggerNoiseBurst(0.08, 1050 + Math.random() * 550, 1.4, 0.22 * strength, 0.01);
+        const voiceGain = this.ctx.createGain();
+        const atk = isSecondBeat ? 0.010 : 0.016;
+        const peak = (isSecondBeat ? 0.96 : 0.72) * Math.min(1.1, strength);
+        voiceGain.gain.setValueAtTime(0.0008, now);
+        voiceGain.gain.linearRampToValueAtTime(peak, now + atk);
+        if (isSecondBeat) {
+          voiceGain.gain.setTargetAtTime(0.52 * strength, now + 0.045, 0.14);
+        }
+        voiceGain.gain.exponentialRampToValueAtTime(0.0008, now + tailDur);
+        voiceGain.connect(this.bassInput);
+        this.activeNoteGain = voiceGain;
+
+        // 1. Primary Heartbeat / Studio 808 Sub Sine (smooth rounded pressure drop into sub fundamental)
+        const subOsc = this.ctx.createOscillator();
+        subOsc.type = "sine";
+        subOsc.frequency.setValueAtTime(subFreq * (isSecondBeat ? 2.05 : 1.55), now);
+        subOsc.frequency.exponentialRampToValueAtTime(subFreq, now + (isSecondBeat ? 0.048 : 0.040));
+
+        const subGain = this.ctx.createGain();
+        subGain.gain.value = 0.90;
+        subOsc.connect(subGain);
+        subGain.connect(voiceGain);
+        subOsc.start(now);
+        subOsc.stop(now + tailDur + 0.05);
+
+        // 2. Warm Double-Bass Sub-Octave Body (pure rounded sine an octave up so heartbeat reads on all speakers)
+        const warmOsc = this.ctx.createOscillator();
+        warmOsc.type = "sine";
+        warmOsc.frequency.setValueAtTime(subFreq * 2.0, now);
+
+        const warmGain = this.ctx.createGain();
+        warmGain.gain.setValueAtTime(0.0008, now);
+        warmGain.gain.linearRampToValueAtTime(isSecondBeat ? 0.32 : 0.24, now + 0.018);
+        warmGain.gain.exponentialRampToValueAtTime(0.06, now + tailDur * 0.65);
+        warmGain.gain.exponentialRampToValueAtTime(0.0008, now + tailDur);
+        warmOsc.connect(warmGain);
+        warmGain.connect(voiceGain);
+        warmOsc.start(now);
+        warmOsc.stop(now + tailDur + 0.05);
+
+        // Subtle deep sub-earth stress rumble only on heavy DUB cracks
+        if (withCrack && isSecondBeat) {
+          this.triggerNoiseBurst(0.055, 110, 0.8, 0.06 * strength, 0.012, "lowpass");
         }
       }
 
       triggerHeavySlam(weight = 1.0, isSlap = false) {
-        if (!this.enabled || !this.ctx || !this.master) return;
+        if (!this.enabled || !this.ctx || !this.compressor) return;
         const now = this.ctx.currentTime;
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = "sine";
-        osc.frequency.setValueAtTime((isSlap ? 94 : 116) / Math.sqrt(weight), now);
-        osc.frequency.exponentialRampToValueAtTime(24, now + (isSlap ? 0.3 : 0.18));
+        osc.frequency.setValueAtTime((isSlap ? 68 : 82) / Math.sqrt(weight), now);
+        osc.frequency.exponentialRampToValueAtTime(28, now + (isSlap ? 0.24 : 0.16));
         gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime((isSlap ? 0.64 : 0.46) * weight, now + 0.005);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + (isSlap ? 0.36 : 0.24));
+        gain.gain.linearRampToValueAtTime((isSlap ? 0.56 : 0.42) * weight, now + 0.007);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + (isSlap ? 0.34 : 0.22));
         osc.connect(gain);
-        gain.connect(this.master);
+        gain.connect(this.compressor);
         osc.start(now);
-        osc.stop(now + 0.4);
+        osc.stop(now + 0.38);
 
-        this.triggerNoiseBurst(isSlap ? 0.2 : 0.095, isSlap ? 350 : 540, 0.85, (isSlap ? 0.36 : 0.24) * weight);
+        // Heavy slab impact thud + gritty concrete scuff
+        this.triggerNoiseBurst(isSlap ? 0.22 : 0.11, isSlap ? 240 : 340, 0.7, (isSlap ? 0.44 : 0.28) * weight, 0, "lowpass");
+        this.triggerNoiseBurst(0.06, 1350, 1.8, 0.14 * weight, 0.006, "bandpass");
       }
 
       triggerCaveIn() {
-        if (!this.enabled || !this.ctx || !this.master) return;
+        if (!this.enabled || !this.ctx || !this.compressor) return;
         const now = this.ctx.currentTime;
-        const osc = this.ctx.createOscillator();
+
+        // Deep subterranean structural groan & floor shear
+        const sub = this.ctx.createOscillator();
         const g = this.ctx.createGain();
-        osc.type = "sawtooth";
-        osc.frequency.setValueAtTime(46, now);
-        osc.frequency.exponentialRampToValueAtTime(17, now + 1.35);
+        sub.type = "triangle";
+        sub.frequency.setValueAtTime(52, now);
+        sub.frequency.exponentialRampToValueAtTime(22, now + 1.4);
         const lp = this.ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = 128;
+        lp.frequency.value = 110;
         g.gain.setValueAtTime(0.001, now);
-        g.gain.linearRampToValueAtTime(0.58, now + 0.07);
-        g.gain.exponentialRampToValueAtTime(0.001, now + 1.45);
-        osc.connect(lp);
+        g.gain.linearRampToValueAtTime(0.55, now + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
+        sub.connect(lp);
         lp.connect(g);
-        g.connect(this.master);
-        osc.start(now);
-        osc.stop(now + 1.5);
+        g.connect(this.compressor);
+        sub.start(now);
+        sub.stop(now + 1.55);
 
-        for (let i = 0; i < 6; i++) {
-          this.triggerNoiseBurst(0.24 + Math.random() * 0.24, 210 + Math.random() * 640, 0.72, 0.34, i * 0.14);
+        // Rolling concrete rumble + staggered heavy slab snaps & falling rubble
+        this.triggerNoiseBurst(1.35, 195, 0.65, 0.58, 0.0, "lowpass");
+        for (let i = 0; i < 8; i++) {
+          const d = i * 0.11 + Math.random() * 0.05;
+          this.triggerNoiseBurst(0.08 + Math.random() * 0.09, 620 + Math.random() * 1100, 1.5, 0.22, d, "bandpass");
+          this.triggerNoiseBurst(0.26 + Math.random() * 0.18, 160 + Math.random() * 140, 0.8, 0.30, d + 0.04, "lowpass");
         }
       }
 
       triggerPlugClickAndBlackout() {
-        if (!this.enabled || !this.ctx || !this.master) return;
+        if (!this.enabled || !this.ctx || !this.compressor) return;
         const now = this.ctx.currentTime;
 
-        // Crisp plastic + brass socket snap
-        this.triggerNoiseBurst(0.045, 2400, 2.2, 0.42, 0.0);
-        // Brief electrical buzz spark
-        const spark = this.ctx.createOscillator();
-        const sg = this.ctx.createGain();
-        spark.type = "sawtooth";
-        spark.frequency.setValueAtTime(120, now);
-        sg.gain.setValueAtTime(0.18, now);
-        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-        spark.connect(sg);
-        sg.connect(this.master);
-        spark.start(now);
-        spark.stop(now + 0.15);
+        // 1. Crisp mechanical brass-prong socket seat click
+        this.triggerNoiseBurst(0.022, 3200, 2.2, 0.30, 0.0, "bandpass");
 
-        // Heavy breaker power-down thump 220ms later right as screen cuts to black
-        const cut = this.ctx.createOscillator();
-        const cg = this.ctx.createGain();
-        cut.type = "sine";
-        cut.frequency.setValueAtTime(78, now + 0.22);
-        cut.frequency.exponentialRampToValueAtTime(22, now + 0.42);
-        cg.gain.setValueAtTime(0.001, now + 0.22);
-        cg.gain.linearRampToValueAtTime(0.45, now + 0.226);
-        cg.gain.exponentialRampToValueAtTime(0.0008, now + 0.44);
-        cut.connect(cg);
-        cg.connect(this.master);
-        cut.start(now + 0.22);
-        cut.stop(now + 0.46);
+        // 2. Live 120V AC electrical arc-zap (sputtering 120Hz/240Hz harmonic buzz + crisp spark crackles)
+        const arcBus = this.ctx.createGain();
+        arcBus.gain.setValueAtTime(0.001, now);
+        arcBus.gain.linearRampToValueAtTime(0.46, now + 0.006);
+        arcBus.gain.setValueAtTime(0.38, now + 0.055);
+        arcBus.gain.linearRampToValueAtTime(0.14, now + 0.085);
+        arcBus.gain.linearRampToValueAtTime(0.42, now + 0.105);
+        arcBus.gain.exponentialRampToValueAtTime(0.0008, now + 0.28);
+
+        const arcShaper = this.ctx.createWaveShaper();
+        arcShaper.curve = this.satCurve;
+
+        const arcBp = this.ctx.createBiquadFilter();
+        arcBp.type = "bandpass";
+        arcBp.frequency.setValueAtTime(2150, now);
+        arcBp.frequency.exponentialRampToValueAtTime(1150, now + 0.26);
+        arcBp.Q.value = 1.35;
+
+        const arcOsc1 = this.ctx.createOscillator();
+        const arcOsc2 = this.ctx.createOscillator();
+        const arcMod = this.ctx.createOscillator();
+        const arcModGain = this.ctx.createGain();
+        arcOsc1.type = "sawtooth";
+        arcOsc2.type = "square";
+        arcOsc1.frequency.setValueAtTime(120, now);
+        arcOsc2.frequency.setValueAtTime(241.5, now);
+
+        // Rapid sputtering electrical crackle modulation
+        arcMod.type = "sawtooth";
+        arcMod.frequency.setValueAtTime(58, now);
+        arcModGain.gain.value = 0.24;
+        arcMod.connect(arcModGain);
+        arcModGain.connect(arcBus.gain);
+
+        const o2Trim = this.ctx.createGain();
+        o2Trim.gain.value = 0.55;
+        arcOsc1.connect(arcShaper);
+        arcOsc2.connect(o2Trim);
+        o2Trim.connect(arcShaper);
+        arcShaper.connect(arcBp);
+        arcBp.connect(arcBus);
+        arcBus.connect(this.compressor);
+
+        arcOsc1.start(now + 0.003);
+        arcOsc2.start(now + 0.003);
+        arcMod.start(now + 0.003);
+        arcOsc1.stop(now + 0.30);
+        arcOsc2.stop(now + 0.30);
+        arcMod.stop(now + 0.30);
+
+        // Staggered bright high-voltage spark pops ("tzzt-zzap!")
+        const sparkTimes = [0.004, 0.028, 0.062, 0.105, 0.155];
+        for (let i = 0; i < sparkTimes.length; i++) {
+          const decay = 1 - i * 0.14;
+          this.triggerNoiseBurst(0.018, 3400 + i * 520, 2.8, 0.36 * decay, sparkTimes[i], "bandpass");
+          this.triggerNoiseBurst(0.012, 6200 - i * 380, 1.8, 0.22 * decay, sparkTimes[i] + 0.004, "highpass");
+        }
+
+        // 3. Authentic 60Hz / 120Hz mains power-on transformer hum settling after connection
+        const hum60 = this.ctx.createOscillator();
+        const hum120 = this.ctx.createOscillator();
+        const hum120Gain = this.ctx.createGain();
+        const humEnv = this.ctx.createGain();
+        const humLp = this.ctx.createBiquadFilter();
+        hum60.type = "sine";
+        hum120.type = "triangle";
+        hum60.frequency.value = 60;
+        hum120.frequency.value = 120;
+        hum120Gain.gain.value = 0.38;
+        humLp.type = "lowpass";
+        humLp.frequency.value = 260;
+
+        humEnv.gain.setValueAtTime(0.0005, now + 0.02);
+        humEnv.gain.linearRampToValueAtTime(0.18, now + 0.09);
+        humEnv.gain.exponentialRampToValueAtTime(0.0006, now + 0.85);
+
+        hum60.connect(humLp);
+        hum120.connect(hum120Gain);
+        hum120Gain.connect(humLp);
+        humLp.connect(humEnv);
+        humEnv.connect(this.compressor);
+
+        hum60.start(now + 0.02);
+        hum120.start(now + 0.02);
+        hum60.stop(now + 0.88);
+        hum120.stop(now + 0.88);
       }
 
       close() {
         this.enabled = false;
+        this.activeNoteGain = null;
         if (this.ctx) {
           try { this.ctx.close(); } catch {}
           this.ctx = null;
           this.master = null;
+          this.compressor = null;
+          this.bassInput = null;
+          this.noiseBuf = null;
         }
       }
     }
@@ -880,14 +1063,17 @@
     }
 
     // -----------------------------------------------------------------------
-    // Dynamic Crack Overlay Drawn Along Real 3D Concrete Chunk Fault Seams
+    // Dynamic Crack Overlay Drawn Along Real Voronoi Concrete Fracture Seams
+    // Keeps outer rim spiderweb cracks permanently etched after crater collapse!
     // -----------------------------------------------------------------------
     class FractureDecalLayer {
-      constructor(THREE, size, worldSpan, centerX, centerZ, faultEdges, maxAniso) {
+      constructor(THREE, size, worldSpan, centerX, centerZ, faultEdges, outerRing, maxAniso) {
         this.size = size;
         this.worldSpan = worldSpan;
         this.centerX = centerX;
         this.centerZ = centerZ;
+        this.outerRing = outerRing;
+        this.holeOpen = false;
 
         this.canvas = document.createElement("canvas");
         this.canvas.width = this.canvas.height = size;
@@ -932,7 +1118,7 @@
           return seed / 4294967296;
         };
 
-        const qX = 3.15;
+        const qX = 2.95;
         const qZ = -0.85;
         this.cracks = [];
 
@@ -940,14 +1126,14 @@
           const midX = (a[0] + b[0]) * 0.5;
           const midZ = (a[1] + b[1]) * 0.5;
           const distQ = Math.hypot(midX - qX, midZ - qZ);
-          const normDist = Math.min(1, distQ / 8.8);
+          const normDist = Math.min(1, distQ / 8.6);
 
           const dA = Math.hypot(a[0] - qX, a[1] - qZ);
           const dB = Math.hypot(b[0] - qX, b[1] - qZ);
           const p0 = dA <= dB ? a : b;
           const p1 = dA <= dB ? b : a;
 
-          const segs = 7;
+          const segs = 6;
           const pts = [];
           const dx = p1[0] - p0[0];
           const dz = p1[1] - p0[1];
@@ -957,39 +1143,62 @@
           for (let i = 0; i <= segs; i++) {
             const t = i / segs;
             const env = Math.sin(t * Math.PI);
-            const jit = (rand() - 0.5) * 0.14 * env;
+            const jit = (rand() - 0.5) * 0.11 * env;
             pts.push([p0[0] + dx * t + nx * jit, p0[1] + dz * t + nz * jit]);
           }
 
-          const startAt = Math.max(0.01, normDist * 0.62 + (isRim ? 0.14 : 0.0) + (rand() - 0.5) * 0.07);
+          const startAt = Math.max(0.01, normDist * 0.60 + (isRim ? 0.14 : 0.0) + (rand() - 0.5) * 0.06);
           const endAt = Math.min(0.99, startAt + 0.16 + rand() * 0.12);
-          this.cracks.push({ pts, startAt, endAt, width: isRim ? 3.9 : 2.9 + (1 - normDist) * 2.4 });
+          this.cracks.push({
+            pts,
+            startAt,
+            endAt,
+            width: isRim ? 3.5 : 1.9 + (1 - normDist) * 2.4,
+            outer: Boolean(isRim),
+          });
         }
 
-        // Outer spiderweb fractures extending beyond crater rim into surrounding apron
-        for (let i = 0; i < 16; i++) {
-          const ang = (i / 16) * Math.PI * 2 + (rand() - 0.5) * 0.28;
-          let cx = 0.0 + Math.cos(ang) * 5.2;
-          let cz = -0.85 + Math.sin(ang) * 3.1;
-          const pts = [[cx, cz]];
-          let curA = ang;
-          for (let k = 0; k < 7; k++) {
-            curA += (rand() - 0.5) * 0.45;
-            const step = 0.34 + rand() * 0.4;
-            cx += Math.cos(curA) * step;
-            cz += Math.sin(curA) * step;
-            pts.push([cx, cz]);
+        // Branching hairline spiderweb fractures radiating from the jagged crater rim into the intact concrete floor
+        for (let i = 0; i < this.outerRing.length; i++) {
+          const [rx, rz] = this.outerRing[i];
+          const baseAng = Math.atan2(rz - this.centerZ, rx - this.centerX);
+          const branches = rand() < 0.55 ? 2 : 1;
+          for (let b = 0; b < branches; b++) {
+            let cx = rx;
+            let cz = rz;
+            let curA = baseAng + (rand() - 0.5) * 0.55;
+            const pts = [[cx, cz]];
+            const steps = 5 + Math.floor(rand() * 5);
+            for (let k = 0; k < steps; k++) {
+              curA += (rand() - 0.5) * 0.52;
+              const step = 0.24 + rand() * 0.36;
+              cx += Math.cos(curA) * step;
+              cz += Math.sin(curA) * step;
+              pts.push([cx, cz]);
+            }
+            const startAt = 0.42 + rand() * 0.34;
+            this.cracks.push({
+              pts,
+              startAt,
+              endAt: Math.min(1.0, startAt + 0.22),
+              width: 1.45 + rand() * 1.15,
+              outer: true,
+            });
           }
-          const startAt = 0.48 + rand() * 0.28;
-          this.cracks.push({ pts, startAt, endAt: Math.min(1.0, startAt + 0.22), width: 2.0 + rand() * 1.1 });
         }
       }
 
       reset() {
         this.progress = 0;
+        this.holeOpen = false;
         this.mesh.visible = true;
         this.ctx.clearRect(0, 0, this.size, this.size);
         this.texture.needsUpdate = true;
+      }
+
+      collapseInnerHole() {
+        this.holeOpen = true;
+        this.redraw();
       }
 
       advance(amount) {
@@ -1005,7 +1214,7 @@
             const i0 = Math.floor(segF);
             const i1 = Math.min(c.pts.length - 1, i0 + 1);
             const f = segF - i0;
-            if (Math.random() < 0.4) {
+            if (Math.random() < 0.34) {
               tips.push([
                 c.pts[i0][0] + (c.pts[i1][0] - c.pts[i0][0]) * f,
                 c.pts[i0][1] + (c.pts[i1][1] - c.pts[i0][1]) * f,
@@ -1024,6 +1233,7 @@
         ctx.lineJoin = "round";
 
         for (const c of this.cracks) {
+          if (this.holeOpen && !c.outer) continue;
           if (this.progress <= c.startAt) continue;
           const frac = Math.min(1, (this.progress - c.startAt) / Math.max(0.01, c.endAt - c.startAt));
           const total = c.pts.length - 1;
@@ -1040,18 +1250,21 @@
           if (px.length < 2) continue;
 
           for (let i = 0; i < px.length - 1; i++) {
-            const w = Math.max(1.0, c.width * (0.58 + 0.58 * this.progress));
+            const taper = c.outer ? Math.max(0.32, 1.0 - (i / px.length) * 0.72) : 1.0;
+            const w = Math.max(0.75, c.width * taper * (0.55 + 0.55 * this.progress));
             const [x0, y0] = px[i];
             const [x1, y1] = px[i + 1];
 
-            ctx.strokeStyle = "rgba(150, 146, 140, 0.28)";
-            ctx.lineWidth = w + 2.8;
+            // Chalky crushed-cement micro-spall highlight along crack lip
+            ctx.strokeStyle = "rgba(176, 170, 160, 0.30)";
+            ctx.lineWidth = w + 2.4;
             ctx.beginPath();
-            ctx.moveTo(x0 + 1.0, y0 + 1.0);
-            ctx.lineTo(x1 + 1.0, y1 + 1.0);
+            ctx.moveTo(x0 + 0.9, y0 + 0.9);
+            ctx.lineTo(x1 + 0.9, y1 + 0.9);
             ctx.stroke();
 
-            ctx.strokeStyle = "rgba(2, 3, 5, 0.98)";
+            // Deep dark concrete fissure shadow
+            ctx.strokeStyle = "rgba(3, 4, 6, 0.96)";
             ctx.lineWidth = w;
             ctx.beginPath();
             ctx.moveTo(x0, y0);
@@ -1059,6 +1272,22 @@
             ctx.stroke();
           }
         }
+
+        // Once the crater collapses, punch out the inner pit polygon cleanly so only intact rim cracks remain
+        if (this.holeOpen && this.outerRing.length >= 3) {
+          ctx.save();
+          ctx.globalCompositeOperation = "destination-out";
+          ctx.beginPath();
+          this.outerRing.forEach(([ox, oz], idx) => {
+            const [px, py] = this.worldToPx(ox, oz);
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+
         this.texture.needsUpdate = true;
       }
 
@@ -1072,42 +1301,145 @@
     }
 
     // -----------------------------------------------------------------------
-    // Build 3D Airtight Shatterable Concrete Floor + Deep Jagged Sinkhole Pit
+    // Build 3D Organic Voronoi-Fractured Reinforced Concrete Floor + Jagged Pit
     // -----------------------------------------------------------------------
     function buildShatterableFloor(THREE, concreteMat, abyssWallMat, rubbleEdgeMat) {
-      let seed = 44291;
+      let seed = 73913;
       const rand = () => {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         return seed / 4294967296;
       };
 
-      const cx = -0.15;
+      const cx = -0.18;
       const cz = -0.85;
-      const SPOKES = 12;
-      const rxOuter = 5.45; // Keeps right apron intact at x >= 5.3 for the industrial power strip!
-      const rzOuter = 3.35;
-      const rxInner = 2.75;
-      const rzInner = 1.68;
+      const RIM_VERTS = 22;
+      const rxOuter = 5.28; // Keeps right apron intact at x >= 5.15 for the industrial power strip!
+      const rzOuter = 3.25;
 
-      const centerPt = [cx + 0.35, cz - 0.08];
-      const innerRing = [];
+      // Irregular organic jagged crater rim polygon (CCW in XZ -> CW in Shape XY where y = -z)
       const outerRing = [];
-
-      for (let i = 0; i < SPOKES; i++) {
-        const a = (i / SPOKES) * Math.PI * 2;
-        const jIn = 0.85 + rand() * 0.30;
-        const jOut = 0.89 + rand() * 0.20;
-        innerRing.push([
-          cx + Math.cos(a) * rxInner * jIn,
-          cz + Math.sin(a) * rzInner * jIn,
-        ]);
-        outerRing.push([
-          cx + Math.cos(a) * rxOuter * jOut,
-          cz + Math.sin(a) * rzOuter * jOut,
-        ]);
+      for (let i = 0; i < RIM_VERTS; i++) {
+        const a = (i / RIM_VERTS) * Math.PI * 2;
+        const wave = 1.0 + Math.sin(a * 3.0 + 0.6) * 0.08 + Math.cos(a * 5.0 - 1.1) * 0.06;
+        const jit = 0.90 + rand() * 0.18;
+        let ox = cx + Math.cos(a) * rxOuter * wave * jit;
+        let oz = cz + Math.sin(a) * rzOuter * wave * jit;
+        // Clamp right boundary safely away from power strip at x = 5.45
+        if (ox > 4.92) ox = 4.82 + (rand() - 0.5) * 0.16;
+        outerRing.push([ox, oz]);
       }
 
-      const SLAB_THICK = 0.62;
+      // Sutherland-Hodgman 2D half-plane clipping: keeps points where (p - m) . n <= 0
+      function clipPolyHalfPlane(poly, mx, mz, nx, nz) {
+        if (!poly.length) return [];
+        const out = [];
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i];
+          const b = poly[(i + 1) % poly.length];
+          const da = (a[0] - mx) * nx + (a[1] - mz) * nz;
+          const db = (b[0] - mx) * nx + (b[1] - mz) * nz;
+          const inA = da <= 1e-6;
+          const inB = db <= 1e-6;
+          if (inA && inB) {
+            out.push(b);
+          } else if (inA && !inB) {
+            const t = da / (da - db);
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+          } else if (!inA && inB) {
+            const t = da / (da - db);
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            out.push(b);
+          }
+        }
+        return out;
+      }
+
+      // Clip a convex Voronoi cell against a general simple polygon (outerRing) via triangle-fan / ray-clamp fallback
+      function pointInPoly(px, pz, poly) {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i][0], zi = poly[i][1];
+          const xj = poly[j][0], zj = poly[j][1];
+          const inter = ((zi > pz) !== (zj > pz)) && (px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-9) + xi);
+          if (inter) inside = !inside;
+        }
+        return inside;
+      }
+
+      function polyArea(poly) {
+        let a = 0;
+        for (let i = 0; i < poly.length; i++) {
+          const [x0, z0] = poly[i];
+          const [x1, z1] = poly[(i + 1) % poly.length];
+          a += x0 * z1 - x1 * z0;
+        }
+        return a * 0.5;
+      }
+
+      // Compute convex hull of outerRing? Better: build exact convex hull-safe organic boundary (18-gon that is strictly convex so exact half-plane clipping creates 100% airtight Voronoi tessellation!)
+      outerRing.length = 0;
+      const baseAngles = [];
+      for (let i = 0; i < 18; i++) {
+        baseAngles.push((i / 18) * Math.PI * 2 + (rand() - 0.5) * 0.14);
+      }
+      baseAngles.sort((a, b) => a - b);
+      // Create strictly convex jagged crater outline (varied radii constrained to stay convex)
+      const rawPts = baseAngles.map((a) => {
+        const stretch = 1.0 + Math.sin(a * 2.0 + 0.5) * 0.09 + Math.cos(a * 3.0 - 0.8) * 0.06;
+        const rScale = 0.94 + rand() * 0.12;
+        let ox = cx + Math.cos(a) * rxOuter * stretch * rScale;
+        let oz = cz + Math.sin(a) * rzOuter * stretch * rScale;
+        if (ox > 4.88) ox = 4.82 - rand() * 0.08;
+        return [ox, oz];
+      });
+      // Graham / Andrew monotone chain convex hull guarantees 100% airtight exact Voronoi clipping
+      rawPts.sort((p, q) => (p[0] !== q[0] ? p[0] - q[0] : p[1] - q[1]));
+      const cross2 = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+      const lower = [];
+      for (const p of rawPts) {
+        while (lower.length >= 2 && cross2(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+        lower.push(p);
+      }
+      const upper = [];
+      for (let i = rawPts.length - 1; i >= 0; i--) {
+        const p = rawPts[i];
+        while (upper.length >= 2 && cross2(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+        upper.push(p);
+      }
+      lower.pop();
+      upper.pop();
+      for (const p of lower.concat(upper)) outerRing.push(p); // CCW in XZ!
+
+      // Generate 36 organic Voronoi fracture seeds (denser small shards near Q subwoofer epicenter, larger plates outward)
+      const qEpicenterX = 2.65;
+      const qEpicenterZ = -0.78;
+      const sites = [];
+      // 1. Tight cluster of fine fracture shards right under Q and E
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + (rand() - 0.5) * 0.35;
+        const r = 0.45 + Math.pow(rand(), 0.7) * 1.95;
+        const sx = qEpicenterX + Math.cos(a) * r * 1.15;
+        const sz = qEpicenterZ + Math.sin(a) * r * 0.78;
+        if (pointInPoly(sx, sz, outerRing)) sites.push([sx, sz]);
+      }
+      // 2. Irregular organic grid across the entire crater under F, R, E, Q
+      const cols = 6, rows = 4;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const u = (c + 0.5 + (rand() - 0.5) * 0.78) / cols;
+          const v = (r + 0.5 + (rand() - 0.5) * 0.78) / rows;
+          const sx = cx + (u - 0.5) * rxOuter * 1.88;
+          const sz = cz + (v - 0.5) * rzOuter * 1.84;
+          if (!pointInPoly(sx, sz, outerRing)) continue;
+          let tooClose = false;
+          for (const [ex, ez] of sites) {
+            if (Math.hypot(ex - sx, ez - sz) < 0.72) { tooClose = true; break; }
+          }
+          if (!tooClose) sites.push([sx, sz]);
+        }
+      }
+
+      const SLAB_THICK = 0.66;
       const UV_SCALE = 0.27;
 
       function extrudeWorldPolySlab(polyXZ, depth, materials) {
@@ -1125,9 +1457,16 @@
         });
         shape.closePath();
 
-        const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, steps: 1 });
+        const geo = new THREE.ExtrudeGeometry(shape, {
+          depth,
+          bevelEnabled: true,
+          bevelThickness: 0.014,
+          bevelSize: 0.012,
+          bevelSegments: 1,
+          steps: 1,
+        });
         geo.rotateX(-Math.PI / 2);
-        geo.translate(0, -depth, 0);
+        geo.translate(0, -depth - 0.014, 0);
         geo.computeVertexNormals();
 
         const pos = geo.attributes.position;
@@ -1141,8 +1480,8 @@
             uv[i * 2] = wx * UV_SCALE;
             uv[i * 2 + 1] = wz * UV_SCALE;
           } else {
-            uv[i * 2] = (wx + wz) * UV_SCALE;
-            uv[i * 2 + 1] = wy * UV_SCALE * 1.4;
+            uv[i * 2] = (wx + wz) * UV_SCALE * 1.15;
+            uv[i * 2 + 1] = wy * UV_SCALE * 1.6;
           }
         }
         geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
@@ -1164,7 +1503,7 @@
       apronShape.closePath();
 
       const holePath = new THREE.Path();
-      for (let i = 0; i < SPOKES; i++) {
+      for (let i = 0; i < outerRing.length; i++) {
         const [ox, oz] = outerRing[i];
         if (i === 0) holePath.moveTo(ox, -oz);
         else holePath.lineTo(ox, -oz);
@@ -1181,77 +1520,179 @@
       const apronMesh = new THREE.Mesh(apronGeo, [concreteMat, rubbleEdgeMat]);
       apronMesh.receiveShadow = true;
 
-      // 2. Deep Jagged Subterranean Pit Shaft
+      // 2. Jagged Textured Subterranean Pit Shaft (stepped rock/dirt strata fading into abyss)
       const pitDepth = 18.0;
       const pitPositions = [];
+      const pitUvs = [];
+      const pitColors = [];
       const pitIndices = [];
-      for (let i = 0; i < SPOKES; i++) {
-        const [x0, z0] = outerRing[i];
-        const [x1, z1] = outerRing[(i + 1) % SPOKES];
-        const base = i * 4;
-        const bx0 = cx + (x0 - cx) * 1.07;
-        const bz0 = cz + (z0 - cz) * 1.07;
-        const bx1 = cx + (x1 - cx) * 1.07;
-        const bz1 = cz + (z1 - cz) * 1.07;
-        pitPositions.push(x0, -SLAB_THICK, z0, x1, -SLAB_THICK, z1, bx1, -pitDepth, bz1, bx0, -pitDepth, bz0);
-        pitIndices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      const ringLevels = [
+        { y: -SLAB_THICK, expand: 1.00, shade: 0.72 },
+        { y: -2.2, expand: 1.04, shade: 0.36 },
+        { y: -5.8, expand: 1.08, shade: 0.12 },
+        { y: -pitDepth, expand: 1.12, shade: 0.02 },
+      ];
+      const nRim = outerRing.length;
+      for (let lv = 0; lv < ringLevels.length - 1; lv++) {
+        const topLv = ringLevels[lv];
+        const botLv = ringLevels[lv + 1];
+        for (let i = 0; i < nRim; i++) {
+          const [x0, z0] = outerRing[i];
+          const [x1, z1] = outerRing[(i + 1) % nRim];
+          const tx0 = cx + (x0 - cx) * topLv.expand;
+          const tz0 = cz + (z0 - cz) * topLv.expand;
+          const tx1 = cx + (x1 - cx) * topLv.expand;
+          const tz1 = cz + (z1 - cz) * topLv.expand;
+          const bx0 = cx + (x0 - cx) * botLv.expand;
+          const bz0 = cz + (z0 - cz) * botLv.expand;
+          const bx1 = cx + (x1 - cx) * botLv.expand;
+          const bz1 = cz + (z1 - cz) * botLv.expand;
+
+          const base = pitPositions.length / 3;
+          pitPositions.push(
+            tx0, topLv.y, tz0,
+            tx1, topLv.y, tz1,
+            bx1, botLv.y, bz1,
+            bx0, botLv.y, bz0
+          );
+          pitUvs.push(
+            i * 0.45, topLv.y * 0.35,
+            (i + 1) * 0.45, topLv.y * 0.35,
+            (i + 1) * 0.45, botLv.y * 0.35,
+            i * 0.45, botLv.y * 0.35
+          );
+          const sT = topLv.shade;
+          const sB = botLv.shade;
+          pitColors.push(
+            sT, sT * 0.96, sT * 0.90,
+            sT, sT * 0.96, sT * 0.90,
+            sB, sB * 0.96, sB * 0.90,
+            sB, sB * 0.96, sB * 0.90
+          );
+          pitIndices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+        }
       }
       const pitGeo = new THREE.BufferGeometry();
       pitGeo.setAttribute("position", new THREE.Float32BufferAttribute(pitPositions, 3));
+      pitGeo.setAttribute("uv", new THREE.Float32BufferAttribute(pitUvs, 2));
+      pitGeo.setAttribute("color", new THREE.Float32BufferAttribute(pitColors, 3));
       pitGeo.setIndex(pitIndices);
       pitGeo.computeVertexNormals();
       const pitMesh = new THREE.Mesh(pitGeo, abyssWallMat);
+      pitMesh.receiveShadow = true;
 
-      // 3. 24 Heavy Interlocking 3D Concrete Slabs
+      // 3. Exposed Bent Rusted Steel Rebar Rods jutting out from the fractured crater rim!
+      const rebarGroup = new THREE.Group();
+      const rebarMat = new THREE.MeshStandardMaterial({
+        color: 0x4b3326,
+        roughness: 0.78,
+        metalness: 0.62,
+      });
+      const rebarGeo = new THREE.CylinderGeometry(0.022, 0.025, 1.0, 7);
+      rebarGeo.translate(0, 0.5, 0);
+      for (let i = 0; i < nRim; i++) {
+        if (rand() < 0.28) continue;
+        const [x0, z0] = outerRing[i];
+        const [x1, z1] = outerRing[(i + 1) % nRim];
+        const rods = rand() < 0.45 ? 2 : 1;
+        for (let k = 0; k < rods; k++) {
+          const t = 0.2 + rand() * 0.6;
+          const rx = x0 + (x1 - x0) * t;
+          const rz = z0 + (z1 - z0) * t;
+          const inX = cx - rx;
+          const inZ = cz - rz;
+          const inLen = Math.hypot(inX, inZ) || 1;
+          const dirX = inX / inLen;
+          const dirZ = inZ / inLen;
+          const rodLen = 0.34 + rand() * 0.48;
+          const rod = new THREE.Mesh(rebarGeo, rebarMat);
+          rod.position.set(rx - dirX * 0.08, -0.22 - rand() * 0.24, rz - dirZ * 0.08);
+          rod.scale.set(1, rodLen, 1);
+          const dir = new THREE.Vector3(dirX + (rand() - 0.5) * 0.32, -0.18 - rand() * 0.42, dirZ + (rand() - 0.5) * 0.32).normalize();
+          rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+          rod.castShadow = true;
+          rebarGroup.add(rod);
+        }
+      }
+      rebarGroup.visible = false; // Revealed when the concrete slabs break away!
+
+      // 4. Airtight Organic Voronoi 3D Concrete Slabs
       const chunks = [];
       const faultEdges = [];
-      const qEpicenterX = 2.95;
-      const qEpicenterZ = -0.85;
+      const edgeSeen = new Set();
+      const addFaultEdge = (a, b, isRim) => {
+        const k1 = `${Math.round(a[0] * 40)},${Math.round(a[1] * 40)}`;
+        const k2 = `${Math.round(b[0] * 40)},${Math.round(b[1] * 40)}`;
+        const key = k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
+        if (edgeSeen.has(key)) return;
+        edgeSeen.add(key);
+        faultEdges.push([a, b, isRim]);
+      };
 
-      for (let i = 0; i < SPOKES; i++) {
-        const next = (i + 1) % SPOKES;
-        const pIn0 = innerRing[i];
-        const pIn1 = innerRing[next];
-        const pOut0 = outerRing[i];
-        const pOut1 = outerRing[next];
+      for (let i = 0; i < nRim; i++) {
+        addFaultEdge(outerRing[i], outerRing[(i + 1) % nRim], true);
+      }
 
-        faultEdges.push([centerPt, pIn0, false]);
-        faultEdges.push([pIn0, pIn1, false]);
-        faultEdges.push([pIn0, pOut0, false]);
-        faultEdges.push([pOut0, pOut1, true]);
+      for (let i = 0; i < sites.length; i++) {
+        const [sx, sz] = sites[i];
+        // Start with the exact convex outerRing polygon
+        let cell = outerRing.map((p) => [p[0], p[1]]);
+        for (let j = 0; j < sites.length; j++) {
+          if (i === j) continue;
+          const [ox, oz] = sites[j];
+          const mx = (sx + ox) * 0.5;
+          const mz = (sz + oz) * 0.5;
+          const nx = ox - sx;
+          const nz = oz - sz;
+          cell = clipPolyHalfPlane(cell, mx, mz, nx, nz);
+          if (cell.length < 3) break;
+        }
+        if (cell.length < 3 || Math.abs(polyArea(cell)) < 0.05) continue;
 
-        const innerSlab = extrudeWorldPolySlab([centerPt, pIn1, pIn0], SLAB_THICK * (0.9 + rand() * 0.26), [concreteMat, rubbleEdgeMat]);
-        const dIn = Math.hypot(innerSlab.mx - qEpicenterX, innerSlab.mz - qEpicenterZ);
+        // Ensure consistent winding for ExtrudeGeometry
+        if (polyArea(cell) < 0) cell.reverse();
+
+        for (let e = 0; e < cell.length; e++) {
+          const p0 = cell[e];
+          const p1 = cell[(e + 1) % cell.length];
+          if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 0.06) {
+            addFaultEdge(p0, p1, false);
+          }
+        }
+
+        const slabThick = SLAB_THICK * (0.86 + rand() * 0.30);
+        const slab = extrudeWorldPolySlab(cell, slabThick, [concreteMat, rubbleEdgeMat]);
+        const dQ = Math.hypot(slab.mx - qEpicenterX, slab.mz - qEpicenterZ);
+        const dCenter = Math.hypot(slab.mx - cx, slab.mz - cz);
+        const isCoreShard = dQ < 2.25;
+        const inX = cx - slab.mx;
+        const inZ = cz - slab.mz;
+        const inLen = Math.hypot(inX, inZ) || 1;
+        // Hinges naturally inward toward crater center with organic rock-tumble offset
+        const tAx = (slab.mz - cz) / Math.max(1.1, dCenter) + (rand() - 0.5) * 0.32;
+        const tAz = -(slab.mx - cx) / Math.max(1.1, dCenter) + (rand() - 0.5) * 0.32;
+
         chunks.push({
-          ...innerSlab,
-          distQ: dIn,
-          y: 0, vy: 0, vx: 0, vz: 0, rx: 0, rz: 0, vrx: 0, vrz: 0,
-          inwardX: (cx - innerSlab.mx),
-          inwardZ: (cz - innerSlab.mz),
-          tiltAxisX: (innerSlab.mz - cz) * 0.28,
-          tiltAxisZ: -(innerSlab.mx - cx) * 0.28,
+          ...slab,
+          distQ: dQ,
+          distCenter: dCenter,
+          isCoreShard,
+          preSagBias: 0.72 + rand() * 0.56,
+          preTiltJitter: (rand() - 0.5) * 0.14,
+          y: 0, vy: 0, vx: 0, vz: 0, rx: 0, ry: 0, rz: 0, vrx: 0, vry: 0, vrz: 0,
+          inwardX: inX / inLen,
+          inwardZ: inZ / inLen,
+          tiltAxisX: tAx,
+          tiltAxisZ: tAz,
           state: "intact", // intact -> shearing -> falling
           shearTimer: 0,
-          collapseDelay: (dIn / 8.0) * 0.42 + rand() * 0.08,
-        });
-
-        const outerSlab = extrudeWorldPolySlab([pIn0, pIn1, pOut1, pOut0], SLAB_THICK * (0.92 + rand() * 0.28), [concreteMat, rubbleEdgeMat]);
-        const dOut = Math.hypot(outerSlab.mx - qEpicenterX, outerSlab.mz - qEpicenterZ);
-        chunks.push({
-          ...outerSlab,
-          distQ: dOut,
-          y: 0, vy: 0, vx: 0, vz: 0, rx: 0, rz: 0, vrx: 0, vrz: 0,
-          inwardX: (cx - outerSlab.mx),
-          inwardZ: (cz - outerSlab.mz),
-          tiltAxisX: (outerSlab.mz - cz) * 0.24,
-          tiltAxisZ: -(outerSlab.mx - cx) * 0.24,
-          state: "intact",
-          shearTimer: 0,
-          collapseDelay: (dOut / 8.0) * 0.56 + 0.14 + rand() * 0.12,
+          shearDur: 0.11 + rand() * 0.11,
+          collapseDelay: Math.max(0, (dQ / 7.8) * 0.54 + (rand() - 0.35) * 0.14),
+          earlyDropAt: isCoreShard && rand() < 0.38 ? 0.80 + rand() * 0.14 : 99,
         });
       }
 
-      return { apronMesh, pitMesh, chunks, faultEdges };
+      return { apronMesh, pitMesh, rebarGroup, chunks, faultEdges, outerRing };
     }
 
     // -----------------------------------------------------------------------
@@ -1270,7 +1711,7 @@
         roughness: 0.3,
         metalness: 0.05,
       });
-      const cordMat = new THREE.MeshStandardMaterial({ color: 0x101215, roughness: 0.78, metalness: 0.04 });
+      const cordMat = new THREE.MeshStandardMaterial({ color: 0x2a303b, roughness: 0.46, metalness: 0.12 });
 
       // Main heavy molded body
       const body = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.17, 0.52), casingMat);
@@ -1332,18 +1773,63 @@
 
     function buildPowerPlug(THREE) {
       const plugGroup = new THREE.Group();
-      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x16181e, roughness: 0.68, metalness: 0.12 });
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color: 0x2c323e,
+        roughness: 0.42,
+        metalness: 0.14,
+        clearcoat: 0.26,
+        clearcoatRoughness: 0.42,
+      });
       const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9b36c, roughness: 0.28, metalness: 0.92 });
 
-      // Plug orientation: local -Y is prong tip direction (so rotation = (0,0,0) plugs straight DOWN into socket!)
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.28), bodyMat);
-      head.position.y = 0.12;
+      // Smoothly molded, rounded-corner NEMA 5-15P plug body (no sharp blocky cube edges!)
+      const pw = 0.21, pd = 0.27, pr = 0.068;
+      const plugShape = new THREE.Shape();
+      plugShape.moveTo(-pw / 2 + pr, -pd / 2);
+      plugShape.lineTo(pw / 2 - pr, -pd / 2);
+      plugShape.absarc(pw / 2 - pr, -pd / 2 + pr, pr, -Math.PI / 2, 0, false);
+      plugShape.lineTo(pw / 2, pd / 2 - pr);
+      plugShape.absarc(pw / 2 - pr, pd / 2 - pr, pr, 0, Math.PI / 2, false);
+      plugShape.lineTo(-pw / 2 + pr, pd / 2);
+      plugShape.absarc(-pw / 2 + pr, pd / 2 - pr, pr, Math.PI / 2, Math.PI, false);
+      plugShape.lineTo(-pw / 2, -pd / 2 + pr);
+      plugShape.absarc(-pw / 2 + pr, -pd / 2 + pr, pr, Math.PI, Math.PI * 1.5, false);
+
+      const headGeo = new THREE.ExtrudeGeometry(plugShape, {
+        depth: 0.18,
+        bevelEnabled: true,
+        bevelSegments: 6,
+        steps: 1,
+        bevelSize: 0.028,
+        bevelThickness: 0.028,
+        curveSegments: 16,
+      });
+      headGeo.rotateX(-Math.PI / 2);
+      headGeo.translate(0, 0.028, 0);
+      headGeo.computeVertexNormals();
+      const head = new THREE.Mesh(headGeo, bodyMat);
       head.castShadow = true;
+      head.receiveShadow = true;
       plugGroup.add(head);
 
-      // Ribbed strain-relief boot on top (+Y) where the black cable attaches
-      const boot = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.075, 0.18, 12), bodyMat);
-      boot.position.y = 0.30;
+      // Smooth lathe-profiled ribbed rubber strain-relief boot tapering cleanly into the 0.056 cable
+      const bootProfile = [
+        new THREE.Vector2(0.098, 0.225),
+        new THREE.Vector2(0.096, 0.255),
+        new THREE.Vector2(0.084, 0.275),
+        new THREE.Vector2(0.090, 0.295),
+        new THREE.Vector2(0.076, 0.315),
+        new THREE.Vector2(0.081, 0.335),
+        new THREE.Vector2(0.068, 0.358),
+        new THREE.Vector2(0.072, 0.376),
+        new THREE.Vector2(0.060, 0.402),
+        new THREE.Vector2(0.056, 0.425),
+      ];
+      const bootGeo = new THREE.LatheGeometry(bootProfile, 28);
+      bootGeo.computeVertexNormals();
+      const boot = new THREE.Mesh(bootGeo, bodyMat);
+      boot.castShadow = true;
+      boot.receiveShadow = true;
       plugGroup.add(boot);
 
       // Two flat brass AC blades + round brass ground pin pointing down (-Y)
@@ -1356,7 +1842,7 @@
       bladeR.position.set(0.045, -0.07, -0.025);
       plugGroup.add(bladeR);
 
-      const groundPin = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.17, 10), brassMat);
+      const groundPin = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.17, 14), brassMat);
       groundPin.position.set(0, -0.08, 0.065);
       plugGroup.add(groundPin);
 
@@ -1470,8 +1956,8 @@
       frontFill.position.set(-1.8, 2.0, 8.8);
       scene.add(frontFill);
 
-      // Subtle warm glow right over the power strip so the plug-in moment reads clearly in the dark!
-      const stripLight = new THREE.PointLight(0xff5a36, 0.55, 3.4, 2.0);
+      // Warm accent light over the power strip & crater lip so the plugged-in plug and arcing cable read clearly!
+      const stripLight = new THREE.PointLight(0xff7a4d, 1.15, 5.4, 1.65);
       scene.add(stripLight);
 
       // Electrical blue-white contact spark flash right on plug-in
@@ -1538,24 +2024,30 @@
         envMapIntensity: 0.05,
       });
 
+      // Freshly fractured raw cement aggregate edge (slightly lighter & chalkier than weathered top floor!)
       const rubbleEdgeMat = new THREE.MeshStandardMaterial({
-        color: 0x201e1c,
+        color: 0x67625b,
         map: concreteTex.map,
         normalMap: concreteTex.normalMap,
-        normalScale: new THREE.Vector2(1.4, 1.4),
+        normalScale: new THREE.Vector2(1.55, 1.55),
         roughness: 0.99,
         metalness: 0.0,
-        envMapIntensity: 0.02,
+        envMapIntensity: 0.03,
       });
 
       const abyssWallMat = new THREE.MeshStandardMaterial({
-        color: 0x0a0a0b,
+        color: 0x45413b,
+        map: concreteTex.map,
+        normalMap: concreteTex.normalMap,
+        normalScale: new THREE.Vector2(1.5, 1.5),
+        vertexColors: true,
         roughness: 0.99,
         metalness: 0.0,
+        envMapIntensity: 0.02,
         side: THREE.DoubleSide,
       });
 
-      const { apronMesh, pitMesh, chunks, faultEdges } = buildShatterableFloor(
+      const { apronMesh, pitMesh, rebarGroup, chunks, faultEdges, outerRing } = buildShatterableFloor(
         THREE,
         concreteMat,
         abyssWallMat,
@@ -1563,9 +2055,10 @@
       );
       scene.add(apronMesh);
       scene.add(pitMesh);
+      scene.add(rebarGroup);
       for (const ch of chunks) scene.add(ch.mesh);
 
-      const crackLayer = new FractureDecalLayer(THREE, texSize, 15.5, -0.15, -0.85, faultEdges, maxAniso);
+      const crackLayer = new FractureDecalLayer(THREE, texSize, 15.5, -0.18, -0.85, faultEdges, outerRing, maxAniso);
       scene.add(crackLayer.mesh);
 
       // -------------------------------------------------------------------
@@ -1578,32 +2071,50 @@
       stripGroup.updateMatrixWorld(true);
 
       const targetSocketWorld = targetSocketLocal.clone().applyMatrix4(stripGroup.matrixWorld);
-      stripLight.position.set(targetSocketWorld.x + 0.35, 0.58, targetSocketWorld.z + 0.15);
+      stripLight.position.set(targetSocketWorld.x - 0.18, 1.08, targetSocketWorld.z + 0.36);
       sparkLight.position.set(targetSocketWorld.x, targetSocketWorld.y + 0.18, targetSocketWorld.z);
 
-      // Whipping 3-prong plug + live dynamic cable attached to Q
+      // Whipping 3-prong plug + heavy-gauge dynamic rubber cable attached to Q
       const plugGroup = buildPowerPlug(THREE);
       scene.add(plugGroup);
 
-      const cordMat = new THREE.MeshStandardMaterial({ color: 0x0e1014, roughness: 0.78, metalness: 0.05 });
+      const cordMat = new THREE.MeshPhysicalMaterial({
+        color: 0x3b4352,
+        roughness: 0.36,
+        metalness: 0.16,
+        clearcoat: 0.32,
+        clearcoatRoughness: 0.38,
+        envMapIntensity: 1.2,
+      });
       const cordCtrlPts = [
-        new THREE.Vector3(),
-        new THREE.Vector3(),
-        new THREE.Vector3(),
-        new THREE.Vector3(),
+        new THREE.Vector3(3.2, 0.4, 0.2),
+        new THREE.Vector3(3.5, 0.1, 0.28),
+        new THREE.Vector3(3.85, 0.08, 0.34),
+        new THREE.Vector3(4.1, 0.08, 0.38),
+        new THREE.Vector3(4.25, 0.10, 0.40),
+        new THREE.Vector3(4.32, 0.12, 0.42),
       ];
-      const cordCurve = new THREE.CatmullRomCurve3(cordCtrlPts);
-      let cordGeo = new THREE.TubeGeometry(cordCurve, 26, 0.044, 8, false);
+      const cordCurve = new THREE.CatmullRomCurve3(cordCtrlPts, false, "centripetal", 0.5);
+      let cordGeo = new THREE.TubeGeometry(cordCurve, 96, 0.056, 18, false);
       const cordMesh = new THREE.Mesh(cordGeo, cordMat);
       cordMesh.castShadow = true;
+      cordMesh.receiveShadow = true;
+      cordMesh.frustumCulled = false;
       scene.add(cordMesh);
 
-      function rebuildCordMesh(p0, p1, p2, p3) {
+      function rebuildCordMesh(p0, p1, p2, p3, p4, p5) {
         cordCtrlPts[0].copy(p0);
         cordCtrlPts[1].copy(p1);
         cordCtrlPts[2].copy(p2);
         cordCtrlPts[3].copy(p3);
-        const nextGeo = new THREE.TubeGeometry(cordCurve, 26, 0.044, 8, false);
+        cordCtrlPts[4].copy(p4);
+        cordCtrlPts[5].copy(p5);
+        // Critical: invalidate cached arc lengths whenever control points change,
+        // otherwise Three.js TubeGeometry reuses stale lengths and produces NaN/degenerate tubes!
+        cordCurve.cacheArcLengths = null;
+        cordCurve.updateArcLengths();
+        if (cordCurve.getLength() < 0.02) return;
+        const nextGeo = new THREE.TubeGeometry(cordCurve, 96, 0.056, 18, false);
         cordMesh.geometry.dispose();
         cordMesh.geometry = nextGeo;
         cordGeo = nextGeo;
@@ -1883,27 +2394,70 @@
       const motes = new THREE.Points(moteGeo, moteMat);
       scene.add(motes);
 
-      const DUST_COUNT = 150;
-      const dustGeo = new THREE.DodecahedronGeometry(0.15, 0);
-      const dustMat = new THREE.MeshStandardMaterial({
-        color: 0x7c7872,
-        roughness: 0.99,
-        metalness: 0.0,
-        envMapIntensity: 0.03,
+      // Soft procedural radial concrete dust cloud puffs (replaces faceted low-poly dust cubes)
+      const dustTexCanvas = document.createElement("canvas");
+      dustTexCanvas.width = dustTexCanvas.height = 128;
+      const dCtx = dustTexCanvas.getContext("2d");
+      const dGrad = dCtx.createRadialGradient(64, 64, 6, 64, 64, 60);
+      dGrad.addColorStop(0.0, "rgba(182, 175, 164, 0.85)");
+      dGrad.addColorStop(0.38, "rgba(154, 148, 138, 0.48)");
+      dGrad.addColorStop(0.72, "rgba(122, 118, 112, 0.16)");
+      dGrad.addColorStop(1.0, "rgba(100, 96, 92, 0.0)");
+      dCtx.fillStyle = dGrad;
+      dCtx.fillRect(0, 0, 128, 128);
+      const dustCloudTex = new THREE.CanvasTexture(dustTexCanvas);
+      dustCloudTex.colorSpace = THREE.SRGBColorSpace;
+
+      const DUST_COUNT = 190;
+      const dustPositions = new Float32Array(DUST_COUNT * 3);
+      const dustSizes = new Float32Array(DUST_COUNT);
+      const dustAlphas = new Float32Array(DUST_COUNT);
+      const dustGeo = new THREE.BufferGeometry();
+      dustGeo.setAttribute("position", new THREE.BufferAttribute(dustPositions, 3));
+      dustGeo.setAttribute("aSize", new THREE.BufferAttribute(dustSizes, 1));
+      dustGeo.setAttribute("aAlpha", new THREE.BufferAttribute(dustAlphas, 1));
+
+      const dustMat = new THREE.ShaderMaterial({
         transparent: true,
-        opacity: 0.36,
+        depthWrite: false,
+        uniforms: {
+          uMap: { value: dustCloudTex },
+          uPixelRatio: { value: renderer.getPixelRatio() },
+        },
+        vertexShader: `
+          attribute float aSize;
+          attribute float aAlpha;
+          varying float vAlpha;
+          uniform float uPixelRatio;
+          void main() {
+            vAlpha = aAlpha;
+            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = aSize * uPixelRatio * (260.0 / max(1.0, -mvPosition.z));
+            gl_Position = projectionMatrix * mvPosition;
+          }
+        `,
+        fragmentShader: `
+          uniform sampler2D uMap;
+          varying float vAlpha;
+          void main() {
+            vec4 tex = texture2D(uMap, gl_PointCoord);
+            float a = tex.a * vAlpha;
+            if (a < 0.01) discard;
+            gl_FragColor = vec4(tex.rgb, a);
+          }
+        `,
       });
-      const dustInst = new THREE.InstancedMesh(dustGeo, dustMat, DUST_COUNT);
-      dustInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      scene.add(dustInst);
+      const dustPoints = new THREE.Points(dustGeo, dustMat);
+      dustPoints.frustumCulled = false;
+      scene.add(dustPoints);
 
       const dustParticles = [];
       for (let i = 0; i < DUST_COUNT; i++) {
-        dustParticles.push({ active: false, x: 0, y: -30, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0.8, scale: 1 });
+        dustParticles.push({ active: false, x: 0, y: -30, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 1.0, scale: 1 });
       }
       let dustCursor = 0;
 
-      function emitDust(cx, cz, count, power = 1.0, spread = 0.85, baseY = 0.06) {
+      function emitDust(cx, cz, count, power = 1.0, spread = 0.85, baseY = 0.08) {
         for (let i = 0; i < count; i++) {
           const p = dustParticles[dustCursor % DUST_COUNT];
           dustCursor++;
@@ -1912,20 +2466,31 @@
           p.active = true;
           p.x = cx + Math.cos(a) * r;
           p.z = cz + Math.sin(a) * r;
-          p.y = baseY + Math.random() * 0.2;
-          const spd = (1.3 + Math.random() * 2.8) * power;
+          p.y = baseY + Math.random() * 0.25;
+          const spd = (0.85 + Math.random() * 2.15) * power;
           p.vx = Math.cos(a) * spd;
           p.vz = Math.sin(a) * spd;
-          p.vy = (0.55 + Math.random() * 1.65) * power;
+          p.vy = (0.45 + Math.random() * 1.45) * power;
           p.age = 0;
-          p.life = 0.55 + Math.random() * 0.65;
-          p.scale = (0.55 + Math.random() * 1.2) * power;
+          p.life = 0.85 + Math.random() * 0.95;
+          p.scale = (0.85 + Math.random() * 1.35) * power;
         }
       }
 
-      const RUBBLE_COUNT = isSoftwareGl ? 85 : 155;
-      const rubbleGeo = new THREE.DodecahedronGeometry(0.056, 0);
-      const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x4d4a46, roughness: 0.98, metalness: 0.0, envMapIntensity: 0.04 });
+      // Angular jagged broken concrete chips (deformed icosahedron so rubble looks like sharp stone!)
+      const RUBBLE_COUNT = isSoftwareGl ? 95 : 175;
+      const rubbleGeo = new THREE.IcosahedronGeometry(0.058, 0);
+      {
+        const rp = rubbleGeo.attributes.position;
+        for (let i = 0; i < rp.count; i++) {
+          const vx = rp.getX(i), vy = rp.getY(i), vz = rp.getZ(i);
+          const h = Math.sin(vx * 73.1 + vy * 41.7 + vz * 97.3) * 0.28;
+          const s = 1.0 + h;
+          rp.setXYZ(i, vx * s * 1.25, vy * s * 0.72, vz * s * 1.1);
+        }
+        rubbleGeo.computeVertexNormals();
+      }
+      const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x5c5852, roughness: 0.97, metalness: 0.0, envMapIntensity: 0.04 });
       const rubbleInst = new THREE.InstancedMesh(rubbleGeo, rubbleMat, RUBBLE_COUNT);
       rubbleInst.castShadow = true;
       rubbleInst.receiveShadow = true;
@@ -1936,16 +2501,16 @@
         rubbleList.length = 0;
         for (let i = 0; i < RUBBLE_COUNT; i++) {
           const a = Math.random() * Math.PI * 2;
-          const rx = 1.0 + Math.random() * 4.5;
-          const rz = 0.7 + Math.random() * 2.5;
+          const rx = 0.85 + Math.random() * 4.55;
+          const rz = 0.6 + Math.random() * 2.55;
           rubbleList.push({
-            x: -0.15 + Math.cos(a) * rx,
+            x: -0.18 + Math.cos(a) * rx,
             z: -0.85 + Math.sin(a) * rz,
             y: 0.025,
             vx: 0, vy: 0, vz: 0,
             rotX: Math.random() * Math.PI,
             rotY: Math.random() * Math.PI,
-            scale: 0.4 + Math.random() * 1.35,
+            scale: 0.38 + Math.random() * 1.45,
             inPit: false,
           });
         }
@@ -2017,28 +2582,31 @@
       let collapseTime = 0;
 
       // Plug whip-up & plug-in animation state
-      // idle (resting on floor) -> whipping (flips up out of pit) -> plugged (clicked in, triggers blackout!)
+      // idle (resting on floor) -> whipping (flips up out of pit) -> plugged (brief brownout dip -> moody aftermath)
       let plugPhase = "idle";
       let plugTimer = 0;
       let blackoutDone = false;
+      let blackoutRecovered = false;
       let blackoutDelayTimer = 0;
-      const plugRestPos = new THREE.Vector3(4.32, 0.07, 0.42);
+      let aftermathLightFactor = 1.0;
+      const plugRestPos = new THREE.Vector3(4.64, 0.12, 0.50);
       const plugLaunchPos = new THREE.Vector3();
 
-      const BPM = 124;
-      const STEP_DUR = 60 / BPM / 4;
+      // Visceral 66 BPM Studio-808 Heartbeat (lub-DUB ... [rest] ... lub-DUB)
+      const BPM = 66;
+      const STEP_DUR = 60 / BPM / 4; // ~0.227s per step -> 0.91s per full heartbeat cycle
       const BASS_PATTERN = [
-        1.00, 0.00, 0.00, 0.48,
-        0.00, 0.00, 0.82, 0.00,
-        0.98, 0.00, 0.55, 0.00,
-        0.00, 0.68, 0.00, 0.40,
+        0.78, 1.00, 0.00, 0.00,
       ];
-      const BASS_FREQS = [42, 42, 42, 50, 42, 42, 47, 42, 42, 42, 54, 42, 42, 47, 42, 50];
+      // S1 'lub' (44.0 Hz rounded) -> S2 'DUB' (37.5 Hz deep chest-shaking sub boom)
+      const BASS_FREQS = [
+        44.0, 37.5, 37.5, 37.5,
+      ];
       let coneTarget = 0;
       let conePos = 0;
       let coneVel = 0;
 
-      // Animation loop lifecycle handles (so blackout stops GPU burn and close releases everything)
+      // Animation loop lifecycle handles
       let disposed = false;
       let loopPaused = false;
       let animFrameId = null;
@@ -2048,27 +2616,30 @@
         if (collapseTriggered) return;
         collapseTriggered = true;
         collapseTime = 0;
-        shakeAmp = 0.36;
-        crackLayer.mesh.visible = false;
+        shakeAmp = 0.34;
+        // Keep outer spiderweb fractures permanently visible around the jagged concrete rim!
+        crackLayer.collapseInnerHole();
+        rebarGroup.visible = true;
         audio.triggerCaveIn();
-        emitDust(-0.15, -0.85, 52, 1.55, 4.1, 0.14);
+        emitDust(2.1, -0.78, 36, 1.45, 2.2, 0.14);
+        emitDust(-0.6, -0.88, 34, 1.35, 3.6, 0.12);
 
         for (const b of letterBodies) {
           b.phase = "fall_abyss";
           const distQ = Math.hypot(b.targetX - qTargetX, 0);
-          b.collapseDelay = (distQ / 7.2) * 0.42;
+          b.collapseDelay = (distQ / 7.2) * 0.44;
           b.shearElapsed = 0;
           b.fallingIntoPit = false;
         }
 
         for (const r of rubbleList) {
-          const nx = (r.x + 0.15) / 5.3;
-          const nz = (r.z + 0.85) / 3.2;
-          if (nx * nx + nz * nz < 0.96) {
+          const nx = (r.x + 0.18) / 5.1;
+          const nz = (r.z + 0.85) / 3.1;
+          if (nx * nx + nz * nz < 0.94) {
             r.inPit = true;
-            r.vy = 0.7 + Math.random() * 1.6;
-            r.vx = (-0.15 - r.x) * 0.24;
-            r.vz = (-0.85 - r.z) * 0.24;
+            r.vy = 0.85 + Math.random() * 1.9;
+            r.vx = (-0.18 - r.x) * 0.22;
+            r.vz = (-0.85 - r.z) * 0.22;
           }
         }
       }
@@ -2076,37 +2647,73 @@
       const scratchAnchor = new THREE.Vector3();
       const scratchMid1 = new THREE.Vector3();
       const scratchMid2 = new THREE.Vector3();
+      const scratchMid3 = new THREE.Vector3();
+      const scratchMid4 = new THREE.Vector3();
       const scratchPlugBoot = new THREE.Vector3();
-      const scratchUp = new THREE.Vector3(0, 0.32, 0);
+      const scratchBootDir = new THREE.Vector3();
+      const scratchUp = new THREE.Vector3(0, 0.415, 0);
 
       function updatePlugAndCord() {
         qPivot.updateMatrixWorld(true);
         qCordAnchor.getWorldPosition(scratchAnchor);
 
-        // Compute world position of plug's cable boot
+        // Compute world position & exit tangent of plug's smooth ribbed strain-relief boot
         plugGroup.updateMatrixWorld(true);
         scratchPlugBoot.copy(scratchUp).applyMatrix4(plugGroup.matrixWorld);
+        scratchBootDir.set(0, 1, 0).applyQuaternion(plugGroup.quaternion).normalize();
 
         if (plugPhase === "idle") {
-          scratchMid1.lerpVectors(scratchAnchor, scratchPlugBoot, 0.35);
-          scratchMid1.y = Math.max(0.05, scratchMid1.y * 0.45);
-          scratchMid2.lerpVectors(scratchAnchor, scratchPlugBoot, 0.72);
-          scratchMid2.y = 0.05;
-          scratchMid2.z += 0.28;
+          // Smooth, relaxed floor-draped cable exiting straight out of the plug boot toward Q (zero kinks!)
+          scratchMid4.copy(scratchPlugBoot).addScaledVector(scratchBootDir, 0.28);
+          scratchMid4.y = 0.072;
+
+          scratchMid3.copy(scratchPlugBoot).addScaledVector(scratchBootDir, 0.62);
+          scratchMid3.y = 0.064;
+
+          scratchMid1.lerpVectors(scratchAnchor, scratchMid3, 0.30);
+          scratchMid1.y = Math.max(0.064, THREE.MathUtils.lerp(scratchAnchor.y, 0.064, 0.58));
+
+          scratchMid2.lerpVectors(scratchAnchor, scratchMid3, 0.66);
+          scratchMid2.y = Math.max(0.064, scratchAnchor.y * 0.14);
+          scratchMid2.x += 0.07;
+          scratchMid2.z += 0.07;
         } else if (plugPhase === "whipping") {
-          // Dramatic taut whip-arc pulling out of the dark crater rim!
-          scratchMid1.lerpVectors(scratchAnchor, scratchPlugBoot, 0.35);
-          scratchMid1.x = Math.min(scratchMid1.x + 0.4, 4.95);
-          scratchMid1.y = Math.max(-0.25, scratchMid1.y + 0.55);
-          scratchMid2.lerpVectors(scratchAnchor, scratchPlugBoot, 0.72);
-          scratchMid2.y += 0.85;
+          // Dramatic fluid whip-arc pulling out of the dark crater rim!
+          const clampedY = Math.max(-4.6, scratchAnchor.y);
+          scratchAnchor.y = clampedY;
+          scratchMid4.copy(scratchPlugBoot).addScaledVector(scratchBootDir, 0.34);
+          scratchMid1.lerpVectors(scratchAnchor, scratchMid4, 0.25);
+          scratchMid1.x = Math.min(scratchMid1.x + 0.42, 4.42);
+          scratchMid1.y = Math.max(-0.55, scratchMid1.y + 0.45);
+          scratchMid2.lerpVectors(scratchAnchor, scratchMid4, 0.52);
+          scratchMid2.x = Math.min(scratchMid2.x + 0.35, 4.78);
+          scratchMid2.y = Math.max(0.22, scratchMid2.y + 0.68);
+          scratchMid3.lerpVectors(scratchAnchor, scratchMid4, 0.78);
+          scratchMid3.y += 0.62;
         } else {
-          // Plugged into power strip while Q hangs down inside the crater below!
-          scratchMid1.set(4.55, Math.max(-2.6, scratchAnchor.y * 0.45), 0.38);
-          scratchMid2.set(5.05, 0.52, 0.65);
+          // Plugged into power strip: cable exits straight UP vertically from the molded boot,
+          // sweeps over a wide silky semicircular arch, drapes over the broken crater rim, and drops into the pit!
+          const swayDecay = Math.exp(-Math.max(0, collapseTime - 1.6) * 0.22);
+          const swayX = Math.sin(collapseTime * 2.2) * 0.075 * swayDecay;
+          const swayZ = Math.cos(collapseTime * 1.7) * 0.055 * swayDecay;
+
+          // Keep pit tail compact (-4.6 is well below camera bottom into dark fog) so all 96 tube segments stay ultra-smooth!
+          scratchAnchor.set(
+            THREE.MathUtils.clamp(scratchAnchor.x, 3.05, 3.92) + swayX,
+            Math.max(-4.6, Math.min(-3.6, scratchAnchor.y)),
+            THREE.MathUtils.clamp(scratchAnchor.z, -0.75, 0.20) + swayZ
+          );
+          // Point 1: smooth curve bending down into the crater opening
+          scratchMid1.set(4.02 + swayX * 0.32, -0.72, 0.02 + swayZ * 0.22);
+          // Point 2: gentle clearing curve across the concrete rim beside the power strip
+          scratchMid2.set(4.54, 0.20, 0.28);
+          // Point 3: wide, generous rounded apex of the rubber cable arch (zero sharp V-pinch!)
+          scratchMid3.set(targetSocketWorld.x - 0.32, targetSocketWorld.y + 0.80, targetSocketWorld.z - 0.14);
+          // Point 4: vertical exit tangent straight up out of the molded strain-relief boot
+          scratchMid4.set(scratchPlugBoot.x - 0.03, scratchPlugBoot.y + 0.24, scratchPlugBoot.z - 0.02);
         }
 
-        rebuildCordMesh(scratchAnchor, scratchMid1, scratchMid2, scratchPlugBoot);
+        rebuildCordMesh(scratchAnchor, scratchMid1, scratchMid2, scratchMid3, scratchMid4, scratchPlugBoot);
       }
 
       function scheduleNextFrame() {
@@ -2134,21 +2741,26 @@
         plugPhase = "idle";
         plugTimer = 0;
         blackoutDone = false;
+        blackoutRecovered = false;
         blackoutDelayTimer = 0;
+        aftermathLightFactor = 1.0;
         blackoutEl.classList.remove("is-dark");
+        rebarGroup.visible = false;
         sparkLight.intensity = 0;
         switchMat.emissiveIntensity = 1.4;
 
         plugGroup.position.copy(plugRestPos);
-        plugGroup.rotation.set(Math.PI * 0.5, 0.4, 0.2);
+        // Lay plug flat on concrete with cable boot pointing straight back toward Q & prongs toward power strip
+        plugGroup.rotation.set(0, -0.52, Math.PI * 0.5);
 
         crackLayer.reset();
         seedRubble();
         for (const sp of sparkParticles) sp.active = false;
+        for (const dp of dustParticles) dp.active = false;
 
         for (const ch of chunks) {
           ch.y = 0; ch.vy = 0; ch.vx = 0; ch.vz = 0;
-          ch.rx = 0; ch.rz = 0; ch.vrx = 0; ch.vrz = 0;
+          ch.rx = 0; ch.ry = 0; ch.rz = 0; ch.vrx = 0; ch.vry = 0; ch.vrz = 0;
           ch.state = "intact";
           ch.shearTimer = 0;
           ch.mesh.visible = true;
@@ -2195,7 +2807,7 @@
       const onAudioClick = () => {
         const next = !audio.enabled;
         audio.setEnabled(next);
-        if (next && !blackoutDone) audio.triggerBassHit(0.9, 42, false);
+        if (next && !blackoutDone) audio.triggerBassHit(0.9, 41.2, false);
       };
       const onResize = () => updateCameraFraming();
       let contextLost = false;
@@ -2244,8 +2856,9 @@
           }
         });
 
+        dustCloudTex.dispose();
         envRT.dispose();
-        for (const c of [...concreteTex.canvases, ...steelTex.canvases, ...carbonTex.canvases]) {
+        for (const c of [...concreteTex.canvases, ...steelTex.canvases, ...carbonTex.canvases, dustTexCanvas]) {
           c.width = 0;
           c.height = 0;
         }
@@ -2280,9 +2893,9 @@
         const dt = Math.min(clock.getDelta(), 0.05);
         seqTime += dt;
 
-        // Moody overhead warehouse spotlight subtle flicker
+        // Moody overhead warehouse spotlight subtle flicker (dims gently in post-blackout aftermath)
         const flicker = 1.0 + Math.sin(seqTime * 19.3) * 0.015 + Math.sin(seqTime * 47.1) * 0.01;
-        spotLight.intensity = 205 * flicker;
+        spotLight.intensity = 205 * flicker * aftermathLightFactor;
 
         // 1. Letter Physics: Upright Drop -> Backward Topple -> Buckling Sink -> Heavy Pit Plunge
         const GRAVITY = 58.0;
@@ -2401,7 +3014,7 @@
           }
         }
 
-        // 2. Rapid Bass Pumping -> Fast Ground Fracturing -> Cave-In
+        // 2. Visceral Subwoofer Heartbeat (lub-DUB ... lub-DUB) -> Concrete Fracturing -> Cave-In
         let bassEnergy = 0;
         if (subwooferActive) {
           beatClock += dt;
@@ -2410,46 +3023,49 @@
             lastStepIdx = stepIdx;
             const patIdx = stepIdx % BASS_PATTERN.length;
             const hit = BASS_PATTERN[patIdx];
+            const isSecondBeat = patIdx === 1; // 0 = 'lub', 1 = 'DUB'
             if (hit > 0) {
               coneTarget = hit;
-              coneVel += hit * (prefersReducedMotion ? 1.2 : 4.6);
+              coneVel += hit * (prefersReducedMotion ? 1.2 : (isSecondBeat ? 5.2 : 3.6));
 
               if (!collapseTriggered) {
                 let cracked = false;
                 if (hit >= 0.40) {
-                  // Faster, heavier fracture progression (~5-6 bass hits shatter the slab!)
-                  const crackStep = hit >= 0.80 ? 0.135 : 0.068;
+                  // 4 dramatic lub-DUB heartbeats fracture the concrete floor to full collapse!
+                  const crackStep = isSecondBeat ? 0.115 : 0.055;
                   const tips = crackLayer.advance(crackStep);
                   if (tips.length > 0) {
                     cracked = true;
-                    spawnSpallDebris(tips, hit * 1.1);
+                    spawnSpallDebris(tips, hit * (isSecondBeat ? 1.2 : 0.75));
                   }
-                  if (hit >= 0.65) {
-                    joltRubble(qTargetX, -0.7, hit * 1.35);
-                    shakeAmp = Math.max(shakeAmp, hit * (0.06 + crackLayer.progress * 0.095));
+                  if (isSecondBeat) {
+                    joltRubble(qTargetX, -0.7, hit * 1.45);
+                    shakeAmp = Math.max(shakeAmp, hit * (0.075 + crackLayer.progress * 0.105));
+                  } else {
+                    shakeAmp = Math.max(shakeAmp, hit * (0.035 + crackLayer.progress * 0.045));
                   }
                 }
-                audio.triggerBassHit(hit, BASS_FREQS[patIdx], cracked);
+                audio.triggerBassHit(hit, BASS_FREQS[patIdx], cracked, isSecondBeat);
 
                 if (crackLayer.progress >= 0.99 && !prefersReducedMotion) {
                   triggerCollapseIntoEarth();
                 }
               } else if (qBody.y > -16 && !blackoutDone) {
                 const depthFade = Math.max(0.15, 1.0 - Math.abs(qBody.y) / 16.0);
-                audio.triggerBassHit(hit * depthFade * 0.6, BASS_FREQS[patIdx] * 0.85, false);
+                audio.triggerBassHit(hit * depthFade * 0.6, BASS_FREQS[patIdx] * 0.88, false, isSecondBeat);
               }
             }
           }
 
+          // Keep the cone crisp and quiet during the rest between heartbeats so each lub-DUB pops visibly!
           const subWave = prefersReducedMotion
-            ? 0.08 * Math.sin(beatClock * 6.0)
-            : Math.sin(beatClock * 42.0) * 0.12 * Math.max(0, conePos) +
-              Math.sin(beatClock * Math.PI * 2 * (BPM / 60)) * 0.08;
+            ? 0.05 * Math.sin(beatClock * 5.0)
+            : Math.sin(beatClock * 38.0) * 0.08 * Math.max(0, conePos);
 
-          coneTarget *= Math.pow(0.015, dt);
-          const springForce = (coneTarget - conePos) * 145.0;
+          coneTarget *= Math.pow(0.008, dt);
+          const springForce = (coneTarget - conePos) * 165.0;
           coneVel += springForce * dt;
-          coneVel *= Math.pow(0.0025, dt);
+          coneVel *= Math.pow(0.0018, dt);
           conePos += coneVel * dt;
           conePos = Math.max(-0.28, Math.min(1.25, conePos));
 
@@ -2470,16 +3086,45 @@
         const pitFade = collapseTriggered ? Math.max(0.08, 1.0 - Math.abs(Math.min(0, qBody.y)) / 18.0) : 1.0;
         subGlowLight.intensity = (0.28 + bassEnergy * 1.85) * pitFade;
 
-        // 3. Heavy Concrete Slab Chunk Physics (Buckle -> Grind/Shear -> Plunge!)
+        // 3. Organic Voronoi Concrete Slab Fracture Physics (Uneven Subsidence -> Early Core Spall -> Cascading Cave-In)
         if (!collapseTriggered) {
-          const stress = Math.max(0, (crackLayer.progress - 0.30) / 0.70);
+          const stress = Math.max(0, (crackLayer.progress - 0.24) / 0.76);
           for (const ch of chunks) {
-            const localStress = stress * stress * Math.max(0.25, 1.0 - ch.distQ / 8.5);
-            const sag = -localStress * 0.24;
-            const vib = localStress * bassEnergy * 0.035 * (Math.random() - 0.5);
+            // A couple tiny core slabs right under Q break loose early to foreshadow collapse
+            if (ch.state === "intact" && crackLayer.progress >= ch.earlyDropAt && !prefersReducedMotion) {
+              ch.state = "falling";
+              ch.vy = -1.6 - Math.random() * 1.4;
+              ch.vx = ch.inwardX * 0.28;
+              ch.vz = ch.inwardZ * 0.28;
+              ch.vrx = ch.tiltAxisX * (1.2 + Math.random() * 1.1);
+              ch.vry = (Math.random() - 0.5) * 0.8;
+              ch.vrz = ch.tiltAxisZ * (1.2 + Math.random() * 1.1);
+              emitDust(ch.mx, ch.mz, 6, 0.85, 0.42);
+            }
+            if (ch.state === "falling") {
+              if (ch.y > -24) {
+                ch.vy -= 32.0 * dt;
+                ch.y += ch.vy * dt;
+                ch.mesh.position.x += ch.vx * dt;
+                ch.mesh.position.z += ch.vz * dt;
+                ch.mesh.position.y = ch.y;
+                ch.rx += ch.vrx * dt;
+                ch.ry += ch.vry * dt;
+                ch.rz += ch.vrz * dt;
+                ch.mesh.rotation.set(ch.rx, ch.ry, ch.rz);
+              } else {
+                ch.mesh.visible = false;
+              }
+              continue;
+            }
+            const localStress = stress * stress * Math.max(0.18, 1.0 - ch.distQ / 8.2) * ch.preSagBias;
+            const sag = -localStress * 0.22;
+            const vib = localStress * bassEnergy * 0.028 * (Math.random() - 0.5);
+            ch.y = sag;
+            ch.rx = ch.tiltAxisX * localStress * 0.19 + ch.preTiltJitter * localStress;
+            ch.rz = ch.tiltAxisZ * localStress * 0.19 - ch.preTiltJitter * localStress;
             ch.mesh.position.y = sag + vib;
-            ch.mesh.rotation.x = ch.tiltAxisX * localStress * 0.16;
-            ch.mesh.rotation.z = ch.tiltAxisZ * localStress * 0.16;
+            ch.mesh.rotation.set(ch.rx, 0, ch.rz);
           }
         } else {
           collapseTime += dt;
@@ -2490,46 +3135,52 @@
                 ch.shearTimer = 0;
               }
             } else if (ch.state === "shearing") {
-              // Heavy concrete slab grinds & tips sharply inward under gravity before breaking free
+              // Cantilevered concrete slab hinges sharply inward off rebar & grinds loose
               ch.shearTimer += dt;
-              const s = Math.min(1, ch.shearTimer / 0.15);
-              ch.y = -0.24 - s * 0.36;
-              ch.rx = ch.tiltAxisX * (0.16 + s * 0.45);
-              ch.rz = ch.tiltAxisZ * (0.16 + s * 0.45);
-              ch.mesh.position.set(ch.mx + ch.inwardX * s * 0.04, ch.y, ch.mz + ch.inwardZ * s * 0.04);
-              ch.mesh.rotation.set(ch.rx, 0, ch.rz);
-              if (ch.shearTimer >= 0.15) {
+              const s = Math.min(1, ch.shearTimer / ch.shearDur);
+              const easeIn = s * s;
+              ch.y = -0.20 * ch.preSagBias - easeIn * 0.44;
+              ch.rx = ch.tiltAxisX * (0.18 + easeIn * 0.62);
+              ch.rz = ch.tiltAxisZ * (0.18 + easeIn * 0.62);
+              ch.mesh.position.set(
+                ch.mx + ch.inwardX * easeIn * 0.18,
+                ch.y,
+                ch.mz + ch.inwardZ * easeIn * 0.18
+              );
+              ch.mesh.rotation.set(ch.rx, ch.ry, ch.rz);
+              if (ch.shearTimer >= ch.shearDur) {
                 ch.state = "falling";
-                ch.vy = -2.4 - Math.random() * 1.8;
-                ch.vx = ch.inwardX * 0.18;
-                ch.vz = ch.inwardZ * 0.18;
-                ch.vrx = ch.tiltAxisX * (0.85 + Math.random() * 0.9);
-                ch.vrz = ch.tiltAxisZ * (0.85 + Math.random() * 0.9);
-                emitDust(ch.mx, ch.mz, 6, 1.05, 0.55);
+                ch.vy = -2.2 - Math.random() * 2.2;
+                ch.vx = ch.inwardX * (0.45 + Math.random() * 0.55);
+                ch.vz = ch.inwardZ * (0.45 + Math.random() * 0.55);
+                ch.vrx = ch.tiltAxisX * (1.05 + Math.random() * 1.15);
+                ch.vry = (Math.random() - 0.5) * 0.9;
+                ch.vrz = ch.tiltAxisZ * (1.05 + Math.random() * 1.15);
+                emitDust(ch.mx, ch.mz, 5, 0.95, 0.52);
               }
             } else if (ch.y > -24) {
-              ch.vy -= 33.0 * dt; // Heavy high-mass concrete slab acceleration
+              ch.vy -= 33.5 * dt;
               ch.y += ch.vy * dt;
               ch.mesh.position.x += ch.vx * dt;
               ch.mesh.position.z += ch.vz * dt;
               ch.mesh.position.y = ch.y;
               ch.rx += ch.vrx * dt;
+              ch.ry += ch.vry * dt;
               ch.rz += ch.vrz * dt;
-              ch.mesh.rotation.set(ch.rx, 0, ch.rz);
+              ch.mesh.rotation.set(ch.rx, ch.ry, ch.rz);
             } else {
               ch.mesh.visible = false;
             }
           }
         }
 
-        // 4. Q Power Plug Whip-Up -> Arc Over Crater Rim -> Click Into Power Strip -> Blackout!
+        // 4. Q Power Plug Whip-Up -> Arc Over Crater Rim -> Click Into Power Strip -> Brief Brownout Dip!
         if (plugPhase === "whipping") {
           plugTimer += dt;
           const dur = 0.86;
           const t = Math.min(1, plugTimer / dur);
 
           if (t < 0.82) {
-            // Whipping parabolic flight up out of the collapsing edge & hovering above the socket
             const u = t / 0.82;
             const ease = 1 - Math.pow(1 - u, 2.4);
             const hoverY = targetSocketWorld.y + 0.52;
@@ -2539,11 +3190,13 @@
               THREE.MathUtils.lerp(plugLaunchPos.y, hoverY, ease) + arcLift,
               THREE.MathUtils.lerp(plugLaunchPos.z, targetSocketWorld.z, ease)
             );
-            // Flip cleanly through a dramatic 360-degree whip spin ending prongs-straight-down!
-            const spin = (1 - ease) * Math.PI * 2.25;
-            plugGroup.rotation.set(spin, stripGroup.rotation.y, (1 - ease) * 0.7);
+            const spin = ease * Math.PI * 2.0;
+            plugGroup.rotation.set(
+              spin,
+              THREE.MathUtils.lerp(-0.52, stripGroup.rotation.y, ease),
+              THREE.MathUtils.lerp(Math.PI * 0.5, 0, ease)
+            );
           } else {
-            // Crisp downward snap into the power strip socket!
             const u = (t - 0.82) / 0.18;
             const snap = u * u;
             plugGroup.position.set(
@@ -2569,22 +3222,28 @@
           }
         } else if (plugPhase === "plugged") {
           blackoutDelayTimer += dt;
-          sparkLight.intensity *= Math.pow(0.0005, dt);
+          sparkLight.intensity *= Math.pow(0.0008, dt);
+          switchMat.emissiveIntensity = THREE.MathUtils.lerp(switchMat.emissiveIntensity, 2.2, Math.min(1, dt * 3.0));
 
-          // 0.24s after plug snaps in -> hard electrical blackout & pause GPU loop!
-          if (!blackoutDone && blackoutDelayTimer >= 0.24) {
-            blackoutDone = true;
-            blackoutEl.classList.add("is-dark");
+          // Gentle lingering dust rising out of the open crater while the plugged-in cord dangles down
+          if (!blackoutRecovered && blackoutDelayTimer >= 0.45) {
+            blackoutRecovered = true;
+            emitDust(-0.18, -0.85, 18, 0.55, 2.8, -0.35);
           }
-          if (blackoutDone && blackoutDelayTimer >= 0.42) {
-            loopPaused = true;
-            return;
-          }
+        }
+
+        // Hold the full lit aftermath for 5 full seconds after the letters fall, then smoothly fade to black
+        if (collapseTriggered && !blackoutDone && collapseTime >= 5.0) {
+          blackoutDone = true;
+          blackoutEl.classList.add("is-dark");
+        }
+        if (blackoutDone && collapseTime >= 6.45) {
+          loopPaused = true;
         }
 
         updatePlugAndCord();
 
-        // 5. Update Floating Dust Motes, Impact Dust, Rubble & Electrical Sparks
+        // 5. Update Floating Dust Motes, Soft Billowing Dust Plumes, Rubble & Electrical Sparks
         const mp = moteGeo.attributes.position;
         for (let i = 0; i < MOTE_COUNT; i++) {
           let my = mp.getY(i) + dt * (0.07 + (i % 5) * 0.02);
@@ -2596,36 +3255,39 @@
         for (let i = 0; i < DUST_COUNT; i++) {
           const p = dustParticles[i];
           if (!p.active) {
-            scratchDummy.position.set(0, -30, 0);
-            scratchDummy.scale.set(0.001, 0.001, 0.001);
-            scratchDummy.updateMatrix();
-            dustInst.setMatrixAt(i, scratchDummy.matrix);
+            dustPositions[i * 3] = 0;
+            dustPositions[i * 3 + 1] = -30;
+            dustPositions[i * 3 + 2] = 0;
+            dustSizes[i] = 0;
+            dustAlphas[i] = 0;
             continue;
           }
           p.age += dt;
           if (p.age >= p.life) {
             p.active = false;
-            scratchDummy.position.set(0, -30, 0);
-            scratchDummy.scale.set(0.001, 0.001, 0.001);
-            scratchDummy.updateMatrix();
-            dustInst.setMatrixAt(i, scratchDummy.matrix);
+            dustPositions[i * 3 + 1] = -30;
+            dustSizes[i] = 0;
+            dustAlphas[i] = 0;
             continue;
           }
           const t = p.age / p.life;
-          p.vx *= Math.pow(0.10, dt);
-          p.vz *= Math.pow(0.10, dt);
-          p.vy -= 1.8 * dt;
+          p.vx *= Math.pow(0.16, dt);
+          p.vz *= Math.pow(0.16, dt);
+          p.vy = p.vy * Math.pow(0.35, dt) + 0.12 * dt; // Soft upward billow instead of falling like pebbles
           p.x += p.vx * dt;
           p.z += p.vz * dt;
-          p.y = Math.max(0.04, p.y + p.vy * dt);
-          const sc = p.scale * (0.65 + t * 1.65) * (1 - t);
-          scratchDummy.position.set(p.x, p.y, p.z);
-          scratchDummy.rotation.set(t * 2.1, t * 1.4, 0);
-          scratchDummy.scale.set(sc, sc * 0.65, sc);
-          scratchDummy.updateMatrix();
-          dustInst.setMatrixAt(i, scratchDummy.matrix);
+          p.y = Math.max(-1.5, p.y + p.vy * dt);
+          dustPositions[i * 3] = p.x;
+          dustPositions[i * 3 + 1] = p.y;
+          dustPositions[i * 3 + 2] = p.z;
+          dustSizes[i] = p.scale * (0.75 + t * 2.15);
+          const fadeIn = Math.min(1, t * 5.0);
+          const fadeOut = Math.pow(1 - t, 1.45);
+          dustAlphas[i] = fadeIn * fadeOut * 0.34;
         }
-        dustInst.instanceMatrix.needsUpdate = true;
+        dustGeo.attributes.position.needsUpdate = true;
+        dustGeo.attributes.aSize.needsUpdate = true;
+        dustGeo.attributes.aAlpha.needsUpdate = true;
 
         for (let i = 0; i < RUBBLE_COUNT; i++) {
           const r = rubbleList[i];

@@ -4,6 +4,17 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.63] — 2026-12-27
+### Launcher Hub Theme Sync & Island Life Visual Overhaul
+* **Apply Active Theme to Launcher Hub (`storage.rs`, `main.rs`, `app.js`, `styles.css`):**
+  * Selecting any theme in **Settings → Themes** (including **Island Life**, **Winter Snow**, and all standard themes) now styles both the **Platform Launcher Hub** and the main player UI.
+  * Added a persistent **Apply active theme to Launcher Hub** toggle (enabled by default) with a one-click **Preview Launcher** button so you can switch back to the classic dark launcher anytime.
+* **Island Life Graphical Upgrades (`island-life.js`):**
+  * **Fuller Tropical Palm Trees:** Upgraded palm canopies with multi-layered front and back fronds, denser curved spear-shaped leaflets, glossy tapering ribs, ringed bark texture, and dappled sand shadows.
+  * **Beach-Roaming Monkeys:** Monkeys no longer disappear at the base of the trunk — after climbing down, they stroll across the beach sand, discover and pick up **sand dollars** or corked **messages in a bottle**, hold them up proudly, carry them along the shore, and exit naturally behind coastal foliage.
+  * **Richer Beachfront Foreground:** Added pearlescent sand dollars, translucent sea-green glass messages in a bottle with rolled parchment notes and sun glints, shaded starfish/scallops/conchs, smooth coastal pebbles, and swaying sea-oats dune grass tufts.
+  * **Persistent Horizon Steamship:** Added a distant steamship cruising smoothly east and west along the ocean horizon with a crimson-banded smokestack, curling smoke/steam puffs, soft water wake shimmer, and glowing cabin portholes at golden hour and night.
+
 ## [v0.4.62] — 2026-12-27
 ### Self-Healing Google OAuth 401 Fix, Sleek Frosted Shelf Headers & Redesigned Connect Modal
 * **Self-Healing Google OAuth `401 invalid_client` Fix (`storage.rs`, `api.rs`, `main.rs`):**

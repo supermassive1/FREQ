@@ -326,13 +326,14 @@ mod win_installer {
     }
 
     fn perform_install(hwnd_raw: usize) {
-        set_status(hwnd_raw, 12, "Preparing FREQ installation...");
-        thread::sleep(Duration::from_millis(260));
+        set_status(hwnd_raw, 6, "Warming up the vacuum tubes...");
+        thread::sleep(Duration::from_millis(750));
         if CANCELLED.load(Ordering::SeqCst) { return; }
 
+        set_status(hwnd_raw, 16, "Untangling backstage XLR cables...");
         // Close any OTHER running FREQ process so upgrade overwrites cleanly (never self-kills)
         stop_other_freq_processes();
-        thread::sleep(Duration::from_millis(250));
+        thread::sleep(Duration::from_millis(700));
 
         let dir = install_dir();
         if let Err(e) = fs::create_dir_all(&dir) {
@@ -350,7 +351,7 @@ mod win_installer {
         let _ = fs::remove_file(dir.join("freq-update.exe"));
         let _ = fs::remove_file(dir.join("freq.exe.bak"));
 
-        set_status(hwnd_raw, 36, &format!("Installing FREQ Launcher & Player v{VERSION}..."));
+        set_status(hwnd_raw, 30, "Adjusting EQ levels & sweetening the low end...");
         let exe_path = dir.join("freq.exe");
         let ico_path = dir.join("icon.ico");
         let uninst_path = dir.join("FREQ-Uninstall.exe");
@@ -382,17 +383,18 @@ mod win_installer {
             unsafe { PostMessageW(hwnd_raw as *mut c_void, WM_APP_UPDATE, 0, 0); }
             return;
         }
+        thread::sleep(Duration::from_millis(650));
         if CANCELLED.load(Ordering::SeqCst) { return; }
 
-        set_status(hwnd_raw, 62, "Applying FREQ icon & assets...");
+        set_status(hwnd_raw, 48, "Harmonizing secondary vocal tracks...");
         let _ = fs::write(&ico_path, FREQ_ICO_BYTES);
         if let Ok(self_exe) = std::env::current_exe() {
             let _ = fs::copy(self_exe, &uninst_path);
         }
-        thread::sleep(Duration::from_millis(200));
+        thread::sleep(Duration::from_millis(750));
         if CANCELLED.load(Ordering::SeqCst) { return; }
 
-        set_status(hwnd_raw, 80, "Creating Desktop & Start Menu launcher shortcuts...");
+        set_status(hwnd_raw, 66, "Soundchecking the subwoofers (sorry, neighbors)...");
         if let Ok(profile) = std::env::var("USERPROFILE") {
             let desktop_lnk = PathBuf::from(profile).join("Desktop").join("FREQ.lnk");
             create_shortcut(&desktop_lnk, &exe_path, &ico_path);
@@ -402,8 +404,10 @@ mod win_installer {
             let _ = fs::create_dir_all(&sm_dir);
             create_shortcut(&sm_dir.join("FREQ.lnk"), &exe_path, &ico_path);
         }
+        thread::sleep(Duration::from_millis(700));
+        if CANCELLED.load(Ordering::SeqCst) { return; }
 
-        set_status(hwnd_raw, 92, "Registering Windows app integration...");
+        set_status(hwnd_raw, 84, "Aligning vinyl grooves & dusting the needle...");
         let reg_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FREQ";
         let uninst_cmd = format!("\"{}\" --uninstall", uninst_path.to_string_lossy());
         let ico_str = ico_path.to_string_lossy().to_string();
@@ -416,6 +420,11 @@ mod win_installer {
         run_hidden("reg.exe", &["add", reg_key, "/v", "UninstallString", "/d", &uninst_cmd, "/f"]);
         run_hidden("reg.exe", &["add", reg_key, "/v", "NoModify", "/t", "REG_DWORD", "/d", "1", "/f"]);
         run_hidden("reg.exe", &["add", reg_key, "/v", "NoRepair", "/t", "REG_DWORD", "/d", "1", "/f"]);
+        thread::sleep(Duration::from_millis(700));
+        if CANCELLED.load(Ordering::SeqCst) { return; }
+
+        set_status(hwnd_raw, 94, "Giving the final mix one last approving nod...");
+        thread::sleep(Duration::from_millis(650));
 
         if let Some(m) = STATE.get() {
             if let Ok(mut g) = m.lock() {
@@ -423,7 +432,7 @@ mod win_installer {
             }
         }
         COMPLETED.store(true, Ordering::SeqCst);
-        set_status(hwnd_raw, 100, "Installed! Ready to open FREQ Launcher.");
+        set_status(hwnd_raw, 100, "Soundcheck complete! Ready to open FREQ Launcher.");
     }
 
     fn launch_freq() {
@@ -583,35 +592,71 @@ mod win_installer {
         SelectObject(mem_dc, old_f);
         DeleteObject(f_st);
 
-        // Slim Windows 11 progress bar track + bright blue (#35a1ff) fill
+        // Slim Windows 11 progress bar track + dark-blue -> light-blue -> light-green gradient fill
         let bar_l = 24;
         let bar_r = WIN_W - 24;
         let bar_w = bar_r - bar_l;
-        let br_track = CreateSolidBrush(rgb(96, 96, 96));
+        let br_track = CreateSolidBrush(rgb(79, 79, 79));
         let rc_track = Rect { left: bar_l, top: 170, right: bar_r, bottom: 173 };
         FillRect(mem_dc, &rc_track, br_track);
         DeleteObject(br_track);
 
         let pct = PROGRESS_PCT.load(Ordering::Relaxed) as i32;
-        let fill_color = if failed {
-            rgb(239, 68, 68)
-        } else if COMPLETED.load(Ordering::Relaxed) {
-            rgb(56, 189, 248)
-        } else {
-            rgb(53, 161, 255)
-        };
-        let br_fill = CreateSolidBrush(fill_color);
-        if pct > 0 && pct < 100 {
-            let fill_w = ((bar_w * pct) / 100).max(48);
-            let shimmer = ((ANIM_TICK.load(Ordering::Relaxed) as i32 * 6) % (bar_w.max(1))) / 8;
-            let x_end = (bar_l + fill_w + shimmer.min(18)).min(bar_r);
-            let rc_fill = Rect { left: bar_l, top: 169, right: x_end, bottom: 174 };
-            FillRect(mem_dc, &rc_fill, br_fill);
-        } else if pct >= 100 {
-            let rc_fill = Rect { left: bar_l, top: 169, right: bar_r, bottom: 174 };
-            FillRect(mem_dc, &rc_fill, br_fill);
+        if failed && pct > 0 {
+            let fill_w = ((bar_w * pct) / 100).max(24).min(bar_w);
+            let br_err = CreateSolidBrush(rgb(239, 68, 68));
+            let rc_err = Rect { left: bar_l, top: 169, right: bar_l + fill_w, bottom: 174 };
+            FillRect(mem_dc, &rc_err, br_err);
+            DeleteObject(br_err);
+        } else if pct > 0 {
+            let x_end = if pct >= 100 {
+                bar_r
+            } else {
+                let fill_w = ((bar_w * pct) / 100).max(32);
+                let shimmer = ((ANIM_TICK.load(Ordering::Relaxed) as i32 * 6) % (bar_w.max(1))) / 8;
+                (bar_l + fill_w + shimmer.min(14)).min(bar_r)
+            };
+            let step = 4;
+            let mut x = bar_l;
+            while x < x_end {
+                let nx = (x + step).min(x_end);
+                let t = ((x - bar_l) as f32 / (bar_w.max(1) as f32)).clamp(0.0, 1.0);
+                let (r, g, b) = if t < 0.22 {
+                    let u = t / 0.22;
+                    (
+                        (30.0 + (37.0 - 30.0) * u) as u8,
+                        (64.0 + (99.0 - 64.0) * u) as u8,
+                        (175.0 + (235.0 - 175.0) * u) as u8,
+                    )
+                } else if t < 0.42 {
+                    let u = (t - 0.22) / 0.20;
+                    (
+                        (37.0 + (56.0 - 37.0) * u) as u8,
+                        (99.0 + (189.0 - 99.0) * u) as u8,
+                        (235.0 + (248.0 - 235.0) * u) as u8,
+                    )
+                } else if t < 0.65 {
+                    let u = (t - 0.42) / 0.23;
+                    (
+                        (56.0 + (34.0 - 56.0) * u) as u8,
+                        (189.0 + (197.0 - 189.0) * u) as u8,
+                        (248.0 + (94.0 - 248.0) * u) as u8,
+                    )
+                } else {
+                    let u = (t - 0.65) / 0.35;
+                    (
+                        (34.0 + (46.0 - 34.0) * u) as u8,
+                        (197.0 + (230.0 - 197.0) * u) as u8,
+                        (94.0 + (107.0 - 94.0) * u) as u8,
+                    )
+                };
+                let br_seg = CreateSolidBrush(rgb(r, g, b));
+                let rc_seg = Rect { left: x, top: 169, right: nx, bottom: 174 };
+                FillRect(mem_dc, &rc_seg, br_seg);
+                DeleteObject(br_seg);
+                x = nx;
+            }
         }
-        DeleteObject(br_fill);
 
         // Footer Left: Clean square F badge + version & privacy metadata
         draw_f_mark(mem_dc, 24, 214, 42, 10);

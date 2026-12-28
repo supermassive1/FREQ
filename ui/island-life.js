@@ -41,7 +41,12 @@
   let clouds = [];
   let sandSpecks = [];
   let shells = [];
+  let beachPebbles = [];
+  let beachTreasures = []; // sand dollars & corked messages in a bottle
+  let beachGrassTufts = [];
   let boats = [];
+  let horizonShip = null; // persistent distant horizon steamship traveling east <-> west
+  let shipSmokePuffs = [];
   let seagulls = [];
   let distantGulls = [];
   let seal = null;
@@ -57,9 +62,9 @@
   let nextCoconutDropAt = 8.5;
   let palmShakeTimers = {};
 
-  // Island Monkey state
+  // Island Monkey state (climbs palms, strolls across the beach, collects sand dollars & messages in a bottle!)
   let monkey = null;
-  let nextMonkeyAt = 9.0;
+  let nextMonkeyAt = 6.5;
 
   // Sandcastle + Crab + Baby Sea Turtle state
   let castle = null;
@@ -81,6 +86,58 @@
   let weather = null;
   let weatherFetchedAt = 0;
   let readoutBound = false;
+  let paperGrainPattern = null;
+
+  function ensurePaperGrainPattern(c) {
+    if (paperGrainPattern !== null) return paperGrainPattern;
+    try {
+      if (typeof document === "undefined" || !c || typeof c.createPattern !== "function") {
+        paperGrainPattern = false;
+        return null;
+      }
+      const tile = document.createElement("canvas");
+      tile.width = 128;
+      tile.height = 128;
+      const tctx = tile.getContext && tile.getContext("2d");
+      if (!tctx) {
+        paperGrainPattern = false;
+        return null;
+      }
+      // Ultra-fine warm cold-press print tooth (subtle light weave only — zero dark brown specks)
+      let seed = 194711;
+      const nextRand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      };
+      for (let i = 0; i < 620; i++) {
+        const x = nextRand() * 128;
+        const y = nextRand() * 128;
+        const light = nextRand() > 0.32;
+        const a = 0.03 + nextRand() * 0.055;
+        tctx.fillStyle = light
+          ? `rgba(255, 252, 244, ${a.toFixed(3)})`
+          : `rgba(128, 148, 168, ${(a * 0.55).toFixed(3)})`;
+        tctx.fillRect(x, y, 1.0, 1.0);
+      }
+      // Whisper-fine horizontal watercolor paper weave
+      tctx.strokeStyle = "rgba(255, 252, 246, 0.045)";
+      tctx.lineWidth = 0.65;
+      for (let f = 0; f < 22; f++) {
+        const fx = nextRand() * 116;
+        const fy = nextRand() * 128;
+        const flen = 8 + nextRand() * 16;
+        tctx.beginPath();
+        tctx.moveTo(fx, fy);
+        tctx.lineTo(fx + flen, fy + (nextRand() - 0.5) * 0.8);
+        tctx.stroke();
+      }
+      paperGrainPattern = c.createPattern(tile, "repeat") || false;
+      return paperGrainPattern || null;
+    } catch {
+      paperGrainPattern = false;
+      return null;
+    }
+  }
 
   function clamp01(v) {
     return Math.max(0, Math.min(1, v));
@@ -503,17 +560,97 @@
     }
 
     shells = [];
-    const shellCount = Math.min(8, Math.max(4, Math.floor(sw / 190)));
+    const shellCount = Math.min(10, Math.max(5, Math.floor(sw / 160)));
     for (let i = 0; i < shellCount; i++) {
-      const sx = sw * (0.14 + (i + 0.3) * (0.72 / shellCount));
-      const sy = Math.min(sh - 16, getShoreBaseY(sx) + 26 + Math.random() * Math.max(18, sh * 0.10));
+      const sx = sw * (0.11 + (i + 0.35) * (0.78 / shellCount));
+      const sy = Math.min(sh - 14, getShoreBaseY(sx) + 22 + Math.random() * Math.max(22, sh * 0.12));
       shells.push({
         x: sx,
         y: sy,
         kind: i % 3 === 0 ? "starfish" : i % 2 === 0 ? "scallop" : "conch",
-        scale: 0.72 + Math.random() * 0.38,
+        scale: 0.78 + Math.random() * 0.42,
         rot: (Math.random() - 0.5) * 1.4
       });
+    }
+
+    // 2b. Smooth coastal beach pebbles scattered along the dry/wet shore margin
+    beachPebbles = [];
+    const pebbleCount = Math.min(28, Math.max(12, Math.floor(sw / 52)));
+    for (let i = 0; i < pebbleCount; i++) {
+      const px = sw * (0.04 + Math.random() * 0.92);
+      const base = getShoreBaseY(px);
+      const py = Math.min(sh - 8, base + 12 + Math.random() * Math.max(28, sh - base - 16));
+      beachPebbles.push({
+        x: px,
+        y: py,
+        rx: 2.0 + Math.random() * 3.1,
+        ry: 1.2 + Math.random() * 1.8,
+        rot: (Math.random() - 0.5) * 1.1,
+        shade: i % 3
+      });
+    }
+
+    // 2c. Foreground Beach Treasures — pearlescent sand dollars & corked messages in a bottle
+    // Monkeys stroll across the sand to discover, pick up, and admire them!
+    const prevTreasures = beachTreasures;
+    const treasureSlots = [
+      { xFrac: 0.21, kind: "sand_dollar", tideDepth: 0.42 },
+      { xFrac: 0.35, kind: "bottle", tideDepth: 0.26 },
+      { xFrac: 0.49, kind: "sand_dollar", tideDepth: 0.56 },
+      { xFrac: 0.76, kind: "bottle", tideDepth: 0.32 },
+      { xFrac: 0.85, kind: "sand_dollar", tideDepth: 0.48 }
+    ];
+    beachTreasures = treasureSlots.map((slot, idx) => {
+      const tx = Math.max(82, Math.min(sw - 82, sw * slot.xFrac));
+      const base = getShoreBaseY(tx);
+      const sandDepth = Math.max(38, sh - base - 14);
+      const ty = Math.min(sh - 18, base + 18 + sandDepth * slot.tideDepth);
+      const prev = prevTreasures[idx];
+      return {
+        id: idx,
+        kind: slot.kind,
+        x: tx,
+        y: ty,
+        rot: prev ? prev.rot : (slot.kind === "bottle" ? (idx % 2 === 0 ? -0.34 : 0.28) : (idx * 0.7) % 1.2),
+        scale: (slot.kind === "bottle" ? 0.96 : 0.92) * Math.max(0.82, Math.min(1.12, scaleFactor * 1.05)),
+        collected: prev ? prev.collected : false,
+        respawnTimer: prev ? prev.respawnTimer : 0,
+        glintPhase: idx * 1.9 + 0.6
+      };
+    });
+
+    // 2d. Swaying coastal dune grass & sea-oats tufts framing the lower beach edges
+    beachGrassTufts = [];
+    const grassPositions = [
+      { xFrac: 0.025, yOff: 4, dir: 1, blades: 7, scale: 1.08 },
+      { xFrac: 0.085, yOff: 2, dir: 1, blades: 6, scale: 0.92 },
+      { xFrac: 0.145, yOff: 6, dir: 1, blades: 5, scale: 0.78 },
+      { xFrac: 0.855, yOff: 6, dir: -1, blades: 5, scale: 0.80 },
+      { xFrac: 0.915, yOff: 2, dir: -1, blades: 6, scale: 0.95 },
+      { xFrac: 0.975, yOff: 4, dir: -1, blades: 7, scale: 1.10 }
+    ];
+    for (let i = 0; i < grassPositions.length; i++) {
+      const gp = grassPositions[i];
+      beachGrassTufts.push({
+        x: sw * gp.xFrac,
+        y: sh - gp.yOff,
+        dir: gp.dir,
+        blades: gp.blades,
+        scale: gp.scale * Math.max(0.8, Math.min(1.1, scaleFactor * 1.05)),
+        phase: i * 1.35 + 0.4
+      });
+    }
+
+    // 2e. Persistent Distant Horizon Steamship (glides smoothly east <-> west along horizonY)
+    if (!horizonShip) {
+      horizonShip = {
+        xFrac: 0.18,
+        dir: 1, // 1 = heading east (right), -1 = heading west (left)
+        speedFrac: 0.0058, // calm, tranquil distant ocean cruising speed
+        bobPhase: 0.7,
+        smokeTimer: 0.15,
+        pauseTimer: 0
+      };
     }
 
     // 3. Moored boats tied up out in the turquoise bay
@@ -640,10 +777,10 @@
         ctrlY: sh * 0.62,
         crownX: leftBaseX + 76 * s,
         crownY: Math.max(88, sh * 0.36),
-        trunkBaseW: 18 * s,
-        trunkTopW: 7.5 * s,
-        frondCount: 7,
-        frondLen: 88 * s,
+        trunkBaseW: 19 * s,
+        trunkTopW: 8.2 * s,
+        frondCount: 10,
+        frondLen: 98 * s,
         swayPhase: 0.3,
         swayAmp: 5.5 * s,
         coconuts: prevLeftCoconuts
@@ -656,12 +793,12 @@
         baseY: Math.min(sh - 4, leftBaseY + 12),
         ctrlX: leftBaseX + 6 * s,
         ctrlY: sh * 0.78,
-        crownX: leftBaseX + 36 * s,
-        crownY: sh * 0.59,
-        trunkBaseW: 13 * s,
-        trunkTopW: 5.5 * s,
-        frondCount: 6,
-        frondLen: 64 * s,
+        crownX: leftBaseX + 38 * s,
+        crownY: sh * 0.58,
+        trunkBaseW: 13.5 * s,
+        trunkTopW: 6.0 * s,
+        frondCount: 8,
+        frondLen: 72 * s,
         swayPhase: 1.8,
         swayAmp: 4.0 * s,
         coconuts: []
@@ -676,10 +813,10 @@
         ctrlY: sh * 0.58,
         crownX: rightBaseX - 72 * s,
         crownY: Math.max(82, sh * 0.31),
-        trunkBaseW: 17 * s,
-        trunkTopW: 7.0 * s,
-        frondCount: 7,
-        frondLen: 86 * s,
+        trunkBaseW: 18.5 * s,
+        trunkTopW: 7.8 * s,
+        frondCount: 10,
+        frondLen: 96 * s,
         swayPhase: 2.7,
         swayAmp: 5.4 * s,
         coconuts: prevRightCoconuts
@@ -815,22 +952,48 @@
     if (forceImmediate) palmShakeTimers[tree.id] = 0.6;
   }
 
+  function pickBeachTreasureForMonkey(fromX) {
+    const avail = beachTreasures.filter((t) => !t.collected);
+    if (!avail.length) return null;
+    // Prefer a treasure across the beach so the monkey takes a fun stroll along the sand!
+    const sorted = [...avail].sort((a, b) => {
+      const da = Math.abs(a.x - fromX);
+      const db = Math.abs(b.x - fromX);
+      const prefA = da > sw * 0.16 && da < sw * 0.68 ? 0 : 1;
+      const prefB = db > sw * 0.16 && db < sw * 0.68 ? 0 : 1;
+      return prefA - prefB || da - db;
+    });
+    return sorted[0];
+  }
+
   function spawnMonkey(forcedTree = null) {
     if (monkey) return;
     const coconutTrees = palmTrees.filter((t) => t.isCoconutTree);
     if (!coconutTrees.length) return;
     const tree = forcedTree || coconutTrees[Math.floor(Math.random() * coconutTrees.length)];
+    const startFromEdge = !forcedTree && Math.random() < 0.45;
+    const startX = startFromEdge ? (tree.side === "left" ? -18 : sw + 18) : tree.baseX;
+    const startY = Math.min(sh - 14, getShoreBaseY(Math.max(20, Math.min(sw - 20, tree.baseX))) + Math.max(46, sh * 0.13));
     monkey = {
       treeId: tree.id,
-      state: "climbing", // climbing -> picking -> winding -> cheering -> descending
+      state: startFromEdge ? "entering_beach" : "climbing",
       u: 0.04, // position along palm trunk Bezier (0 = base, 0.94 = crown)
+      x: startX,
+      y: startY,
+      targetX: tree.baseX,
+      targetY: tree.baseY,
       timer: 0,
       climbPhase: 0,
+      walkPhase: 0,
+      stepDustTimer: 0.2,
       holdingCoconut: false,
+      carryingTreasure: null, // { kind: "sand_dollar" | "bottle" }
+      targetTreasureId: -1,
       windup: 0,
       facing: tree.side === "left" ? 1 : -1,
       scale: Math.max(0.84, Math.min(1.06, sw / 1160)),
-      targetGullId: -1
+      targetGullId: -1,
+      tripsDone: 0
     };
   }
 
@@ -1223,23 +1386,134 @@
       }
     }
 
-    // Playful Island Monkey state machine (only active during daytime; climbs down at dusk)
+    // Persistent Distant Horizon Steamship cruising smoothly east <-> west along the horizon line
+    if (horizonShip) {
+      if (horizonShip.pauseTimer > 0) {
+        horizonShip.pauseTimer -= dt;
+      } else {
+        horizonShip.xFrac += horizonShip.dir * horizonShip.speedFrac * dt;
+        if (horizonShip.xFrac > 1.09) {
+          horizonShip.xFrac = 1.09;
+          horizonShip.dir = -1;
+          horizonShip.pauseTimer = 3.5 + Math.random() * 3.0;
+        } else if (horizonShip.xFrac < -0.09) {
+          horizonShip.xFrac = -0.09;
+          horizonShip.dir = 1;
+          horizonShip.pauseTimer = 3.5 + Math.random() * 3.0;
+        }
+      }
+      horizonShip.smokeTimer -= dt;
+      const shipX = horizonShip.xFrac * sw + parallaxX * 2.5;
+      const shipVisible = shipX > -45 && shipX < sw + 45;
+      if (shipVisible && horizonShip.smokeTimer <= 0) {
+        horizonShip.smokeTimer = 0.42 + Math.random() * 0.24;
+        if (shipSmokePuffs.length > 28) shipSmokePuffs.shift();
+        const horizonY = getHorizonY();
+        const sScale = Math.max(0.76, Math.min(1.08, sw / 1220));
+        const bob = Math.sin(simTime * 1.05 + horizonShip.bobPhase) * 0.9;
+        shipSmokePuffs.push({
+          x: shipX - horizonShip.dir * 3.2 * sScale,
+          y: horizonY + 1.5 + bob - 15.5 * sScale,
+          vx: -horizonShip.dir * (6.5 + Math.random() * 4.5) + 4.2,
+          vy: -(4.2 + Math.random() * 2.4),
+          r: (2.1 + Math.random() * 1.1) * sScale,
+          maxR: (7.8 + Math.random() * 4.2) * sScale,
+          age: 0,
+          maxAge: 5.8 + Math.random() * 2.6,
+          alpha: 0.44 + Math.random() * 0.14
+        });
+      }
+    }
+    for (let i = shipSmokePuffs.length - 1; i >= 0; i--) {
+      const sp = shipSmokePuffs[i];
+      sp.age += dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.vx *= 0.996;
+      sp.vy *= 0.994;
+      if (sp.age >= sp.maxAge) shipSmokePuffs.splice(i, 1);
+    }
+
+    // Gently replenish collected beach treasures (sand dollars & messages in a bottle) with the tide
+    for (const tr of beachTreasures) {
+      if (tr.collected) {
+        tr.respawnTimer -= dt;
+        if (tr.respawnTimer <= 0) {
+          tr.collected = false;
+          tr.rot = tr.kind === "bottle" ? (Math.random() > 0.5 ? -0.32 : 0.28) : Math.random() * 1.4;
+        }
+      }
+    }
+
+    // Playful Island Monkey state machine:
+    // Climbs palm -> picks/tosses coconut -> climbs down -> walks across the sand ->
+    // picks up a sand dollar or message in a bottle -> admires it -> carries it to another palm or
+    // strolls naturally off into the coastal foliage (NEVER pops out of existence on open sand!)
     if (!monkey) {
       if (!isNightRest && simTime >= nextMonkeyAt) {
         spawnMonkey();
       }
     } else {
-      const mTree = palmTrees.find((t) => t.id === monkey.treeId);
+      const mTree = palmTrees.find((t) => t.id === monkey.treeId) || palmTrees.find((t) => t.isCoconutTree);
       if (!mTree) {
         monkey = null;
       } else {
-        if (isNightRest && monkey.state !== "descending") {
-          monkey.holdingCoconut = false;
-          monkey.state = "descending";
-          monkey.timer = 0;
+        const onTrunk =
+          monkey.state === "climbing" ||
+          monkey.state === "picking" ||
+          monkey.state === "winding" ||
+          monkey.state === "cheering" ||
+          monkey.state === "descending";
+
+        if (isNightRest) {
+          if (onTrunk && monkey.state !== "descending") {
+            monkey.holdingCoconut = false;
+            monkey.state = "descending";
+            monkey.timer = 0;
+          } else if (!onTrunk && monkey.state !== "exiting_beach") {
+            monkey.state = "exiting_beach";
+            monkey.timer = 0;
+            const exitLeft = monkey.x < sw * 0.5;
+            monkey.targetX = exitLeft ? -34 : sw + 34;
+            monkey.targetY = Math.min(sh - 14, getShoreBaseY(exitLeft ? 20 : sw - 20) + Math.max(44, sh * 0.12));
+          }
         }
+
         monkey.timer += dt;
-        if (monkey.state === "climbing") {
+        const moveMonkeyOnSand = (tx, ty, speed) => {
+          const dx = tx - monkey.x;
+          const dy = ty - monkey.y;
+          const dist = Math.hypot(dx, dy);
+          if (Math.abs(dx) > 1.5) monkey.facing = dx >= 0 ? 1 : -1;
+          monkey.walkPhase += dt * (speed * 0.21);
+          monkey.stepDustTimer -= dt;
+          if (monkey.stepDustTimer <= 0 && dist > 14 && monkey.x > 8 && monkey.x < sw - 8) {
+            monkey.stepDustTimer = 0.34 + Math.random() * 0.16;
+            spawnSandPuff(monkey.x, monkey.y + 8 * monkey.scale, 2, 0.36);
+          }
+          if (dist <= speed * dt + 2.5) {
+            monkey.x = tx;
+            monkey.y = ty;
+            return true;
+          }
+          monkey.x += (dx / dist) * speed * dt;
+          monkey.y += (dy / dist) * speed * dt;
+          // Keep monkey cleanly on the golden sand below the lapping surf line
+          const minSandY = getShoreBaseY(Math.max(10, Math.min(sw - 10, monkey.x))) + 18;
+          if (monkey.y < minSandY) monkey.y = minSandY;
+          if (monkey.y > sh - 12) monkey.y = sh - 12;
+          return false;
+        };
+
+        if (monkey.state === "entering_beach") {
+          const arrived = moveMonkeyOnSand(mTree.baseX, mTree.baseY, 54);
+          if (arrived) {
+            monkey.u = 0.04;
+            monkey.facing = mTree.side === "left" ? 1 : -1;
+            monkey.state = "climbing";
+            monkey.timer = 0;
+          }
+        } else if (monkey.state === "climbing") {
           monkey.climbPhase += dt * 13;
           monkey.u = Math.min(0.92, monkey.u + dt * 0.38);
           if (monkey.u >= 0.92) {
@@ -1271,10 +1545,101 @@
           }
         } else if (monkey.state === "descending") {
           monkey.climbPhase += dt * 14;
-          monkey.u = Math.max(0.02, monkey.u - dt * 0.48);
-          if (monkey.u <= 0.02) {
+          monkey.u = Math.max(0.03, monkey.u - dt * 0.48);
+          if (monkey.u <= 0.03) {
+            const basePt = getPalmTrunkPoint(mTree, 0.03, simTime);
+            monkey.x = basePt.x;
+            monkey.y = Math.min(sh - 14, basePt.y + 4);
+            monkey.timer = 0;
+            if (isNightRest) {
+              monkey.state = "exiting_beach";
+              const exitLeft = mTree.side === "left";
+              monkey.targetX = exitLeft ? -34 : sw + 34;
+              monkey.targetY = monkey.y;
+            } else {
+              const treasure = pickBeachTreasureForMonkey(monkey.x);
+              if (treasure) {
+                monkey.targetTreasureId = treasure.id;
+                monkey.targetX = treasure.x;
+                monkey.targetY = treasure.y;
+                monkey.state = "beach_walk";
+              } else {
+                const otherTree = palmTrees.find((t) => t.isCoconutTree && t.id !== mTree.id);
+                if (otherTree) {
+                  monkey.treeId = otherTree.id;
+                  monkey.targetX = otherTree.baseX;
+                  monkey.targetY = otherTree.baseY;
+                  monkey.state = "beach_carry";
+                } else {
+                  monkey.state = "exiting_beach";
+                  monkey.targetX = mTree.side === "left" ? -34 : sw + 34;
+                  monkey.targetY = monkey.y;
+                }
+              }
+            }
+          }
+        } else if (monkey.state === "beach_walk") {
+          const treasure = beachTreasures.find((t) => t.id === monkey.targetTreasureId && !t.collected);
+          if (!treasure) {
+            monkey.state = "exiting_beach";
+            monkey.targetX = monkey.x < sw * 0.5 ? -34 : sw + 34;
+            monkey.targetY = monkey.y;
+          } else {
+            const approachX = treasure.x + (monkey.x < treasure.x ? -10 : 10);
+            const arrived = moveMonkeyOnSand(approachX, treasure.y, 56);
+            if (arrived) {
+              monkey.facing = treasure.x >= monkey.x ? 1 : -1;
+              monkey.state = "beach_pickup";
+              monkey.timer = 0;
+            }
+          }
+        } else if (monkey.state === "beach_pickup") {
+          if (monkey.timer >= 0.65) {
+            const treasure = beachTreasures.find((t) => t.id === monkey.targetTreasureId);
+            if (treasure && !treasure.collected) {
+              treasure.collected = true;
+              treasure.respawnTimer = 24 + Math.random() * 14;
+              monkey.carryingTreasure = { kind: treasure.kind };
+              spawnSandPuff(treasure.x, treasure.y + 3, 7, 0.55);
+            }
+            monkey.state = "beach_admire";
+            monkey.timer = 0;
+          }
+        } else if (monkey.state === "beach_admire") {
+          monkey.climbPhase += dt * 8.5;
+          if (monkey.timer >= 1.55) {
+            monkey.tripsDone = (monkey.tripsDone || 0) + 1;
+            const otherTree = palmTrees.find((t) => t.isCoconutTree && t.id !== monkey.treeId);
+            if (otherTree && monkey.tripsDone < 2) {
+              monkey.treeId = otherTree.id;
+              monkey.targetX = otherTree.baseX;
+              monkey.targetY = otherTree.baseY;
+              monkey.state = "beach_carry";
+              monkey.timer = 0;
+            } else {
+              const exitLeft = monkey.x < sw * 0.5;
+              monkey.targetX = exitLeft ? -34 : sw + 34;
+              monkey.targetY = Math.min(sh - 14, getShoreBaseY(exitLeft ? 20 : sw - 20) + Math.max(46, sh * 0.12));
+              monkey.state = "exiting_beach";
+              monkey.timer = 0;
+            }
+          }
+        } else if (monkey.state === "beach_carry") {
+          const destTree = palmTrees.find((t) => t.id === monkey.treeId) || mTree;
+          const arrived = moveMonkeyOnSand(destTree.baseX, destTree.baseY, 58);
+          if (arrived) {
+            // Tucks the beach treasure safely at the base of the palm before climbing back up!
+            monkey.carryingTreasure = null;
+            monkey.u = 0.04;
+            monkey.facing = destTree.side === "left" ? 1 : -1;
+            monkey.state = "climbing";
+            monkey.timer = 0;
+          }
+        } else if (monkey.state === "exiting_beach") {
+          const arrived = moveMonkeyOnSand(monkey.targetX, monkey.targetY, 52);
+          if (arrived || monkey.x < -28 || monkey.x > sw + 28) {
             monkey = null;
-            nextMonkeyAt = simTime + 17 + Math.random() * 11;
+            nextMonkeyAt = simTime + 11 + Math.random() * 9;
           }
         }
       }
@@ -1583,13 +1948,13 @@
     const g = solar.golden;
     const n = solar.nightness;
 
-    // Sky smoothly transitions: Sunrise -> Midday Sky Blue -> Golden Sunset -> Starry Coastal Night
+    // Sky smoothly transitions: Clean Coastal Cerulean -> Sunlit Horizon -> Golden Sunset -> Starry Night
     const skyGrad = c.createLinearGradient(0, 0, 0, horizonY + 12);
-    skyGrad.addColorStop(0, blendThree([29, 138, 216], [30, 58, 108], [6, 16, 36], g, n));
-    skyGrad.addColorStop(0.45, blendThree([86, 183, 244], [134, 92, 134], [13, 33, 66], g, n));
-    skyGrad.addColorStop(0.80, blendThree([180, 225, 252], [238, 132, 92], [20, 50, 88], g, n));
-    skyGrad.addColorStop(0.95, blendThree([230, 245, 255], [253, 186, 116], [26, 62, 102], g, n));
-    skyGrad.addColorStop(1, blendThree([255, 248, 232], [254, 215, 150], [28, 68, 108], g, n));
+    skyGrad.addColorStop(0, blendThree([42, 134, 198], [44, 68, 118], [9, 20, 42], g, n));
+    skyGrad.addColorStop(0.45, blendThree([96, 180, 228], [156, 102, 134], [16, 36, 68], g, n));
+    skyGrad.addColorStop(0.78, blendThree([172, 222, 244], [238, 140, 96], [24, 52, 86], g, n));
+    skyGrad.addColorStop(0.94, blendThree([216, 240, 250], [250, 186, 120], [30, 62, 98], g, n));
+    skyGrad.addColorStop(1, blendThree([236, 248, 254], [252, 214, 154], [34, 68, 104], g, n));
     c.fillStyle = skyGrad;
     c.fillRect(0, 0, sw, horizonY + 12);
 
@@ -1619,21 +1984,21 @@
       const sunX = sw * (0.08 + solar.dayT * 0.84) + parallaxX * 5;
       const arcLift = Math.max(76, horizonY * 0.84);
       const sunY = horizonY + 12 - solar.sunAlt * arcLift;
-      const haloR = Math.min(230, sw * 0.24) * (1 + g * 0.25);
+      const haloR = Math.min(210, sw * 0.21) * (1 + g * 0.22);
 
-      const halo = c.createRadialGradient(sunX, sunY, 6, sunX, sunY, haloR);
-      halo.addColorStop(0, lerpRgb([255, 253, 232], [255, 236, 178], g, 0.96));
-      halo.addColorStop(0.20, lerpRgb([254, 243, 188], [251, 168, 92], g, 0.56));
-      halo.addColorStop(0.50, lerpRgb([253, 224, 152], [234, 108, 72], g, 0.22));
-      halo.addColorStop(1, "rgba(253, 224, 152, 0)");
+      const halo = c.createRadialGradient(sunX, sunY, 8, sunX, sunY, haloR);
+      halo.addColorStop(0, lerpRgb([255, 249, 224], [254, 226, 166], g, 0.88));
+      halo.addColorStop(0.22, lerpRgb([252, 236, 182], [246, 162, 92], g, 0.44));
+      halo.addColorStop(0.55, lerpRgb([248, 222, 160], [228, 112, 78], g, 0.16));
+      halo.addColorStop(1, "rgba(248, 222, 160, 0)");
       c.fillStyle = halo;
       c.beginPath();
       c.arc(sunX, sunY, haloR, 0, Math.PI * 2);
       c.fill();
 
-      c.fillStyle = lerpRgb([255, 253, 240], [255, 212, 132], g);
+      c.fillStyle = lerpRgb([255, 248, 226], [252, 206, 128], g);
       c.beginPath();
-      c.arc(sunX, sunY, 20 + g * 3.5, 0, Math.PI * 2);
+      c.arc(sunX, sunY, 19.5 + g * 3.2, 0, Math.PI * 2);
       c.fill();
     }
 
@@ -1672,34 +2037,64 @@
     }
     c.restore();
 
-    // Clouds tinted naturally by daylight, sunrise/sunset gold, or cool moonlight
+    // Sculptural flat-bottomed gouache cumulus clouds (distinct warm cream tops + soft cool-slate undersides)
     for (const cl of clouds) {
       c.save();
       c.translate(cl.x + parallaxX * 3.5, cl.y);
       c.scale(cl.scale, cl.scale);
-      c.globalAlpha = cl.opacity * (1 - n * 0.42);
-      const cg = c.createLinearGradient(0, -22, 0, 16);
-      cg.addColorStop(0, blendThree([255, 255, 255], [255, 224, 188], [46, 76, 114], g, n));
-      cg.addColorStop(0.75, blendThree([244, 250, 255], [244, 178, 148], [30, 56, 88], g, n));
-      cg.addColorStop(1, blendThree([220, 238, 250], [186, 126, 138], [20, 42, 70], g, n));
-      c.fillStyle = cg;
-      c.beginPath();
-      c.ellipse(0, 4, 44, 14, 0, 0, Math.PI * 2);
-      c.ellipse(-24, 2, 22, 13, 0, 0, Math.PI * 2);
-      c.ellipse(22, 3, 24, 12, 0, 0, Math.PI * 2);
-      c.ellipse(-6, -7, 26, 16, 0, 0, Math.PI * 2);
-      if (cl.puffs >= 4) c.ellipse(15, -5, 19, 13, 0, 0, Math.PI * 2);
+      c.globalAlpha = cl.opacity * (1 - n * 0.40);
+
+      const drawCloudSilhouette = (yOff) => {
+        c.beginPath();
+        c.moveTo(-42, 10 + yOff);
+        c.quadraticCurveTo(-48, 2 + yOff, -34, -2 + yOff);
+        c.quadraticCurveTo(-28, -15 + yOff, -12, -13 + yOff);
+        c.quadraticCurveTo(-2, -24 + yOff, 14, -15 + yOff);
+        if (cl.puffs >= 4) {
+          c.quadraticCurveTo(28, -19 + yOff, 34, -4 + yOff);
+        }
+        c.quadraticCurveTo(48, 0 + yOff, 42, 10 + yOff);
+        c.closePath();
+      };
+
+      // Crisp sunlit cumulus gouache cloud body
+      c.fillStyle = blendThree([254, 254, 252], [252, 218, 184], [48, 76, 112], g, n);
+      drawCloudSilhouette(0);
       c.fill();
+
+      // Clean painted underside shadow plane clipped neatly inside the cloud silhouette
+      c.save();
+      drawCloudSilhouette(0);
+      c.clip();
+      c.fillStyle = blendThree([198, 224, 240], [206, 142, 138], [24, 46, 76], g, n, 0.66);
+      c.beginPath();
+      c.moveTo(-48, 4);
+      c.quadraticCurveTo(-18, 7, 6, 4);
+      c.quadraticCurveTo(28, 7, 48, 3);
+      c.lineTo(48, 16);
+      c.lineTo(-48, 16);
+      c.closePath();
+      c.fill();
+      c.restore();
+
       c.restore();
     }
 
-    // Subtle distant island headland
+    // Two-layer atmospheric coastal headland silhouettes (hand-painted depth on the horizon)
     c.save();
-    c.fillStyle = blendThree([44, 130, 186], [76, 72, 108], [10, 26, 52], g, n, 0.34 + n * 0.22);
+    c.fillStyle = blendThree([92, 148, 178], [108, 92, 122], [14, 32, 58], g, n, 0.28 + n * 0.16);
     c.beginPath();
     c.moveTo(0, horizonY + 2);
-    c.quadraticCurveTo(sw * 0.06, horizonY - 20, sw * 0.14, horizonY - 7);
-    c.quadraticCurveTo(sw * 0.20, horizonY - 2, sw * 0.25, horizonY + 2);
+    c.quadraticCurveTo(sw * 0.09, horizonY - 26, sw * 0.19, horizonY - 12);
+    c.quadraticCurveTo(sw * 0.26, horizonY - 4, sw * 0.33, horizonY + 2);
+    c.closePath();
+    c.fill();
+
+    c.fillStyle = blendThree([64, 124, 152], [82, 72, 102], [10, 24, 48], g, n, 0.38 + n * 0.20);
+    c.beginPath();
+    c.moveTo(0, horizonY + 2);
+    c.quadraticCurveTo(sw * 0.055, horizonY - 17, sw * 0.135, horizonY - 6);
+    c.quadraticCurveTo(sw * 0.195, horizonY - 1, sw * 0.245, horizonY + 2);
     c.closePath();
     c.fill();
     c.restore();
@@ -1708,7 +2103,7 @@
     if (wildlifeAlpha > 0.02) {
       c.save();
       c.globalAlpha = wildlifeAlpha;
-      c.strokeStyle = lerpRgb([255, 255, 255], [254, 215, 170], g, 0.72);
+      c.strokeStyle = lerpRgb([255, 252, 244], [254, 215, 170], g, 0.72);
       c.lineWidth = 1.2;
       c.lineCap = "round";
       for (const dg of distantGulls) {
@@ -1729,11 +2124,11 @@
     const n = solar.nightness;
     const oceanBottom = sh * 0.86;
     const seaGrad = c.createLinearGradient(0, horizonY, 0, oceanBottom);
-    seaGrad.addColorStop(0, blendThree([11, 102, 168], [32, 74, 126], [7, 26, 52], g, n));
-    seaGrad.addColorStop(0.26, blendThree([16, 136, 204], [48, 102, 152], [11, 40, 74], g, n));
-    seaGrad.addColorStop(0.58, blendThree([34, 176, 224], [64, 134, 174], [16, 56, 94], g, n));
-    seaGrad.addColorStop(0.84, blendThree([95, 208, 240], [118, 168, 192], [24, 74, 114], g, n));
-    seaGrad.addColorStop(1, blendThree([156, 228, 248], [168, 198, 210], [34, 92, 132], g, n));
+    seaGrad.addColorStop(0, blendThree([26, 100, 138], [42, 76, 118], [9, 28, 52], g, n));
+    seaGrad.addColorStop(0.28, blendThree([38, 132, 164], [58, 102, 142], [13, 42, 74], g, n));
+    seaGrad.addColorStop(0.60, blendThree([64, 166, 184], [78, 132, 162], [18, 58, 92], g, n));
+    seaGrad.addColorStop(0.84, blendThree([122, 198, 204], [128, 166, 182], [26, 74, 110], g, n));
+    seaGrad.addColorStop(1, blendThree([176, 220, 214], [174, 196, 200], [36, 92, 128], g, n));
     c.fillStyle = seaGrad;
     c.fillRect(0, horizonY, sw, oceanBottom - horizonY);
 
@@ -2216,10 +2611,10 @@
     const n = solar.nightness;
     const sandTopMin = sh * 0.70;
     const sandGrad = c.createLinearGradient(0, sandTopMin, 0, sh);
-    sandGrad.addColorStop(0, blendThree([229, 197, 137], [218, 168, 114], [116, 112, 102], g, n));
-    sandGrad.addColorStop(0.28, blendThree([239, 210, 155], [224, 174, 118], [102, 100, 94], g, n));
-    sandGrad.addColorStop(0.68, blendThree([227, 188, 122], [198, 146, 98], [84, 84, 82], g, n));
-    sandGrad.addColorStop(1, blendThree([211, 168, 98], [174, 122, 82], [68, 70, 72], g, n));
+    sandGrad.addColorStop(0, blendThree([228, 202, 154], [216, 170, 122], [112, 108, 100], g, n));
+    sandGrad.addColorStop(0.32, blendThree([234, 210, 164], [220, 174, 126], [100, 98, 92], g, n));
+    sandGrad.addColorStop(0.72, blendThree([220, 188, 134], [194, 146, 104], [84, 84, 82], g, n));
+    sandGrad.addColorStop(1, blendThree([202, 166, 112], [172, 124, 88], [68, 70, 72], g, n));
 
     c.save();
     c.beginPath();
@@ -2231,6 +2626,18 @@
     c.lineTo(sw, sh);
     c.closePath();
     c.fillStyle = sandGrad;
+    c.fill();
+
+    // Subtle hand-swept warm dune contour ribbons (breaks up flat gradient sand with gentle coastal relief)
+    c.fillStyle = blendThree([196, 156, 102], [168, 118, 78], [58, 62, 68], g, n, 0.16);
+    c.beginPath();
+    c.moveTo(0, sh);
+    for (let x = 0; x <= sw; x += 28) {
+      const dy = getShoreBaseY(x) + 38 + Math.sin(x * 0.0085 + 0.8) * 14 + Math.cos(x * 0.019) * 5;
+      c.lineTo(x, dy);
+    }
+    c.lineTo(sw, sh);
+    c.closePath();
     c.fill();
 
     // Wet-sand tide band
@@ -2245,7 +2652,7 @@
       c.lineTo(x, getShoreBaseY(x) + wetDepth);
     }
     c.closePath();
-    c.fillStyle = `rgba(148, 108, 62, ${(0.28 * shoreWetness).toFixed(3)})`;
+    c.fillStyle = `rgba(136, 102, 62, ${(0.28 * shoreWetness).toFixed(3)})`;
     c.fill();
 
     // Sand grain speckles
@@ -2267,18 +2674,42 @@
       c.fill();
     }
 
-    // Seashells & coral starfish
+    // Smooth coastal beach pebbles
+    for (const pb of beachPebbles) {
+      c.save();
+      c.translate(pb.x, pb.y);
+      c.rotate(pb.rot);
+      c.fillStyle = "rgba(110, 74, 34, 0.20)";
+      c.beginPath();
+      c.ellipse(0.7, 1.0, pb.rx * 1.06, pb.ry * 0.95, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = pb.shade === 0 ? "#b8ad9f" : pb.shade === 1 ? "#8d8a84" : "#d6c5ae";
+      c.beginPath();
+      c.ellipse(0, 0, pb.rx, pb.ry, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = "rgba(255, 252, 245, 0.35)";
+      c.beginPath();
+      c.ellipse(-pb.rx * 0.28, -pb.ry * 0.3, pb.rx * 0.42, pb.ry * 0.34, 0, 0, Math.PI * 2);
+      c.fill();
+      c.restore();
+    }
+
+    // Seashells, ridged scallops, conch shells & coral starfish (with soft sand shadows)
     for (const shl of shells) {
       c.save();
       c.translate(shl.x, shl.y);
       c.rotate(shl.rot);
       c.scale(shl.scale, shl.scale);
       if (shl.kind === "starfish") {
+        c.fillStyle = "rgba(110, 70, 32, 0.24)";
+        c.beginPath();
+        c.ellipse(1.2, 2.0, 6.2, 3.8, 0, 0, Math.PI * 2);
+        c.fill();
         c.fillStyle = "#ea7357";
         c.beginPath();
         for (let p = 0; p < 10; p++) {
           const ang = (p * Math.PI) / 5 - Math.PI / 2;
-          const rad = p % 2 === 0 ? 6.8 : 2.8;
+          const rad = p % 2 === 0 ? 7.2 : 3.0;
           const px = Math.cos(ang) * rad;
           const py = Math.sin(ang) * rad;
           if (p === 0) c.moveTo(px, py);
@@ -2286,14 +2717,54 @@
         }
         c.closePath();
         c.fill();
-      } else {
-        c.fillStyle = shl.kind === "scallop" ? "#fff3e0" : "#f7d4bc";
+        c.fillStyle = "#fde4cf";
         c.beginPath();
-        c.arc(0, 0, 4.2, Math.PI, 0);
-        c.lineTo(0, 3.6);
+        c.arc(0, 0, 1.35, 0, Math.PI * 2);
+        c.fill();
+      } else if (shl.kind === "scallop") {
+        c.fillStyle = "rgba(110, 70, 32, 0.22)";
+        c.beginPath();
+        c.ellipse(1, 2.2, 4.8, 2.2, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = "#fff5e6";
+        c.beginPath();
+        c.arc(0, 0, 4.8, Math.PI, 0);
+        c.lineTo(0, 3.8);
         c.closePath();
         c.fill();
+        c.strokeStyle = "rgba(217, 165, 128, 0.55)";
+        c.lineWidth = 0.7;
+        for (let r = -2; r <= 2; r++) {
+          c.beginPath();
+          c.moveTo(0, 3.2);
+          c.lineTo(r * 1.6, -3.8);
+          c.stroke();
+        }
+      } else {
+        c.fillStyle = "rgba(110, 70, 32, 0.22)";
+        c.beginPath();
+        c.ellipse(1, 2.0, 5.2, 2.4, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = "#f7cfb6";
+        c.beginPath();
+        c.ellipse(0, 0, 5.2, 3.2, -0.15, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = "#ec9f86";
+        c.beginPath();
+        c.ellipse(1.2, 0.4, 2.5, 1.6, -0.15, 0, Math.PI * 2);
+        c.fill();
       }
+      c.restore();
+    }
+
+    // Foreground Beach Treasures: Pearlescent Sand Dollars & Corked Messages in a Bottle
+    for (const tr of beachTreasures) {
+      if (tr.collected) continue;
+      c.save();
+      c.translate(tr.x, tr.y);
+      c.rotate(tr.rot);
+      c.scale(tr.scale, tr.scale);
+      drawBeachTreasureObj(c, tr.kind, tr.glintPhase);
       c.restore();
     }
 
@@ -2609,27 +3080,295 @@
     c.restore();
   }
 
-  function drawMonkey(c) {
-    if (!monkey) return;
-    const tree = palmTrees.find((t) => t.id === monkey.treeId);
-    if (!tree) return;
+  function drawBeachTreasureObj(c, kind, glintPhase = 0) {
+    if (kind === "sand_dollar") {
+      // Soft ground shadow
+      c.fillStyle = "rgba(104, 68, 30, 0.26)";
+      c.beginPath();
+      c.ellipse(1.2, 2.0, 6.8, 5.4, 0, 0, Math.PI * 2);
+      c.fill();
+      // Pearlescent ivory sand dollar disc
+      const sdg = c.createRadialGradient(-1.5, -1.5, 0.8, 0, 0, 6.6);
+      sdg.addColorStop(0, "#fffdf8");
+      sdg.addColorStop(0.75, "#f3ebdb");
+      sdg.addColorStop(1, "#d8cab2");
+      c.fillStyle = sdg;
+      c.beginPath();
+      c.ellipse(0, 0, 6.6, 5.6, 0, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = "rgba(182, 164, 134, 0.55)";
+      c.lineWidth = 0.8;
+      c.stroke();
+      // Classic 5-petal star motif etched in the center
+      c.fillStyle = "rgba(164, 144, 114, 0.72)";
+      for (let p = 0; p < 5; p++) {
+        const a = (p * Math.PI * 2) / 5 - Math.PI / 2;
+        c.save();
+        c.rotate(a);
+        c.beginPath();
+        c.ellipse(0, -2.5, 0.9, 2.0, 0, 0, Math.PI * 2);
+        c.fill();
+        c.restore();
+      }
+    } else {
+      // Corked Message in a Bottle resting on the golden shore!
+      c.fillStyle = "rgba(96, 62, 28, 0.25)";
+      c.beginPath();
+      c.ellipse(1.0, 3.4, 9.6, 3.2, 0, 0, Math.PI * 2);
+      c.fill();
 
-    const pt = getPalmTrunkPoint(tree, monkey.u, simTime);
-    const s = monkey.scale;
-    const facing = monkey.facing;
+      // Sea-green translucent glass body
+      c.fillStyle = "rgba(94, 206, 188, 0.62)";
+      c.strokeStyle = "rgba(220, 252, 245, 0.78)";
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.roundRect(-8.5, -3.6, 12.2, 7.2, 2.6);
+      c.fill();
+      c.stroke();
+
+      // Bottle neck
+      c.fillStyle = "rgba(94, 206, 188, 0.72)";
+      c.beginPath();
+      c.roundRect(3.2, -1.9, 4.6, 3.8, 1.0);
+      c.fill();
+      c.stroke();
+
+      // Rolled parchment message scroll tucked inside with tiny twine tie
+      c.fillStyle = "#f5e3bc";
+      c.beginPath();
+      c.roundRect(-6.4, -1.7, 7.8, 3.4, 1.1);
+      c.fill();
+      c.strokeStyle = "#b45309";
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.moveTo(-2.5, -1.7);
+      c.lineTo(-2.5, 1.7);
+      c.stroke();
+
+      // Cork stopper in the neck
+      c.fillStyle = "#a16230";
+      c.beginPath();
+      c.roundRect(7.0, -1.5, 2.4, 3.0, 0.6);
+      c.fill();
+
+      // Glass highlight + gentle sunlit sparkle glint
+      c.strokeStyle = "rgba(255, 255, 255, 0.72)";
+      c.lineWidth = 1.0;
+      c.beginPath();
+      c.moveTo(-6.5, -2.2);
+      c.lineTo(1.8, -2.2);
+      c.stroke();
+
+      const glint = Math.pow(Math.max(0, Math.sin(simTime * 2.2 + glintPhase)), 8);
+      if (glint > 0.15) {
+        c.fillStyle = `rgba(255, 253, 232, ${(glint * 0.9).toFixed(2)})`;
+        c.beginPath();
+        c.arc(-3.5, -2.5, 1.8 * glint, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  }
+
+  function drawHorizonShip(c, horizonY, solar) {
+    if (!horizonShip) return;
+    const shipX = horizonShip.xFrac * sw + parallaxX * 2.5;
+    if (shipX < -60 || shipX > sw + 60) return;
+
+    const s = Math.max(0.76, Math.min(1.08, sw / 1220));
+    const bob = Math.sin(simTime * 1.05 + horizonShip.bobPhase) * 0.9;
+    const pitch = Math.cos(simTime * 0.9 + horizonShip.bobPhase) * 0.018;
+    const shipY = horizonY + 1.5 + bob;
+    const g = solar.golden;
+    const n = solar.nightness;
 
     c.save();
-    c.translate(pt.x, pt.y);
+
+    // 1. Drifting smokestack steam/smoke puffs rising gently into the horizon sky
+    for (const sp of shipSmokePuffs) {
+      const t = sp.age / sp.maxAge;
+      const rad = sp.r + (sp.maxR - sp.r) * Math.pow(t, 0.72);
+      const fade = Math.sin(Math.min(1, t * 4.5) * Math.PI * 0.5) * (1 - t);
+      const alpha = sp.alpha * fade;
+      if (alpha <= 0.01) continue;
+      c.fillStyle = blendThree([238, 245, 252], [250, 214, 186], [142, 168, 200], g, n, alpha);
+      c.beginPath();
+      c.arc(sp.x, sp.y, rad, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // 2. Soft horizon wake shimmer trailing gently behind the stern
+    const wakeLen = 34 * s;
+    const wakeGrad = c.createLinearGradient(
+      shipX - horizonShip.dir * 16 * s,
+      shipY,
+      shipX - horizonShip.dir * (16 * s + wakeLen),
+      shipY
+    );
+    wakeGrad.addColorStop(0, blendThree([244, 252, 255], [255, 232, 204], [156, 198, 230], g, n, 0.56));
+    wakeGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+    c.strokeStyle = wakeGrad;
+    c.lineWidth = 1.6 * s;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(shipX - horizonShip.dir * 14 * s, shipY + 0.8);
+    c.lineTo(shipX - horizonShip.dir * (16 * s + wakeLen), shipY + 1.1);
+    c.stroke();
+
+    // 3. Distant ocean liner / steamer silhouette with atmospheric horizon haze
+    c.translate(shipX, shipY);
+    c.rotate(pitch);
+    c.scale(horizonShip.dir * s, s);
+    c.globalAlpha = 0.86;
+
+    // Steel hull
+    c.fillStyle = blendThree([38, 56, 78], [52, 42, 54], [18, 30, 48], g, n);
+    c.beginPath();
+    c.moveTo(-22, -4.2);
+    c.lineTo(22.5, -4.6);
+    c.lineTo(18.5, 0.8);
+    c.lineTo(-19.5, 0.8);
+    c.closePath();
+    c.fill();
+
+    // Classic red waterline boot stripe
+    c.fillStyle = blendThree([164, 58, 52], [156, 62, 52], [68, 32, 40], g, n);
+    c.fillRect(-19.2, -0.8, 37.8, 1.5);
+
+    // Crisp cream-white deckhouse & bridge superstructure
+    c.fillStyle = blendThree([236, 243, 250], [244, 214, 188], [110, 134, 162], g, n);
+    c.fillRect(-13.5, -8.2, 24.5, 4.0);
+    c.fillRect(-7.5, -11.0, 14.5, 2.9);
+
+    // Signature smokestack funnel (crimson band + dark charcoal crown)
+    c.fillStyle = blendThree([196, 68, 58], [192, 82, 56], [88, 42, 48], g, n);
+    c.beginPath();
+    c.moveTo(-4.8, -11.0);
+    c.lineTo(-0.4, -11.0);
+    c.lineTo(-1.2, -16.4);
+    c.lineTo(-5.4, -16.4);
+    c.closePath();
+    c.fill();
+    c.fillStyle = blendThree([28, 36, 48], [38, 30, 38], [14, 20, 32], g, n);
+    c.fillRect(-5.4, -16.4, 4.3, 1.8);
+
+    // Delicate fore & aft masts
+    c.strokeStyle = blendThree([100, 122, 148], [134, 108, 102], [72, 92, 118], g, n);
+    c.lineWidth = 0.85;
+    c.beginPath();
+    c.moveTo(11.5, -4.6);
+    c.lineTo(11.5, -14.5);
+    c.moveTo(-14.5, -4.4);
+    c.lineTo(-14.5, -12.6);
+    c.stroke();
+
+    // Warm glowing porthole cabins & tiny masthead light at golden hour / night
+    const lightGlow = Math.max(n, g * 0.65);
+    if (lightGlow > 0.14) {
+      c.fillStyle = `rgba(255, 224, 138, ${(lightGlow * 0.92).toFixed(2)})`;
+      for (let p = -10; p <= 8; p += 4.5) {
+        c.fillRect(p, -6.9, 1.5, 1.1);
+      }
+      c.fillStyle = `rgba(255, 245, 205, ${(lightGlow * 0.88).toFixed(2)})`;
+      c.beginPath();
+      c.arc(11.5, -14.8, 1.0, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    c.restore();
+  }
+
+  function drawBeachGrassTufts(c) {
+    c.save();
+    for (const tuft of beachGrassTufts) {
+      const sway = Math.sin(simTime * 1.65 + tuft.phase) * 4.2;
+      c.save();
+      c.translate(tuft.x, tuft.y);
+      c.scale(tuft.scale, tuft.scale);
+      for (let i = 0; i < tuft.blades; i++) {
+        const frac = tuft.blades > 1 ? i / (tuft.blades - 1) - 0.5 : 0;
+        const h = 24 + (1 - Math.abs(frac)) * 18 + (i % 2) * 5;
+        const lean = (frac * 26 + tuft.dir * 8) + sway * (0.65 + (i % 3) * 0.18);
+        c.strokeStyle = i % 2 === 0 ? "#466734" : "#678242";
+        c.lineWidth = 1.9 - Math.abs(frac) * 0.45;
+        c.lineCap = "round";
+        c.beginPath();
+        c.moveTo(frac * 12, 2);
+        c.quadraticCurveTo(frac * 14 + lean * 0.45, -h * 0.58, frac * 14 + lean, -h);
+        c.stroke();
+        // Delicate sun-bleached sea-oat tip on taller blades
+        if (i % 2 === 1) {
+          c.fillStyle = "#d9be7a";
+          c.beginPath();
+          c.ellipse(frac * 14 + lean, -h - 1.5, 1.5, 3.2, lean * 0.025, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+      c.restore();
+    }
+    c.restore();
+  }
+
+  function drawMonkey(c) {
+    if (!monkey) return;
+    const onTrunk =
+      monkey.state === "climbing" ||
+      monkey.state === "picking" ||
+      monkey.state === "winding" ||
+      monkey.state === "cheering" ||
+      monkey.state === "descending";
+
+    let drawX = monkey.x;
+    let drawY = monkey.y;
+    if (onTrunk) {
+      const tree = palmTrees.find((t) => t.id === monkey.treeId);
+      if (!tree) return;
+      const pt = getPalmTrunkPoint(tree, monkey.u, simTime);
+      drawX = pt.x;
+      drawY = pt.y;
+    }
+
+    const s = monkey.scale;
+    const facing = monkey.facing;
+    const walking =
+      monkey.state === "entering_beach" ||
+      monkey.state === "beach_walk" ||
+      monkey.state === "beach_carry" ||
+      monkey.state === "exiting_beach";
+    const crouching = monkey.state === "beach_pickup";
+    const admiring = monkey.state === "beach_admire";
+
+    c.save();
+    c.translate(drawX, drawY);
+
+    // Soft sand shadow beneath the monkey whenever it's strolling/exploring on the beach
+    if (!onTrunk) {
+      c.fillStyle = "rgba(96, 62, 24, 0.28)";
+      c.beginPath();
+      c.ellipse(0, 12.5 * s, 9.5 * s, 3.2 * s, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+
     c.scale(facing * s, s);
 
     const climbWiggle = (monkey.state === "climbing" || monkey.state === "descending")
       ? Math.sin(monkey.climbPhase) * 3.2
       : 0;
-    const cheerHop = monkey.state === "cheering" ? Math.abs(Math.sin(monkey.climbPhase * 0.7)) * 4.5 : 0;
-    c.translate(2, -cheerHop);
+    const stride = walking ? Math.sin(monkey.walkPhase) * 5.2 : 0;
+    const walkBounce = walking ? Math.abs(Math.sin(monkey.walkPhase)) * 2.6 : 0;
+    const cheerHop = (monkey.state === "cheering" || admiring)
+      ? Math.abs(Math.sin(monkey.climbPhase * 0.7)) * 4.2
+      : 0;
+    const crouchDrop = crouching ? 3.8 : 0;
+
+    c.translate(onTrunk ? 2 : 0, -cheerHop - walkBounce + crouchDrop);
+    if (crouching) {
+      c.rotate(0.24);
+    } else if (walking) {
+      c.rotate(0.08);
+    }
 
     // Expressive curly monkey tail
-    const tailWag = Math.sin(simTime * 6.5 + monkey.climbPhase * 0.4) * 4.0;
+    const tailWag = Math.sin(simTime * 6.5 + (walking ? monkey.walkPhase * 0.6 : monkey.climbPhase * 0.4)) * 4.2;
     c.strokeStyle = "#6b3d1e";
     c.lineWidth = 2.6;
     c.lineCap = "round";
@@ -2638,12 +3377,16 @@
     c.bezierCurveTo(-15, 7 + tailWag, -20, -4 + tailWag, -14, -9 + tailWag * 0.6);
     c.stroke();
 
-    // Back leg gripping trunk
+    // Back leg (striding on beach or gripping palm trunk)
     c.strokeStyle = "#5c3216";
     c.lineWidth = 3.2;
     c.beginPath();
     c.moveTo(-3, 5);
-    c.lineTo(-7, 11 - climbWiggle * 0.5);
+    if (onTrunk) {
+      c.lineTo(-7, 11 - climbWiggle * 0.5);
+    } else {
+      c.lineTo(-2 - stride, 12.5 - Math.max(0, -stride * 0.25));
+    }
     c.stroke();
 
     // Warm chestnut torso + tan belly
@@ -2661,7 +3404,11 @@
     c.lineWidth = 3.2;
     c.beginPath();
     c.moveTo(2, 6);
-    c.lineTo(-2, 13 + climbWiggle * 0.5);
+    if (onTrunk) {
+      c.lineTo(-2, 13 + climbWiggle * 0.5);
+    } else {
+      c.lineTo(2 + stride, 12.5 - Math.max(0, stride * 0.25));
+    }
     c.stroke();
 
     // Cute monkey head & round ears
@@ -2710,7 +3457,7 @@
     c.stroke();
     c.restore();
 
-    // Throwing / climbing arm
+    // Arm + held coconut / beach treasure (sand dollar or message in a bottle!)
     c.strokeStyle = "#7c4521";
     c.lineWidth = 3.1;
     c.beginPath();
@@ -2733,6 +3480,39 @@
       c.moveTo(3, -3);
       c.lineTo(10, waveY);
       c.stroke();
+    } else if (crouching) {
+      // Reaching down to scoop up a sand dollar or message in a bottle from the sand
+      c.moveTo(3, -2);
+      c.lineTo(10.5, 7.5);
+      c.stroke();
+    } else if (admiring) {
+      // Holding the discovered sand dollar or message in a bottle proudly overhead!
+      const liftY = -13.5 + Math.sin(monkey.climbPhase * 0.9) * 2.0;
+      c.moveTo(3, -3);
+      c.lineTo(9.5, liftY);
+      c.stroke();
+      if (monkey.carryingTreasure) {
+        c.save();
+        c.translate(10.5, liftY - 2.2);
+        c.scale(0.86, 0.86);
+        drawBeachTreasureObj(c, monkey.carryingTreasure.kind, simTime * 1.5);
+        c.restore();
+      }
+    } else if (!onTrunk) {
+      // Swinging arm while walking along the beach (carrying treasure if found!)
+      const hx = monkey.carryingTreasure ? 8.5 : 3 - stride * 0.8;
+      const hy = monkey.carryingTreasure ? -2.5 : 4.5;
+      c.moveTo(2.5, -2.5);
+      c.lineTo(hx, hy);
+      c.stroke();
+      if (monkey.carryingTreasure) {
+        c.save();
+        c.translate(hx + 1.2, hy - 0.5);
+        c.rotate(-0.18);
+        c.scale(0.78, 0.78);
+        drawBeachTreasureObj(c, monkey.carryingTreasure.kind, simTime);
+        c.restore();
+      }
     } else {
       c.moveTo(2, -3);
       c.lineTo(-4, -9 + climbWiggle * 0.6);
@@ -2742,13 +3522,17 @@
     c.restore();
   }
 
-  function drawPalmTree(c, tree) {
+  function drawPalmTree(c, tree, solar) {
     const crown = getPalmCrownPos(tree, simTime);
-    const steps = 14;
+    const steps = 22;
+    const g = solar ? solar.golden : 0;
+    const n = solar ? solar.nightness : 0;
+    const inwardDir = tree.side === "left" ? 1 : -1;
 
-    c.save();
-    let prevL = null;
-    let prevR = null;
+    // Precompute smooth organic trunk silhouette with flared root buttress & natural bark contour
+    const spinePts = [];
+    const leftPts = [];
+    const rightPts = [];
     for (let i = 0; i <= steps; i++) {
       const u = i / steps;
       const inv = 1 - u;
@@ -2758,164 +3542,497 @@
       const tx = 2 * inv * (tree.ctrlX - tree.baseX) + 2 * u * (crown.x - tree.ctrlX);
       const ty = 2 * inv * (tree.ctrlY - tree.baseY) + 2 * u * (crown.y - tree.ctrlY);
       const tlen = Math.hypot(tx, ty) || 1;
-      const nx = -ty / tlen;
-      const ny = tx / tlen;
+      const ux = tx / tlen;
+      const uy = ty / tlen;
+      const nx = -uy;
+      const ny = ux;
 
-      const halfW = (tree.trunkBaseW * (1 - u) + tree.trunkTopW * u) * 0.5;
-      const lx = px + nx * halfW;
-      const ly = py + ny * halfW;
-      const rx = px - nx * halfW;
-      const ry = py - ny * halfW;
+      // Natural flared palm base + slight irregular botanical ring swell (hand-drawn feel)
+      const rootFlare = Math.pow(Math.max(0, 1 - u * 4.2), 2.3) * (tree.trunkBaseW * 0.52);
+      const ringUndul = Math.sin(u * Math.PI * 24 + tree.swayPhase) * (0.4 + (1 - u) * 0.42);
+      const halfW = (tree.trunkBaseW * (1 - u) + tree.trunkTopW * u) * 0.5 + rootFlare * 0.5 + ringUndul;
 
-      if (prevL && prevR) {
-        c.fillStyle = i % 2 === 0 ? "#855834" : "#6f4627";
-        c.beginPath();
-        c.moveTo(prevL.x, prevL.y);
-        c.lineTo(prevR.x, prevR.y);
-        c.lineTo(rx, ry);
-        c.lineTo(lx, ly);
-        c.closePath();
-        c.fill();
-
-        c.strokeStyle = "rgba(246, 204, 142, 0.25)";
-        c.lineWidth = 1.2;
-        c.beginPath();
-        c.moveTo(prevR.x, prevR.y);
-        c.lineTo(rx, ry);
-        c.stroke();
-      }
-      prevL = { x: lx, y: ly };
-      prevR = { x: rx, y: ry };
+      spinePts.push({ x: px, y: py, ux, uy, nx, ny, halfW, u });
+      leftPts.push({ x: px + nx * halfW, y: py + ny * halfW });
+      rightPts.push({ x: px - nx * halfW, y: py - ny * halfW });
     }
 
-    c.fillStyle = "rgba(124, 82, 38, 0.24)";
+    c.save();
+
+    // 1. Hand-painted gouache cast shadow on the beach sand (crisp warm umber silhouette, not muddy airbrush!)
+    const shadowAlpha = 0.24 * (1 - n * 0.42);
+    c.save();
+    c.fillStyle = `rgba(98, 66, 36, ${shadowAlpha.toFixed(3)})`;
     c.beginPath();
-    c.ellipse(tree.baseX + 4, tree.baseY + 2, tree.trunkBaseW * 1.15, 4.5, 0, 0, Math.PI * 2);
+    c.moveTo(tree.baseX - tree.trunkBaseW * 0.9, tree.baseY + 2.5);
+    c.quadraticCurveTo(
+      tree.baseX + inwardDir * tree.trunkBaseW * 2.2,
+      tree.baseY - 1.5,
+      tree.baseX + inwardDir * tree.trunkBaseW * 4.6,
+      tree.baseY + 5.5
+    );
+    c.quadraticCurveTo(
+      tree.baseX + inwardDir * tree.trunkBaseW * 2.1,
+      tree.baseY + 12.0,
+      tree.baseX - tree.trunkBaseW * 0.9,
+      tree.baseY + 7.5
+    );
+    c.closePath();
     c.fill();
 
-    // Coconuts tucked right under BOTH main palm tree crowns!
+    // Tight grounded contact shadow right under the root collar
+    c.fillStyle = `rgba(68, 42, 20, ${(0.36 * (1 - n * 0.35)).toFixed(3)})`;
+    c.beginPath();
+    c.ellipse(tree.baseX + inwardDir * 3, tree.baseY + 4.8, tree.trunkBaseW * 1.18, 4.4, inwardDir * 0.04, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    // 2. Hand-painted cel/gouache trunk (sun-warmed driftwood umber planes + crisp botanical bark rings)
+    const buildTrunkPath = () => {
+      c.beginPath();
+      c.moveTo(leftPts[0].x, leftPts[0].y);
+      for (let i = 1; i <= steps; i++) {
+        c.lineTo(leftPts[i].x, leftPts[i].y);
+      }
+      c.quadraticCurveTo(crown.x, crown.y - tree.trunkTopW * 0.3, rightPts[steps].x, rightPts[steps].y);
+      for (let i = steps - 1; i >= 0; i--) {
+        c.lineTo(rightPts[i].x, rightPts[i].y);
+      }
+      c.quadraticCurveTo(tree.baseX, tree.baseY + 6.5, leftPts[0].x, leftPts[0].y);
+      c.closePath();
+    };
+
+    // Base sunlit driftwood-cinnamon tone
+    buildTrunkPath();
+    c.fillStyle = "#8e664b";
+    c.fill();
+
+    // Clip painted gouache value planes & hand-inked curved bark rings inside the trunk silhouette
+    c.save();
+    buildTrunkPath();
+    c.clip();
+
+    // Painterly stepped shadow plane on the outer shaded half of the trunk (distinct hand-painted form!)
+    const outerPts = tree.side === "left" ? leftPts : rightPts;
+    const innerPts = tree.side === "left" ? rightPts : leftPts;
+    c.fillStyle = "#5f3f2d";
+    c.beginPath();
+    c.moveTo(outerPts[0].x, outerPts[0].y);
+    for (let i = 1; i <= steps; i++) {
+      c.lineTo(outerPts[i].x, outerPts[i].y);
+    }
+    for (let i = steps; i >= 0; i--) {
+      const sp = spinePts[i];
+      // Wavy hand-painted shadow terminator slightly past center
+      const shift = Math.sin(i * 1.15 + tree.swayPhase) * 0.8 + sp.halfW * 0.08;
+      const sx = sp.x + (tree.side === "left" ? sp.nx : -sp.nx) * shift;
+      const sy = sp.y + (tree.side === "left" ? sp.ny : -sp.ny) * shift;
+      c.lineTo(sx, sy);
+    }
+    c.closePath();
+    c.fill();
+
+    // Warm sunlit honey-ochre highlight band painted cleanly along the bay-facing edge
+    c.fillStyle = "#b58d6b";
+    c.beginPath();
+    c.moveTo(innerPts[0].x, innerPts[0].y);
+    for (let i = 1; i <= steps; i++) {
+      c.lineTo(innerPts[i].x, innerPts[i].y);
+    }
+    for (let i = steps; i >= 0; i--) {
+      const sp = spinePts[i];
+      const bx = sp.x + (tree.side === "left" ? -sp.nx : sp.nx) * (sp.halfW * 0.56);
+      const by = sp.y + (tree.side === "left" ? -sp.ny : sp.ny) * (sp.halfW * 0.56);
+      c.lineTo(bx, by);
+    }
+    c.closePath();
+    c.fill();
+
+    // Hand-drawn curved elliptical bark-ring scars (slight organic spacing & weight variation)
+    for (let i = 1; i < steps; i++) {
+      const sp = spinePts[i];
+      const lp = leftPts[i];
+      const rp = rightPts[i];
+      const jitter = Math.sin(i * 2.7 + tree.swayPhase) * 1.1;
+      const bow = sp.halfW * 0.46;
+      const ctrlX = sp.x - sp.ux * (bow + jitter);
+      const ctrlY = sp.y - sp.uy * (bow + jitter);
+
+      // Subtle shaded collar step right below the bark ring
+      if (i % 2 === 0) {
+        c.strokeStyle = "rgba(52, 31, 19, 0.24)";
+        c.lineWidth = Math.max(1.4, 2.2 - sp.u * 0.8);
+        c.beginPath();
+        c.moveTo(lp.x - sp.ux * 0.9, lp.y - sp.uy * 0.9);
+        c.quadraticCurveTo(ctrlX - sp.ux * 1.1, ctrlY - sp.uy * 1.1, rp.x - sp.ux * 0.9, rp.y - sp.uy * 0.9);
+        c.stroke();
+      }
+
+      // Crisp warm-sepia ink ring line
+      c.strokeStyle = "rgba(56, 34, 20, 0.42)";
+      c.lineWidth = Math.max(0.95, 1.35 - sp.u * 0.35);
+      c.beginPath();
+      c.moveTo(lp.x, lp.y);
+      c.quadraticCurveTo(ctrlX, ctrlY, rp.x, rp.y);
+      c.stroke();
+
+      // Short sunlit gouache dab on the sunny half of the ring lip
+      c.strokeStyle = "rgba(236, 204, 162, 0.30)";
+      c.lineWidth = 0.95;
+      c.beginPath();
+      c.moveTo(ctrlX + sp.ux * 1.4, ctrlY + sp.uy * 1.4);
+      c.lineTo(innerPts[i].x + sp.ux * 1.4, innerPts[i].y + sp.uy * 1.4);
+      c.stroke();
+    }
+
+    // Grounded dark root-base shadow wash where the trunk rises out of the sand
+    const baseShadeGrad = c.createLinearGradient(tree.baseX, tree.baseY + 6, spinePts[5].x, spinePts[5].y);
+    baseShadeGrad.addColorStop(0, "rgba(44, 26, 14, 0.46)");
+    baseShadeGrad.addColorStop(0.55, "rgba(56, 34, 18, 0.16)");
+    baseShadeGrad.addColorStop(1, "rgba(56, 34, 18, 0)");
+    c.fillStyle = baseShadeGrad;
+    c.fillRect(
+      Math.min(tree.baseX, crown.x) - 60,
+      Math.min(tree.baseY, crown.y) - 20,
+      Math.abs(crown.x - tree.baseX) + 120,
+      Math.abs(tree.baseY - crown.y) + 50
+    );
+
+    // Canopy overhang cast shadow darkening the upper trunk tucked under the fronds & coconuts
+    const topRef = spinePts[Math.max(0, steps - 5)];
+    const crownShadeGrad = c.createLinearGradient(crown.x, crown.y, topRef.x, topRef.y);
+    crownShadeGrad.addColorStop(0, "rgba(26, 38, 22, 0.56)");
+    crownShadeGrad.addColorStop(0.6, "rgba(38, 30, 18, 0.18)");
+    crownShadeGrad.addColorStop(1, "rgba(38, 30, 18, 0)");
+    c.fillStyle = crownShadeGrad;
+    c.fillRect(
+      Math.min(tree.baseX, crown.x) - 60,
+      Math.min(tree.baseY, crown.y) - 20,
+      Math.abs(crown.x - tree.baseX) + 120,
+      Math.abs(tree.baseY - crown.y) + 50
+    );
+
+    c.restore();
+
+    // Subtle hand-inked botanical contour outline along the shaded side of the trunk
+    c.strokeStyle = "rgba(52, 31, 18, 0.42)";
+    c.lineWidth = 1.25;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(outerPts[0].x, outerPts[0].y);
+    for (let i = 1; i <= steps; i++) {
+      c.lineTo(outerPts[i].x, outerPts[i].y);
+    }
+    c.stroke();
+
+    // 3. Hand-painted beachfront sand mound anchoring the root base into the dune
+    const bermCol = blendThree([216, 182, 128], [190, 142, 98], [82, 82, 80], g, n);
+    const bermHi = blendThree([234, 206, 158], [212, 166, 118], [96, 96, 94], g, n);
+    const bermW = tree.trunkBaseW * 1.46;
+    c.fillStyle = bermCol;
+    c.beginPath();
+    c.moveTo(tree.baseX - bermW, tree.baseY + 7);
+    c.quadraticCurveTo(tree.baseX - bermW * 0.25, tree.baseY - 2.2, tree.baseX + bermW * 0.15, tree.baseY + 0.5);
+    c.quadraticCurveTo(tree.baseX + bermW * 0.65, tree.baseY + 2.5, tree.baseX + bermW, tree.baseY + 7);
+    c.quadraticCurveTo(tree.baseX, tree.baseY + 11.2, tree.baseX - bermW, tree.baseY + 7);
+    c.closePath();
+    c.fill();
+
+    c.fillStyle = bermHi;
+    c.beginPath();
+    c.moveTo(tree.baseX - bermW * 0.65, tree.baseY + 4.8);
+    c.quadraticCurveTo(tree.baseX - bermW * 0.1, tree.baseY - 0.8, tree.baseX + bermW * 0.55, tree.baseY + 4.4);
+    c.quadraticCurveTo(tree.baseX, tree.baseY + 5.8, tree.baseX - bermW * 0.65, tree.baseY + 4.8);
+    c.closePath();
+    c.fill();
+
+    // Small organic tufts of dune grass growing right out of the root collar
+    const baseTuftSway = Math.sin(simTime * 1.65 + tree.swayPhase) * 1.5;
+    c.strokeStyle = "#486933";
+    c.lineWidth = 1.6;
+    c.lineCap = "round";
+    for (let b = -1; b <= 1; b++) {
+      const bx = tree.baseX + b * (tree.trunkBaseW * 0.54) + (b === 0 ? 2 : 0);
+      const by = tree.baseY + 5.4;
+      c.beginPath();
+      c.moveTo(bx, by);
+      c.quadraticCurveTo(bx + b * 4.5 + baseTuftSway * 0.4, by - 6.8, bx + b * 7.5 + baseTuftSway, by - 12.0 + Math.abs(b) * 1.5);
+      c.stroke();
+    }
+
+    // 4. Hand-Illustrated Painterly Palm Fronds (asymmetrical curated silhouettes + warm sun-baked olive/sage gouache!)
+    // Avoids repeating mathematical football ovals — instead paints bold sweeping slit palm blades with organic wind gaps!
+    const drawPainterlyFrond = (baseAngle, ang, len, droop, seedIdx, bladeScale, shadeCol, bodyCol, hiCol, ribCol) => {
+      const midX = crown.x + Math.cos(ang) * len * 0.52;
+      const midY = crown.y + Math.sin(ang) * len * 0.52 - len * 0.16;
+      const tipX = crown.x + Math.cos(ang) * len;
+      const tipY = crown.y + Math.sin(ang) * len + len * droop;
+
+      // Lock upper leaflet side to the frond's fixed rest direction so wind sway near vertical NEVER flips leaves!
+      const frondSide = Math.cos(baseAngle) >= 0 ? -1 : 1;
+
+      // Deterministic organic per-blade variation (so each frond looks hand-sketched, never robotic)
+      const jitter = (n) => Math.sin(seedIdx * 11.7 + n * 4.3) * 0.16;
+
+      c.save();
+
+      // Lower drooping shaded palm fingers (hanging naturally with gravity beneath the curved rachis)
+      const lowerCount = 11;
+      for (let k = 1; k <= lowerCount; k++) {
+        // Occasional small wind-split gap for organic hand-drawn rhythm
+        if ((k === 5 && seedIdx % 3 === 0) || (k === 8 && seedIdx % 4 === 1)) continue;
+        const u = k / (lowerCount + 1);
+        const inv = 1 - u;
+        const sx = inv * inv * crown.x + 2 * inv * u * midX + u * u * tipX;
+        const sy = inv * inv * crown.y + 2 * inv * u * midY + u * u * tipY;
+        const tx = 2 * inv * (midX - crown.x) + 2 * u * (tipX - midX);
+        const ty = 2 * inv * (midY - crown.y) + 2 * u * (tipY - midY);
+        const localAng = Math.atan2(ty, tx);
+        const env = Math.sin(Math.pow(u, 0.82) * Math.PI);
+        const lLen = env * (27 * bladeScale * (len / 94)) * (1 + jitter(k));
+        if (lLen < 4.5) continue;
+
+        // Droop downward + sweep slightly along frond tip
+        const dirX = Math.cos(localAng) * 0.42;
+        const dirY = Math.sin(localAng) * 0.35 + 0.92;
+        const dLen = Math.hypot(dirX, dirY) || 1;
+        const dx = dirX / dLen;
+        const dy = dirY / dLen;
+        const lx = sx + dx * lLen;
+        const ly = sy + dy * lLen;
+        const w = Math.max(2.6, lLen * 0.20);
+
+        c.fillStyle = u < 0.32 ? shadeCol : (k % 3 === 0 ? bodyCol : shadeCol);
+        c.beginPath();
+        c.moveTo(sx - Math.cos(localAng) * 2.2, sy - Math.sin(localAng) * 2.2);
+        c.quadraticCurveTo((sx + lx) * 0.5 + dy * w, (sy + ly) * 0.5 - dx * w, lx, ly);
+        c.quadraticCurveTo((sx + lx) * 0.5 - dy * w * 0.4, (sy + ly) * 0.5 + dx * w * 0.4, sx + Math.cos(localAng) * 2.5, sy + Math.sin(localAng) * 2.5);
+        c.closePath();
+        c.fill();
+      }
+
+      // Upper sunlit overarching palm fingers (warmer olive & sunlit chartreuse-sage gouache)
+      const upperCount = 10;
+      for (let k = 1; k <= upperCount; k++) {
+        if (k === 6 && seedIdx % 2 === 1) continue;
+        const u = k / (upperCount + 1);
+        const inv = 1 - u;
+        const sx = inv * inv * crown.x + 2 * inv * u * midX + u * u * tipX;
+        const sy = inv * inv * crown.y + 2 * inv * u * midY + u * u * tipY;
+        const tx = 2 * inv * (midX - crown.x) + 2 * u * (tipX - midX);
+        const ty = 2 * inv * (midY - crown.y) + 2 * u * (tipY - midY);
+        const localAng = Math.atan2(ty, tx);
+        const env = Math.sin(Math.pow(u, 0.85) * Math.PI);
+        const lLen = env * (23 * bladeScale * (len / 94)) * (1 + jitter(k + 19));
+        if (lLen < 4.5) continue;
+
+        const perp = localAng + Math.PI * 0.5 * frondSide;
+        const dirX = Math.cos(perp) * 0.76 + Math.cos(localAng) * 0.52;
+        const dirY = Math.sin(perp) * 0.76 + Math.sin(localAng) * 0.52 + 0.16;
+        const dLen = Math.hypot(dirX, dirY) || 1;
+        const dx = dirX / dLen;
+        const dy = dirY / dLen;
+        const lx = sx + dx * lLen;
+        const ly = sy + dy * lLen + lLen * 0.16;
+        const w = Math.max(2.5, lLen * 0.21);
+
+        c.fillStyle = u < 0.25 ? shadeCol : (k % 3 === 1 ? hiCol : bodyCol);
+        c.beginPath();
+        c.moveTo(sx - Math.cos(localAng) * 2.0, sy - Math.sin(localAng) * 2.0);
+        c.quadraticCurveTo((sx + lx) * 0.5 - dy * w, (sy + ly) * 0.5 + dx * w, lx, ly);
+        c.quadraticCurveTo((sx + lx) * 0.5 + dy * w * 0.45, (sy + ly) * 0.5 - dx * w * 0.45, sx + Math.cos(localAng) * 2.4, sy + Math.sin(localAng) * 2.4);
+        c.closePath();
+        c.fill();
+      }
+
+      // Painterly curved midrib spine (botanical dark-olive anchor shifting into sunlit sage-gold)
+      c.strokeStyle = ribCol;
+      c.lineWidth = Math.max(1.8, 2.4 * bladeScale);
+      c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(crown.x, crown.y);
+      c.quadraticCurveTo(midX, midY, tipX, tipY);
+      c.stroke();
+
+      c.restore();
+    };
+
+    // Curated asymmetrical hand-composed frond layouts (top fronds angled clearly off vertical so leaves never flip)
+    const backFronds = tree.frondCount >= 9
+      ? [
+          { a: -2.92, l: 0.94, d: 0.44 },
+          { a: -2.28, l: 0.88, d: 0.36 },
+          { a: -1.26, l: 0.86, d: 0.32 },
+          { a: -0.58, l: 0.95, d: 0.38 },
+          { a: 0.28, l: 0.90, d: 0.46 }
+        ]
+      : [
+          { a: -2.85, l: 0.92, d: 0.44 },
+          { a: -1.96, l: 0.86, d: 0.34 },
+          { a: -0.82, l: 0.90, d: 0.38 },
+          { a: 0.22, l: 0.86, d: 0.45 }
+        ];
+
+    const frontFronds = tree.frondCount >= 9
+      ? [
+          { a: -3.08, l: 0.84, d: 0.50, hi: false },
+          { a: -2.62, l: 1.04, d: 0.42, hi: true },
+          { a: -2.06, l: 0.92, d: 0.32, hi: false },
+          { a: -1.80, l: 0.80, d: 0.28, hi: true },
+          { a: -1.04, l: 0.96, d: 0.30, hi: true },
+          { a: -0.34, l: 1.02, d: 0.40, hi: false },
+          { a: 0.12, l: 0.92, d: 0.46, hi: true },
+          { a: 0.52, l: 0.76, d: 0.52, hi: false }
+        ]
+      : [
+          { a: -2.96, l: 0.86, d: 0.48, hi: false },
+          { a: -2.35, l: 0.98, d: 0.38, hi: true },
+          { a: -1.82, l: 0.84, d: 0.30, hi: true },
+          { a: -0.78, l: 0.94, d: 0.34, hi: false },
+          { a: -0.14, l: 0.96, d: 0.42, hi: true },
+          { a: 0.40, l: 0.80, d: 0.50, hi: false }
+        ];
+
+    // Layer 1: Deep shaded pine-olive rear fronds
+    for (let f = 0; f < backFronds.length; f++) {
+      const bf = backFronds[f];
+      const sway = Math.sin(simTime * 1.25 + tree.swayPhase + f * 1.15) * 0.06;
+      drawPainterlyFrond(
+        bf.a,
+        bf.a + sway,
+        tree.frondLen * bf.l,
+        bf.d,
+        f + 3,
+        1.04,
+        "#1f361d",
+        "#2f4d28",
+        "#426534",
+        "#4c6936"
+      );
+    }
+
+    // Crisp hand-painted crown heart foliage cluster (no blurry radial circle!)
+    c.fillStyle = "#22391f";
+    c.beginPath();
+    c.ellipse(crown.x, crown.y + 3, tree.trunkTopW * 1.55, tree.trunkTopW * 1.15, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // Layer 2: Hand-painted coconuts tucked under the canopy
     if (tree.isCoconutTree && tree.coconuts) {
       for (const hc of tree.coconuts) {
         if (!hc.ripe) continue;
         const wig = hc.wiggle > 0 ? Math.sin(simTime * 38) * 2.8 : 0;
         const cx = crown.x + hc.ox + wig;
         const cy = crown.y + hc.oy;
-        const cg = c.createRadialGradient(cx - 1.5, cy - 1.5, 1, cx, cy, hc.r);
-        cg.addColorStop(0, "#9a5b2c");
-        cg.addColorStop(0.65, "#5c3317");
-        cg.addColorStop(1, "#3b1e0c");
-        c.fillStyle = cg;
+        c.fillStyle = "#5c3924";
         c.beginPath();
         c.arc(cx, cy, hc.r, 0, Math.PI * 2);
         c.fill();
-        c.fillStyle = "#3f6212";
+        // Warm gouache sunlit crescent on upper-left of coconut
+        c.fillStyle = "#8a5c3c";
         c.beginPath();
-        c.ellipse(cx, cy - hc.r * 0.72, hc.r * 0.42, 1.9, 0, 0, Math.PI * 2);
+        c.arc(cx - hc.r * 0.22, cy - hc.r * 0.22, hc.r * 0.56, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = "#3f5b28";
+        c.beginPath();
+        c.ellipse(cx, cy - hc.r * 0.72, hc.r * 0.44, 1.9, 0, 0, Math.PI * 2);
         c.fill();
       }
     }
 
-    // Swaying pinnate palm fronds
-    const count = tree.frondCount;
-    for (let f = 0; f < count; f++) {
-      const baseAngle = -Math.PI * 0.92 + (f / Math.max(1, count - 1)) * Math.PI * 1.46;
-      const sway = Math.sin(simTime * 1.5 + tree.swayPhase + f * 0.7) * 0.08;
-      const ang = baseAngle + sway;
-      const len = tree.frondLen * (0.78 + ((f * 37) % 10) * 0.032);
-      const droop = 0.35 + Math.cos(ang) * 0.13;
-
-      const midX = crown.x + Math.cos(ang) * len * 0.56;
-      const midY = crown.y + Math.sin(ang) * len * 0.56 - 8;
-      const tipX = crown.x + Math.cos(ang) * len;
-      const tipY = crown.y + Math.sin(ang) * len + len * droop;
-
-      const leafletCount = 12;
-      const darkLeaf = f % 2 === 0 ? "#15803d" : "#166534";
-      const brightLeaf = f % 2 === 0 ? "#22c55e" : "#4ade80";
-
-      for (let k = 1; k < leafletCount; k++) {
-        const u = k / leafletCount;
-        const inv = 1 - u;
-        const sx = inv * inv * crown.x + 2 * inv * u * midX + u * u * tipX;
-        const sy = inv * inv * crown.y + 2 * inv * u * midY + u * u * tipY;
-        const lLen = Math.sin(u * Math.PI) * (19 * (len / 90));
-        const perp = ang + Math.PI * 0.5;
-
-        c.fillStyle = k % 2 === 0 ? darkLeaf : brightLeaf;
-        c.globalAlpha = 0.92;
-        for (const side of [-1, 1]) {
-          const lx = sx + Math.cos(perp) * lLen * side + Math.cos(ang) * 4;
-          const ly = sy + Math.sin(perp) * lLen * side + 4.5;
-          c.beginPath();
-          c.moveTo(sx, sy);
-          c.quadraticCurveTo((sx + lx) * 0.5, (sy + ly) * 0.5 - 2, lx, ly);
-          c.quadraticCurveTo((sx + lx) * 0.5 + 2, (sy + ly) * 0.5 + 2, sx, sy);
-          c.fill();
-        }
-      }
-
-      c.globalAlpha = 0.95;
-      c.strokeStyle = "#86efac";
-      c.lineWidth = 1.7;
-      c.lineCap = "round";
-      c.beginPath();
-      c.moveTo(crown.x, crown.y);
-      c.quadraticCurveTo(midX, midY, tipX, tipY);
-      c.stroke();
+    // Layer 3: Sunlit olive-sage & warm chartreuse foreground fronds
+    for (let f = 0; f < frontFronds.length; f++) {
+      const ff = frontFronds[f];
+      const sway = Math.sin(simTime * 1.45 + tree.swayPhase + f * 0.85) * 0.075;
+      drawPainterlyFrond(
+        ff.a,
+        ff.a + sway,
+        tree.frondLen * ff.l,
+        ff.d,
+        f + 21,
+        1.0,
+        ff.hi ? "#305028" : "#274322",
+        ff.hi ? "#56793e" : "#446632",
+        ff.hi ? "#8fa855" : "#708e45",
+        ff.hi ? "#a8b86a" : "#7c9650"
+      );
     }
 
     c.restore();
   }
 
   function drawCoastalBushes(c) {
-    const drawCornerBush = (anchorX, anchorY, dir) => {
-      const breeze = Math.sin(simTime * 1.4 + (dir > 0 ? 0.3 : 2.1)) * 2.2;
+    // Hand-drawn sweeping tropical fern & coastal sea-grape leaves (replaces geometric ovals!)
+    const drawCornerFoliage = (anchorX, anchorY, dir) => {
+      const breeze = Math.sin(simTime * 1.35 + (dir > 0 ? 0.3 : 2.1)) * 2.4;
       c.save();
       c.translate(anchorX, anchorY);
 
-      const blobs = [
-        { x: dir * 16, y: -12, rx: 28, ry: 18, col: "#14532d" },
-        { x: dir * 48, y: -6, rx: 24, ry: 15, col: "#166534" },
-        { x: dir * 26 + breeze * 0.5, y: -23, rx: 22, ry: 15, col: "#15803d" },
-        { x: dir * 68 + breeze * 0.7, y: -3, rx: 18, ry: 11, col: "#15803d" },
-        { x: dir * 10 + breeze * 0.4, y: -33, rx: 18, ry: 13, col: "#16a34a" }
-      ];
-      for (const b of blobs) {
-        c.fillStyle = b.col;
+      const drawTropicalLeaf = (ox, oy, ang, len, wid, col, veinCol) => {
+        const a = ang + breeze * 0.012;
+        const tipX = ox + Math.cos(a) * len;
+        const tipY = oy + Math.sin(a) * len;
+        const nx = -Math.sin(a);
+        const ny = Math.cos(a);
+        const mx = (ox + tipX) * 0.5;
+        const my = (oy + tipY) * 0.5;
+
+        c.fillStyle = col;
         c.beginPath();
-        c.ellipse(b.x, b.y, b.rx, b.ry, 0, 0, Math.PI * 2);
+        c.moveTo(ox, oy);
+        c.quadraticCurveTo(mx + nx * wid, my + ny * wid, tipX, tipY);
+        c.quadraticCurveTo(mx - nx * wid * 0.85, my - ny * wid * 0.85, ox, oy);
+        c.closePath();
         c.fill();
-      }
 
-      c.fillStyle = "rgba(134, 239, 172, 0.24)";
-      c.beginPath();
-      c.ellipse(dir * 22 + breeze * 0.5, -27, 13, 6.5, dir * -0.25, 0, Math.PI * 2);
-      c.ellipse(dir * 48 + breeze * 0.4, -11, 11, 5.5, dir * -0.15, 0, Math.PI * 2);
-      c.fill();
+        c.strokeStyle = veinCol;
+        c.lineWidth = 1.1;
+        c.lineCap = "round";
+        c.beginPath();
+        c.moveTo(ox, oy);
+        c.quadraticCurveTo(mx + nx * wid * 0.12, my + ny * wid * 0.12, tipX - Math.cos(a) * 4, tipY - Math.sin(a) * 4);
+        c.stroke();
+      };
 
+      const baseAng = dir > 0 ? -Math.PI * 0.25 : -Math.PI * 0.75;
+      // Back shaded broad coastal leaves
+      drawTropicalLeaf(dir * 2, 4, baseAng - dir * 0.65, 58, 17, "#21381f", "#34522d");
+      drawTropicalLeaf(dir * 18, 6, baseAng - dir * 0.22, 64, 18, "#294525", "#3f6234");
+      drawTropicalLeaf(dir * 38, 8, baseAng + dir * 0.18, 54, 15, "#264123", "#3a5b31");
+      drawTropicalLeaf(dir * 58, 10, baseAng + dir * 0.42, 42, 12, "#2f4e29", "#4b703a");
+
+      // Sunlit front arching sage-olive leaves
+      drawTropicalLeaf(dir * 6, 2, baseAng - dir * 0.48, 48, 13, "#496c37", "#7e9b52");
+      drawTropicalLeaf(dir * 26, 4, baseAng - dir * 0.04, 50, 14, "#5a7d41", "#92ab5d");
+      drawTropicalLeaf(dir * 48, 7, baseAng + dir * 0.28, 38, 11, "#4e703a", "#859f54");
+
+      // Hand-painted warm coral-terracotta hibiscus blooms (painterly organic petals)
       const blooms = [
-        { x: dir * 20 + breeze * 0.5, y: -24, r: 4.8, col: "#fb7185" },
-        { x: dir * 46 + breeze * 0.6, y: -12, r: 4.2, col: "#fb923c" },
-        { x: dir * 14 + breeze * 0.4, y: -11, r: 4.0, col: "#f472b6" }
+        { x: dir * 22 + breeze * 0.45, y: -22, r: 5.2, col: "#d6684f" },
+        { x: dir * 48 + breeze * 0.55, y: -11, r: 4.4, col: "#e09056" },
+        { x: dir * 13 + breeze * 0.35, y: -9, r: 4.1, col: "#de8678" }
       ];
-      for (const fl of blooms) {
+      for (let bi = 0; bi < blooms.length; bi++) {
+        const fl = blooms[bi];
         c.fillStyle = fl.col;
         for (let p = 0; p < 5; p++) {
-          const a = (p * Math.PI * 2) / 5 + simTime * 0.15;
+          const a = (p * Math.PI * 2) / 5 + bi * 0.7;
+          const px = fl.x + Math.cos(a) * fl.r * 0.68;
+          const py = fl.y + Math.sin(a) * fl.r * 0.68;
           c.beginPath();
-          c.arc(fl.x + Math.cos(a) * fl.r * 0.65, fl.y + Math.sin(a) * fl.r * 0.65, fl.r * 0.55, 0, Math.PI * 2);
+          c.ellipse(px, py, fl.r * 0.62, fl.r * 0.46, a, 0, Math.PI * 2);
           c.fill();
         }
-        c.fillStyle = "#fef08a";
+        c.fillStyle = "#f2d68a";
         c.beginPath();
-        c.arc(fl.x, fl.y, 1.6, 0, Math.PI * 2);
+        c.arc(fl.x, fl.y, 1.55, 0, Math.PI * 2);
         c.fill();
       }
       c.restore();
     };
 
-    drawCornerBush(0, sh, 1);
-    drawCornerBush(sw, sh, -1);
+    drawCornerFoliage(0, sh, 1);
+    drawCornerFoliage(sw, sh, -1);
   }
 
   function drawCoconutObj(c, x, y, r, rot) {
@@ -3054,6 +4171,7 @@
 
     drawSkyAndSun(bgCtx, horizonY, solar);
     drawOcean(bgCtx, horizonY, solar);
+    drawHorizonShip(bgCtx, horizonY, solar);
     drawMooredBoats(bgCtx, solar);
     drawSeal(bgCtx);
     drawSeagulls(bgCtx);
@@ -3061,11 +4179,12 @@
     drawFloatingCoconuts(bgCtx);
     drawSandcastle(bgCtx);
     drawActiveCritter(bgCtx);
-    drawCoastalBushes(bgCtx);
     for (const tree of palmTrees) {
-      drawPalmTree(bgCtx, tree);
+      drawPalmTree(bgCtx, tree, solar);
     }
     drawMonkey(bgCtx);
+    drawCoastalBushes(bgCtx);
+    drawBeachGrassTufts(bgCtx);
     drawCoconutsAndPuffs(bgCtx);
 
     // Subtle atmospheric twilight/moonlit veil over foliage & beach props at dusk/night
@@ -3081,6 +4200,16 @@
     }
 
     drawSunlitMotes(bgCtx);
+
+    // Subtle print tooth over ocean, beach, and palms ONLY — keeps the sky 100% crisp and spotless
+    const grain = ensurePaperGrainPattern(bgCtx);
+    if (grain) {
+      bgCtx.save();
+      bgCtx.globalAlpha = 0.14;
+      bgCtx.fillStyle = grain;
+      bgCtx.fillRect(0, horizonY, sw, Math.max(0, sh - horizonY));
+      bgCtx.restore();
+    }
   }
 
   function attachObserver() {
@@ -3141,6 +4270,7 @@
     waterRipples = [];
     waterSplashes = [];
     turtleTracks = [];
+    shipSmokePuffs = [];
     seal = null;
     activeCritter = null;
     monkey = null;

@@ -251,6 +251,7 @@ pub struct AppSnapshot {
     pub show_stage_queue_history: bool,
     pub debug_logging: bool,
     pub remember_platform: bool,
+    pub apply_theme_to_launcher: bool,
     pub has_github_token: bool,
     pub taste_seeds: Vec<String>,
     pub taste_onboarding_done: bool,
@@ -291,6 +292,7 @@ pub struct SettingsPatch {
     pub onboarding_dismissed: Option<bool>,
     pub debug_logging: Option<bool>,
     pub remember_platform: Option<bool>,
+    pub apply_theme_to_launcher: Option<bool>,
     pub github_token: Option<String>,
 }
 
@@ -2105,6 +2107,7 @@ impl BackendState {
             show_stage_queue_history: self.store.show_stage_queue_history,
             debug_logging: self.store.debug_logging,
             remember_platform: self.store.remember_platform,
+            apply_theme_to_launcher: self.store.apply_theme_to_launcher,
             has_github_token: !self.store.github_token.trim().is_empty(),
             taste_seeds: self.store.taste_seeds.clone(),
             taste_onboarding_done: self.store.taste_onboarding_done,
@@ -4825,6 +4828,9 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
         }
         if let Some(v) = patch.remember_platform {
             guard.store.remember_platform = v;
+        }
+        if let Some(v) = patch.apply_theme_to_launcher {
+            guard.store.apply_theme_to_launcher = v;
         }
         if let Some(v) = patch.github_token {
             guard.store.github_token = v.trim().to_string();

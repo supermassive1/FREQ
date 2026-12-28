@@ -54,6 +54,19 @@
   let selectedFolderId = null;
   let cachedDiagnostics = null;
   const DEV_SUPPORT_EMAIL = "IanPeterson.Edu@gmail.com";
+  let npMediaTab = "art"; // "art" | "video" | "lyrics"
+  let npVideoMuted = true;
+  let npVideoLastPlaying = null;
+  let npVideoIframePlaying = false;
+  let npVideoIframePos = null;
+  let npVideoLastYtState = -1;
+  let npVideoExpectedYtState = null;
+  let npVideoIgnoreYtUntil = 0;
+  let npVideoIgnoreSyncUntil = 0;
+  let npVideoHandshakeDone = false;
+  let npVideoMessageBound = false;
+  let npVideoOverlayHideTimer = null;
+  let npInlineLastLyricIdx = -1;
 
   // Nested Artist Info state (never added to sidebar!)
   let artistInfoName = "";
@@ -919,20 +932,30 @@
     return p;
   }
 
+  function shouldThemeLauncher() {
+    return state ? state.apply_theme_to_launcher !== false : true;
+  }
+
+  function syncLauncherThemeClass() {
+    document.body.classList.toggle("launcher-theme-default", Boolean(launcherOpen && !shouldThemeLauncher()));
+  }
+
   function syncLiveThemesLazy(activeTheme, activeWeatherRegion) {
+    const effectiveLiveTheme = (launcherOpen && !shouldThemeLauncher()) ? "__LauncherDefault__" : activeTheme;
     // Stop any previously loaded live engine that is not the active theme
     for (const lt of LIVE_THEMES) {
-      if (lt.id !== activeTheme && window[lt.globalKey]) {
-        window[lt.globalKey].syncTheme?.(activeTheme);
+      if (lt.id !== effectiveLiveTheme && window[lt.globalKey]) {
+        window[lt.globalKey].syncTheme?.(effectiveLiveTheme);
       }
     }
-    const activeLive = LIVE_THEMES.find((t) => t.id === activeTheme);
+    const activeLive = LIVE_THEMES.find((t) => t.id === effectiveLiveTheme);
     if (!activeLive) return;
     ensureLiveThemeEngine(activeLive).then((engine) => {
       if (!engine) return;
       const curTheme = state?.theme_mode || "Ambient";
-      if (curTheme !== activeLive.id) {
-        engine.syncTheme?.(curTheme);
+      const curEffective = (launcherOpen && !shouldThemeLauncher()) ? "__LauncherDefault__" : curTheme;
+      if (curEffective !== activeLive.id) {
+        engine.syncTheme?.(curEffective);
         return;
       }
       engine.syncTheme?.(curTheme);
@@ -1083,6 +1106,7 @@
   function cleanArtist(artist) {
     return String(artist || "")
       .replace(/\s*-\s*Topic$/i, "")
+      .replace(/^Unofficial\s+/i, "")
       .trim();
   }
 
@@ -1179,7 +1203,10 @@
       "run for cover", "deathwish", "closed casket", "arising empire", "hopeless", "dreambound",
       "spaceuntravel", "kexp", "npr music", "audiotree", "colors", "triple j",
       "atlantic records", "interscope", "republic records", "def jam", "columbia records",
-      "capitol records", "universal music", "sony music", "warner records", "warner music", "vevo"
+      "capitol records", "universal music", "sony music", "warner records", "warner music", "vevo",
+      "asthmatic kitty", "jagjaguwar", "secretly canadian", "dead oceans", "domino recording",
+      "xl recordings", "ninja tune", "bbc music", "bbc radio 1", "sydney opera house",
+      "mahogany", "sofar sounds", "la blogothèque", "la blogotheque", "tiny desk", "paste magazine"
     ];
     return labels.some((l) => low === l || low.startsWith(`${l} `) || low.endsWith(` ${l}`));
   }
@@ -1187,6 +1214,11 @@
   function extractArtistFromTitle(rawTitle) {
     const title = String(rawTitle || "").trim();
     if (!title) return "";
+    const quoted = title.match(/^([^"“”\-–—|]+?)(?:,\s*|\s+)["“]([^"“”]{2,})["”]/);
+    if (quoted) {
+      const candidate = quoted[1].trim();
+      if (candidate.length >= 2 && candidate.length <= 58) return candidate;
+    }
     const seps = [" - ", " – ", " — ", " | ", ": "];
     let left = "";
     for (const sep of seps) {
@@ -1222,7 +1254,7 @@
 
   function resolveTrackArtist(rawArtist, rawTitle) {
     const cleaned = cleanArtist(rawArtist);
-    if (isRecordLabelChannel(cleaned)) {
+    if (isRecordLabelChannel(cleaned) || /^unofficial\b/i.test(String(rawArtist || "").trim())) {
       const extracted = extractArtistFromTitle(rawTitle);
       if (extracted && extracted.toLowerCase() !== cleaned.toLowerCase()) {
         return { artist: extracted, label: cleaned };
@@ -1231,9 +1263,106 @@
     return { artist: cleaned, label: "" };
   }
 
+  function isValidYouTubeVideoId(id) {
+    return typeof id === "string" && /^[A-Za-z0-9_-]{11}$/.test(id.trim());
+  }
+
+  function formatTrackDisplay(t) {
+    if (!t) return { title: "", artist: "", isLivePerformance: false, isYouTubeVideo: false };
+    const rawTitle = String(t.title || "").trim();
+    const rawArtist = String(t.artist || "").trim();
+    const isSpotify = Boolean(t.is_spotify);
+    const vid = String(t.video_id || t.id || "").trim();
+    const isYouTubeVideo = !isSpotify && isValidYouTubeVideoId(vid);
+
+    let { artist } = resolveTrackArtist(rawArtist, rawTitle);
+    let title = rawTitle;
+
+    // 1. Handle quoted YouTube formats: Artist, "Song Title" (Official Audio) or Artist "Song Title"
+    const quotedMatch = title.match(/^([^"“”\-–—|]+?)(?:,\s*|\s+)["“]([^"“”]{2,})["”](.*)$/);
+    if (quotedMatch) {
+      const qArtist = quotedMatch[1].trim();
+      const qSong = quotedMatch[2].trim();
+      const qTail = quotedMatch[3].trim();
+      if (!artist || artist.toLowerCase() === qArtist.toLowerCase() || isRecordLabelChannel(rawArtist) || /^unofficial\b/i.test(rawArtist)) {
+        artist = qArtist;
+      }
+      title = qTail ? `${qSong} ${qTail}` : qSong;
+    }
+
+    // 2. Strip duplicate leading "Artist - " / "Artist – " / "Artist — " / "Artist: " / "Artist | " prefix
+    if (artist) {
+      const escArtist = artist.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const prefixRe = new RegExp(`^${escArtist}\\s*(?:[-–—:|]|,)\\s+`, "i");
+      if (prefixRe.test(title)) {
+        title = title.replace(prefixRe, "").trim();
+      }
+    } else {
+      const extracted = extractArtistFromTitle(title);
+      if (extracted) {
+        artist = extracted;
+        const escArtist = extracted.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        title = title.replace(new RegExp(`^${escArtist}\\s*(?:[-–—:|]|,)\\s+`, "i"), "").trim();
+      }
+    }
+
+    // Unwrap standalone quotes around song title
+    title = title.replace(/^["“']([^"”']{2,})["”'](\s|$)/, "$1$2").trim();
+
+    // 3. Normalize live video titles: remove "Live at/from/on/in/@ <venue>" clauses and append "(Live Performance)"
+    let isLivePerformance = false;
+    const markLive = () => {
+      isLivePerformance = true;
+      return "";
+    };
+
+    title = title.replace(
+      /\s*[\(\[]\s*(?:(?:official\s+)?live\s+(?:at|from|on|in|@|session|sessions|performance|concert|version|acoustic|video|in\s+studio|at\s+the)\b[^\)\]]*|live(?:\s+\d{4})?|(?:npr\s+music\s+)?tiny\s+desk(?:\s+concert)?|bbc\s+radio\s+\d+\s+live\s+lounge|kexp\s+live[^\)\]]*|audiotree\s+live[^\)\]]*)\s*[\)\]]/gi,
+      markLive
+    );
+    title = title.replace(
+      /\s*(?:[-–—|/,]|\/\/)\s*(?:(?:official\s+)?live\s+(?:at|from|on|in|@|session|sessions|performance|concert|version|video)\b.*|live(?:\s+\d{4})?\s*$|(?:npr\s+music\s+)?tiny\s+desk(?:\s+concert)?.*|bbc\s+radio\s+\d+\s+live\s+lounge.*|kexp\s+live.*|audiotree\s+live.*)$/gi,
+      markLive
+    );
+    title = title.replace(
+      /\s+live\s+(?:at|from|on|in|@)\s+[^(\[]+$/gi,
+      markLive
+    );
+
+    // 4. Remove noisy YouTube upload tags like (Official Video), [OFFICIAL VIDEO], (Official Audio), (AUDIO), etc.
+    title = title.replace(
+      /\s*[\(\[]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|lyrics|visualizer|visualiser|mv|hd|4k)|music\s*video|lyric\s*video|lyrics?|audio(?:\s*only)?|visualizer|visualiser|hd|4k|hq|full\s*(?:song|audio|video))\s*[\)\]]/gi,
+      ""
+    );
+    title = title.replace(
+      /\s*[-–—|]\s*(?:official\s*(?:music\s*)?(?:video|audio|lyric\s*video|lyrics|visualizer|visualiser|mv)|music\s*video|lyric\s*video|official\s*hd\s*video|audio(?:\s*only)?)\s*$/gi,
+      ""
+    );
+
+    title = title
+      .replace(/\s*[\(\[]\s*[\)\]]/g, "")
+      .replace(/\s*[-–—|:]\s*$/g, "")
+      .replace(/^["“']([^"”']+)["”']$/, "$1")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+
+    if (!title) title = rawTitle || "Untitled Track";
+
+    if (isLivePerformance && !/\(Live Performance\)\s*$/i.test(title)) {
+      title = `${title} (Live Performance)`;
+    }
+
+    return {
+      title,
+      artist: artist || cleanArtist(rawArtist) || (isSpotify ? "Spotify" : "YouTube Music"),
+      isLivePerformance,
+      isYouTubeVideo
+    };
+  }
+
   function formatTrackSub(t) {
     if (!t) return "";
-    const { artist } = resolveTrackArtist(t.artist, t.title);
+    const { artist } = formatTrackDisplay(t);
     const rawAlbum = String(t.album || "").trim();
     const isSyntheticAlbum =
       !rawAlbum ||
@@ -1409,7 +1538,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.62";
+    const curVer = state.version || "0.4.63";
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -1512,9 +1641,11 @@
     const grid = $("launcher-grid");
     if (grid) grid.style.gridTemplateColumns = "";
     document.body.classList.add("launcher-open");
+    syncLauncherThemeClass();
     $("launcher-screen").classList.remove("hidden");
     renderLauncher();
     renderUpdateBanner();
+    syncLiveThemesLazy(state?.theme_mode || "Ambient", state?.weather_region || "");
     requestAnimationFrame(() => {
       window.FreqWinterSnow?.rescan();
       window.FreqIslandLife?.rescan();
@@ -1533,8 +1664,10 @@
     const grid = $("launcher-grid");
     if (grid) grid.style.gridTemplateColumns = "";
     document.body.classList.remove("launcher-open");
+    syncLauncherThemeClass();
     $("launcher-screen").classList.add("hidden");
     renderUpdateBanner();
+    syncLiveThemesLazy(state?.theme_mode || "Ambient", state?.weather_region || "");
     requestAnimationFrame(() => {
       window.FreqWinterSnow?.rescan();
       window.FreqIslandLife?.rescan();
@@ -1711,6 +1844,7 @@
     if (!state) return;
     const activeTheme = state.theme_mode || "Ambient";
     document.body.dataset.theme = activeTheme;
+    syncLauncherThemeClass();
     recordRetroThemeVisit(activeTheme, false);
     applyUniversalFont(state.ui_font || "");
     const activeWeatherRegion = state.weather_region || "";
@@ -1727,6 +1861,7 @@
     if (activeTab === "nowplaying") {
       nowPlayingGlow = false;
     }
+    document.body.classList.toggle("np-tab-active", activeTab === "nowplaying");
     const npNavBtn = document.querySelector('.nav-item[data-tab="nowplaying"]');
     if (npNavBtn) {
       npNavBtn.classList.toggle("np-glow", nowPlayingGlow && activeTab !== "nowplaying");
@@ -1953,8 +2088,13 @@
       miniNp.title = hasTrack ? "Open Lyrics" : (spotifyMode ? "Import a Spotify playlist or pick a song to start listening" : "Search or pick a song to start listening");
     }
 
-    const posSec = spotifyMode ? spPos : state.position_sec;
-    const isPlayingNow = spotifyMode ? spPlaying : state.is_playing;
+    const videoAudioActive = isNpVideoAudioActive();
+    const posSec = spotifyMode
+      ? spPos
+      : (videoAudioActive && npVideoIframePos !== null ? npVideoIframePos : state.position_sec);
+    const isPlayingNow = spotifyMode
+      ? spPlaying
+      : (videoAudioActive ? npVideoIframePlaying : state.is_playing);
     const shuffleOn = spotifyMode ? spShuffle : !!state.shuffle;
     const repeatOn = spotifyMode ? spRepeatOne : !!state.repeat_one;
 
@@ -1966,8 +2106,10 @@
       $("play-icon").innerHTML = isPlayingNow
         ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
         : `<polygon points="7,5 19,12 7,19"/>`;
-      $("mini-art").innerHTML = artHtml(t.thumbnail_url, t.title, false);
-      $("mini-title").textContent = t.title;
+      updateNpVideoOverlayState(isPlayingNow);
+      const disp = formatTrackDisplay(t);
+      $("mini-art").innerHTML = artHtml(t.thumbnail_url, disp.title, false);
+      $("mini-title").textContent = disp.title;
       $("mini-sub").textContent = formatTrackSub(t);
     } else {
       $("scrub-fill").style.width = "0%";
@@ -2560,9 +2702,10 @@
   function renderHomeWelcomeSlotHtml(track, spotifyMode) {
     const hasTrack = Boolean(track && (track.video_id || track.title));
     if (hasTrack) {
+      const disp = formatTrackDisplay(track);
       const artistName = spotifyMode
         ? (track.artist || "Spotify")
-        : (resolveTrackArtist(track.artist, track.title).artist || "YouTube Music");
+        : (disp.artist || "YouTube Music");
       const posSec = spotifyMode ? spPos : (state?.position_sec || 0);
       const dur = Math.max(1, (spotifyMode ? (spDur || track.duration_sec) : track.duration_sec) || 1);
       const ratio = Math.min(1, Math.max(0, posSec / dur));
@@ -2576,7 +2719,7 @@
             <span class="home-np-sep" aria-hidden="true">·</span>
             <span class="home-np-artist" id="home-np-artist">${esc(artistName)}</span>
             <span class="home-np-sep" aria-hidden="true">—</span>
-            <span class="home-np-title" id="home-np-title">${esc(track.title || "")}</span>
+            <span class="home-np-title" id="home-np-title">${esc(disp.title || "")}</span>
           </div>
           <div class="home-np-timeline">
             <div class="home-np-track" aria-hidden="true">
@@ -4153,6 +4296,344 @@
     if (activeTab === "nowplaying") renderNowPlaying();
   }
 
+  function isNpVideoAudioActive() {
+    return activeTab === "nowplaying" && npMediaTab === "video" && !npVideoMuted && Boolean($("np-yt-iframe"));
+  }
+
+  function sendNpVideoCommand(func, args = []) {
+    const iframe = $("np-yt-iframe");
+    if (!iframe || !iframe.contentWindow) return;
+    if (func === "playVideo" || func === "pauseVideo") {
+      npVideoExpectedYtState = func === "playVideo" ? 1 : 2;
+      npVideoIgnoreYtUntil = performance.now() + 1800;
+    } else if (func === "seekTo") {
+      npVideoIgnoreYtUntil = Math.max(npVideoIgnoreYtUntil, performance.now() + 900);
+    }
+    try {
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: "command", func, args }),
+        "https://www.youtube.com"
+      );
+    } catch {}
+  }
+
+  function sendNpVideoListeningHandshake() {
+    const iframe = $("np-yt-iframe");
+    if (!iframe || !iframe.contentWindow) return;
+    try {
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: "listening", id: 1, channel: "widget" }),
+        "https://www.youtube.com"
+      );
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: "command", func: "addEventListener", args: ["onStateChange"] }),
+        "https://www.youtube.com"
+      );
+    } catch {}
+  }
+
+  function handleNpVideoMessage(ev) {
+    if (ev.origin !== "https://www.youtube.com" && ev.origin !== "https://www.youtube-nocookie.com") return;
+    const iframe = $("np-yt-iframe");
+    if (!iframe || !iframe.contentWindow || ev.source !== iframe.contentWindow) return;
+    let data = ev.data;
+    if (typeof data === "string") {
+      try {
+        data = JSON.parse(data);
+      } catch {
+        return;
+      }
+    }
+    if (!data || typeof data !== "object") return;
+    npVideoHandshakeDone = true;
+
+    // Ignore initial snapshot event (never a user click)
+    if (data.event === "initialDelivery") return;
+
+    let ytState = null;
+    if (data.event === "onStateChange" && typeof data.info === "number") {
+      ytState = data.info;
+    } else if (data.event === "infoDelivery" && data.info && typeof data.info === "object") {
+      if (typeof data.info.currentTime === "number" && Number.isFinite(data.info.currentTime)) {
+        npVideoIframePos = Math.max(0, data.info.currentTime);
+        if (isNpVideoAudioActive()) {
+          renderTransport();
+        }
+      }
+      if (typeof data.info.playerState === "number") {
+        ytState = data.info.playerState;
+      }
+    }
+
+    // Only care about settled Playing (1), Paused (2), or Ended (0) states — ignore Unstarted (-1) and Buffering (3)
+    if (ytState !== 1 && ytState !== 2 && ytState !== 0) return;
+
+    const now = performance.now();
+    // While waiting for a toolbar-originated playVideo/pauseVideo command to settle, ignore stale heartbeats
+    if (now < npVideoIgnoreYtUntil) {
+      if (ytState === npVideoExpectedYtState) {
+        npVideoLastYtState = ytState;
+        npVideoIframePlaying = ytState === 1;
+        npVideoExpectedYtState = null;
+        npVideoIgnoreYtUntil = Math.min(npVideoIgnoreYtUntil, now + 450);
+      }
+      return;
+    }
+
+    // Strictly deduplicate: only act on genuine state transitions (e.g., 2 -> 1 or 1 -> 2)
+    if (ytState === npVideoLastYtState) return;
+    npVideoLastYtState = ytState;
+
+    const ytPlaying = ytState === 1;
+    npVideoIframePlaying = ytPlaying;
+
+    if (isNpVideoAudioActive()) {
+      renderTransport();
+      if (ytState === 0) {
+        invoke?.("next_track");
+      }
+      return;
+    }
+
+    if ((ytState === 1 || ytState === 2) && state) {
+      if (ytPlaying !== Boolean(state.is_playing)) {
+        // Lock out stale in-flight playback-tick events while backend toggles
+        npVideoIgnoreSyncUntil = now + 1800;
+        npVideoLastPlaying = ytPlaying;
+        state.is_playing = ytPlaying;
+        renderTransport();
+        invoke?.("toggle_play_pause");
+      }
+    }
+  }
+
+  function bindNpVideoBridge() {
+    if (!npVideoMessageBound) {
+      window.addEventListener("message", handleNpVideoMessage);
+      npVideoMessageBound = true;
+    }
+    const iframe = $("np-yt-iframe");
+    if (!iframe) return;
+    npVideoHandshakeDone = false;
+    const initiallyPlaying = Boolean(state?.is_playing);
+    npVideoLastYtState = initiallyPlaying ? 1 : 2;
+    npVideoExpectedYtState = initiallyPlaying ? 1 : null;
+    npVideoIgnoreYtUntil = initiallyPlaying ? performance.now() + 2000 : 0;
+    const kick = () => {
+      if ($("np-yt-iframe") !== iframe) return;
+      sendNpVideoListeningHandshake();
+    };
+    iframe.addEventListener("load", () => {
+      kick();
+      setTimeout(() => { if (!npVideoHandshakeDone) kick(); }, 400);
+      setTimeout(() => { if (!npVideoHandshakeDone) kick(); }, 1200);
+    });
+    setTimeout(() => { if (!npVideoHandshakeDone) kick(); }, 500);
+  }
+
+  function updateNpVideoOverlayState(playing) {
+    const overlay = $("np-video-overlay");
+    const btn = $("np-video-center-toggle");
+    if (!overlay || !btn) return;
+    const isPlay = Boolean(playing);
+    overlay.classList.toggle("is-paused", !isPlay);
+    btn.setAttribute("aria-label", isPlay ? "Pause video" : "Play video");
+    const iconSvg = btn.querySelector("svg");
+    if (iconSvg) {
+      iconSvg.innerHTML = isPlay
+        ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
+        : `<polygon points="8,5 20,12 8,19"/>`;
+    }
+    if (isPlay && overlay.classList.contains("is-visible") && !npVideoOverlayHideTimer) {
+      npVideoOverlayHideTimer = setTimeout(() => {
+        npVideoOverlayHideTimer = null;
+        overlay.classList.remove("is-visible");
+      }, 320);
+    }
+  }
+
+  function bindNpVideoOverlay() {
+    const overlay = $("np-video-overlay");
+    const slot = $("np-video-slot");
+    const fsBtn = $("np-video-fs-btn");
+    if (!overlay) return;
+    const hideNow = () => {
+      if (npVideoOverlayHideTimer) {
+        clearTimeout(npVideoOverlayHideTimer);
+        npVideoOverlayHideTimer = null;
+      }
+      overlay.classList.remove("is-visible");
+    };
+    const showBriefly = (ms = 850) => {
+      overlay.classList.add("is-visible");
+      if (npVideoOverlayHideTimer) clearTimeout(npVideoOverlayHideTimer);
+      npVideoOverlayHideTimer = setTimeout(() => {
+        npVideoOverlayHideTimer = null;
+        overlay.classList.remove("is-visible");
+      }, ms);
+    };
+    const toggleFullscreen = () => {
+      if (!slot) return;
+      if (document.fullscreenElement === slot) {
+        document.exitFullscreen?.().catch?.(() => {});
+      } else {
+        slot.requestFullscreen?.().catch?.(() => {});
+      }
+    };
+    overlay.addEventListener("pointermove", () => showBriefly(850));
+    overlay.addEventListener("pointerleave", hideNow);
+    overlay.addEventListener("mouseleave", hideNow);
+    overlay.addEventListener("click", (e) => {
+      if (e.target.closest("#np-video-fs-btn")) return;
+      toggleNpAwarePlayPause();
+      const nowPlaying = isNpVideoAudioActive() ? npVideoIframePlaying : Boolean(state?.is_playing);
+      if (nowPlaying) {
+        showBriefly(220);
+      } else {
+        hideNow();
+      }
+    });
+    overlay.addEventListener("dblclick", (e) => {
+      if (e.target.closest("#np-video-fs-btn")) return;
+      toggleFullscreen();
+    });
+    fsBtn?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleFullscreen();
+    });
+  }
+
+  function toggleNpAwarePlayPause() {
+    if (!currentTrack()) return;
+    if (isSpotifyMode()) {
+      spTogglePlay();
+      return;
+    }
+    if (isNpVideoAudioActive()) {
+      npVideoIframePlaying = !npVideoIframePlaying;
+      npVideoLastYtState = npVideoIframePlaying ? 1 : 2;
+      sendNpVideoCommand(npVideoIframePlaying ? "playVideo" : "pauseVideo");
+      renderTransport();
+      return;
+    }
+    if (activeTab === "nowplaying" && npMediaTab === "video" && $("np-yt-iframe")) {
+      const nextPlaying = !Boolean(state?.is_playing);
+      npVideoIgnoreSyncUntil = performance.now() + 1800;
+      npVideoLastPlaying = nextPlaying;
+      npVideoIframePlaying = nextPlaying;
+      npVideoLastYtState = nextPlaying ? 1 : 2;
+      if (state) state.is_playing = nextPlaying;
+      renderTransport();
+      sendNpVideoCommand(nextPlaying ? "playVideo" : "pauseVideo");
+    }
+    invoke?.("toggle_play_pause");
+  }
+
+  function syncNpVideoPlaybackState() {
+    if (activeTab !== "nowplaying" || npMediaTab !== "video" || !state) return;
+    if (!npVideoMuted) return; // Video Audio mode drives transport from iframe events
+    if (performance.now() < npVideoIgnoreSyncUntil) return;
+    const playing = Boolean(state.is_playing);
+    if (npVideoLastPlaying === playing) return;
+    npVideoLastPlaying = playing;
+    npVideoIframePlaying = playing;
+    npVideoLastYtState = playing ? 1 : 2;
+    sendNpVideoCommand(playing ? "playVideo" : "pauseVideo");
+  }
+
+  function buildNpInlineLyricsMarkup() {
+    const lines = state?.lyrics?.lines || [];
+    if (!lines.length) {
+      return `
+        <div class="np-inline-lyrics-empty">
+          <p>${esc(state?.lyrics?.status || "No lyrics loaded for this track yet.")}</p>
+          <button type="button" class="np-mini-btn np-chip-btn" id="np-inline-reload-lyrics">Reload Lyrics</button>
+        </div>
+      `;
+    }
+    return lines.map(([ts, text], i) => `
+      <div class="np-lyric-line" data-np-lyr-idx="${i}" data-ts="${ts}">${esc(text)}</div>
+    `).join("");
+  }
+
+  function bindNpInlineLyricsEvents(container) {
+    if (!container) return;
+    container.querySelector("#np-inline-reload-lyrics")?.addEventListener("click", () => {
+      invoke?.("reload_lyrics");
+    });
+    container.querySelectorAll(".np-lyric-line").forEach((el) => {
+      el.addEventListener("click", () => {
+        if (state?.lyrics?.is_synced) {
+          invoke?.("seek_to", { sec: Number(el.dataset.ts) });
+        }
+      });
+    });
+  }
+
+  function updateNpInlineLyrics(forceScroll = false) {
+    if (activeTab !== "nowplaying" || npMediaTab !== "lyrics" || !state?.lyrics?.lines?.length) return;
+    const listEl = $("np-inline-lyrics-list");
+    if (!listEl) return;
+    const effectivePos = getInterpolatedPosSec();
+    const lines = state.lyrics.lines;
+    let activeIdx = 0;
+    for (let i = 0; i < lines.length; i++) {
+      if (effectivePos >= lines[i][0]) activeIdx = i;
+    }
+    if (!forceScroll && activeIdx === npInlineLastLyricIdx) return;
+    npInlineLastLyricIdx = activeIdx;
+
+    const nodes = listEl.querySelectorAll(".np-lyric-line");
+    nodes.forEach((node, i) => {
+      node.classList.toggle("active", i === activeIdx);
+      node.classList.toggle("past", i < activeIdx);
+    });
+    const activeNode = nodes[activeIdx];
+    if (activeNode) {
+      const targetTop = Math.max(
+        0,
+        activeNode.offsetTop - listEl.clientHeight / 2 + activeNode.clientHeight / 2
+      );
+      listEl.scrollTo({ top: targetTop, behavior: forceScroll ? "auto" : "smooth" });
+    }
+  }
+
+  function renderNpCommentsBodyHtml(vid, cState) {
+    if (!vid) return `<p style="color:var(--text-muted);font-size:13px">Play a track to load YouTube comments.</p>`;
+    if (cState?.loading) return `<p style="color:var(--text-muted);font-size:13px">Loading top YouTube comments...</p>`;
+    if (cState?.needsReauth) {
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+          <p style="color:var(--text-muted);font-size:13px">${esc(cState.error)}</p>
+          <button class="btn-primary" id="np-reauth-comments" style="font-size:12.5px;padding:8px 14px">Reconnect Google Account</button>
+        </div>
+      `;
+    }
+    if (cState?.error) return `<p style="color:var(--text-muted);font-size:13px">${esc(cState.error)}</p>`;
+    if (cState?.items && cState.items.length) {
+      return `
+        <div class="comments-list">
+          ${cState.items.map((c) => `
+            <div class="comment-item">
+              <div class="comment-avatar">
+                ${c.author_avatar ? `<img src="${esc(c.author_avatar)}" alt="" loading="lazy" />` : esc((c.author || "Y").slice(0, 1).toUpperCase())}
+              </div>
+              <div class="comment-body">
+                <div class="comment-head">
+                  <span class="comment-author">${esc(c.author)}</span>
+                  <span class="comment-date">${esc(c.published_at)}</span>
+                  ${c.like_count ? `<span class="comment-likes">• 👍 ${c.like_count}</span>` : ""}
+                </div>
+                <div class="comment-text">${esc(c.text)}</div>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+    return `<p style="color:var(--text-muted);font-size:13px">No comments found for this track.</p>`;
+  }
+
   function renderNowPlaying() {
     const main = $("main-view");
     const spotifyMode = isSpotifyMode();
@@ -4192,8 +4673,11 @@
       return;
     }
 
-    // ISOLATED SPOTIFY NOW PLAYING — Zero YouTube comments or YouTube search calls
+    const disp = formatTrackDisplay(t);
+
+    // ISOLATED SPOTIFY NOW PLAYING — Zero YouTube comments or YouTube embeds
     if (spotifyMode) {
+      if (npMediaTab === "video") npMediaTab = "art";
       const len = spQueue.length;
       const upNext = [];
       for (let i = 1; i < Math.min(len, 24); i++) {
@@ -4202,51 +4686,96 @@
       }
       const isLiked = (state.spotify_liked_tracks || []).some((x) => (x.id && x.id === t.id) || (x.title === t.title && x.artist === t.artist));
       main.innerHTML = `
-        <div class="shelf-header">
-          <div>
-            <div class="shelf-kicker" style="color:#4ade80">SPOTIFY NOW PLAYING</div>
-            <h1 class="shelf-title">Now Playing</h1>
-          </div>
-          <button class="more-btn" id="btn-np-stage">Open Lyrics</button>
-        </div>
-        <div class="np-grid">
-          <div class="panel-box np-hero-card">
-            <div class="np-art-frame">
-              ${artHtml(t.thumbnail_url, t.title, false)}
-            </div>
-            <h2 class="np-track-title">${esc(t.title)}</h2>
-            <p class="np-track-sub">${esc(formatTrackSub(t))}</p>
-            <div class="np-actions-bar" role="group" aria-label="Spotify track actions">
-              <button class="np-mini-btn np-chip-btn ${isLiked ? "is-active" : ""}" id="np-sp-like" title="Like song in Spotify Library">
-                <span>${isLiked ? "♥ Liked" : "♡ Like"}</span>
-              </button>
-              <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
-                <span>More Info</span>
-              </button>
+        <div class="np-shell" data-np-platform="sp" data-np-vid="${esc(t.id || t.title)}" data-np-mode="${esc(npMediaTab)}">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker" style="color:#4ade80">SPOTIFY NOW PLAYING</div>
+              <h1 class="shelf-title">Now Playing</h1>
             </div>
           </div>
-          <div class="panel-box np-queue-card">
-            <div class="np-queue-header">
-              <h3>Up Next · ${esc(spQueueLabel || "Spotify Queue")}</h3>
-              <span class="sd-badge">${upNext.length} queued</span>
-            </div>
-            <div class="track-list np-queue-list">
-              ${upNext.length ? upNext.map(({ idx, t: item }) => `
-                <div class="track-row" data-sp-np-idx="${idx}">
-                  <div class="track-thumb">${artHtml(item.thumbnail_url, item.title, false)}</div>
-                  <div class="track-info">
-                    <div class="track-title">${esc(item.title)}</div>
-                    <div class="track-sub">${esc(item.artist)}</div>
-                  </div>
+          <div class="np-grid">
+            <div class="panel-box np-hero-card">
+              <div class="np-mode-bar">
+                <div class="np-mode-tabs" role="tablist" aria-label="Now Playing view">
+                  <button type="button" role="tab" aria-selected="${npMediaTab === "art"}" class="np-mode-tab ${npMediaTab === "art" ? "active" : ""}" data-np-tab="art">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                    <span>Album Art</span>
+                  </button>
+                  <button type="button" role="tab" aria-selected="${npMediaTab === "lyrics"}" class="np-mode-tab ${npMediaTab === "lyrics" ? "active" : ""}" data-np-tab="lyrics">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                    <span>Lyrics</span>
+                  </button>
                 </div>
-              `).join("") : `<p style="color:var(--text-muted);font-size:13px">End of Spotify playlist queue.</p>`}
+                ${npMediaTab === "lyrics" ? `
+                  <div class="np-mode-utils">
+                    <button type="button" class="np-util-btn" id="np-open-fullscreen-lyrics" title="Open Fullscreen Lyrics">Fullscreen</button>
+                  </div>
+                ` : ""}
+              </div>
+
+              <div class="np-media-viewport">
+                ${npMediaTab === "lyrics" ? `
+                  <div class="np-inline-lyrics" id="np-inline-lyrics-list">${buildNpInlineLyricsMarkup()}</div>
+                ` : `
+                  <div class="np-art-frame">
+                    ${artHtml(t.thumbnail_url, disp.title, false)}
+                  </div>
+                `}
+              </div>
+
+              <div class="np-hero-footer">
+                <div class="np-footer-meta">
+                  <h2 class="np-track-title">${esc(disp.title)}</h2>
+                  <p class="np-track-sub">${esc(formatTrackSub(t))}</p>
+                </div>
+                <div class="np-actions-bar" role="group" aria-label="Spotify track actions">
+                  <button class="np-mini-btn np-chip-btn ${isLiked ? "is-active" : ""}" id="np-sp-like" title="Like song in Spotify Library">
+                    <span>${isLiked ? "♥ Liked" : "♡ Like"}</span>
+                  </button>
+                  <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
+                    <span>More Info</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-box np-queue-card">
+              <div class="np-queue-header">
+                <h3>Up Next · ${esc(spQueueLabel || "Spotify Queue")}</h3>
+                <span class="np-queue-count">${upNext.length} queued</span>
+              </div>
+              <div class="track-list np-queue-list">
+                ${upNext.length ? upNext.map(({ idx, t: item }) => {
+                  const itemDisp = formatTrackDisplay(item);
+                  return `
+                  <div class="track-row" data-sp-np-idx="${idx}">
+                    <div class="track-thumb">${artHtml(item.thumbnail_url, itemDisp.title, false)}</div>
+                    <div class="track-info">
+                      <div class="track-title">${esc(itemDisp.title)}</div>
+                      <div class="track-sub">${esc(itemDisp.artist)}</div>
+                    </div>
+                  </div>
+                `;
+                }).join("") : `<p style="color:var(--text-muted);font-size:13px">End of Spotify playlist queue.</p>`}
+              </div>
             </div>
           </div>
         </div>
       `;
-      $("btn-np-stage")?.addEventListener("click", () => openLyricsStage());
+      main.querySelectorAll("[data-np-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          npMediaTab = btn.dataset.npTab;
+          npInlineLastLyricIdx = -1;
+          renderNowPlaying();
+        });
+      });
+      $("np-open-fullscreen-lyrics")?.addEventListener("click", () => openLyricsStage());
       $("np-sp-like")?.addEventListener("click", () => spToggleLike(spCurrentTrack()));
-      $("np-artist-info")?.addEventListener("click", () => openArtistInfo(t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || ""));
+      $("np-artist-info")?.addEventListener("click", () => openArtistInfo(disp.artist || t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || ""));
+      if (npMediaTab === "lyrics") {
+        bindNpInlineLyricsEvents($("np-inline-lyrics-list"));
+        updateNpInlineLyrics(true);
+      }
       main.querySelectorAll("[data-sp-np-idx]").forEach((row) => {
         row.addEventListener("click", () => {
           spIdx = Number(row.dataset.spNpIdx);
@@ -4258,6 +4787,7 @@
     }
 
     const vid = t?.video_id || "";
+    const hasEmbeddableVideo = isValidYouTubeVideoId(vid);
     if (vid && state.signed_in && !commentsCache[vid]) {
       ensureCommentsLoaded(vid);
     }
@@ -4268,145 +4798,329 @@
       const idx = (state.current_idx + i) % len;
       upNext.push({ idx, t: state.tracks[idx] });
     }
-    main.innerHTML = `
-      <div class="shelf-header">
-        <div>
-          <div class="shelf-kicker">CURRENTLY STREAMING</div>
-          <h1 class="shelf-title">Now Playing</h1>
-        </div>
-        <button class="more-btn" id="btn-np-stage">Open Lyrics</button>
-      </div>
-      <div class="np-grid">
-        <div class="panel-box np-hero-card">
-          <div class="np-art-frame">
-            ${t ? artHtml(t.thumbnail_url, t.title, false) : ""}
-          </div>
-          <h2 class="np-track-title">${esc(t?.title || "No Track Selected")}</h2>
-          <p class="np-track-sub">${esc(t ? formatTrackSub(t) : "")}</p>
-          ${t ? (() => {
-            const isLiked = !!(vid && state.liked_tracks && state.liked_tracks.some((x) => x.video_id === vid));
-            return `
-            <div class="np-actions-bar" role="group" aria-label="Track actions">
-              <div class="np-rate-group">
-                <button class="np-mini-btn ${isLiked ? "is-active" : ""}" id="np-like" title="Like track">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="${isLiked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M7 10v12"></path>
-                    <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"></path>
-                  </svg>
-                  <span>Like</span>
-                </button>
-                <span class="np-divider" aria-hidden="true"></span>
-                <button class="np-mini-btn" id="np-dislike" title="Dislike track">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M17 14V2"></path>
-                    <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"></path>
-                  </svg>
-                  <span>Dislike</span>
-                </button>
-              </div>
-              <button class="np-mini-btn np-chip-btn" id="np-add-pl" title="Save to or create a playlist">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M11 12H3"></path>
-                  <path d="M16 6H3"></path>
-                  <path d="M16 18H3"></path>
-                  <path d="M18 9v6"></path>
-                  <path d="M21 12h-6"></path>
-                </svg>
-                <span>Playlist</span>
-              </button>
-              <button class="np-mini-btn np-chip-btn" id="np-similar" title="Play similar mix">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"></path>
-                  <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"></path>
-                  <circle cx="12" cy="12" r="2"></circle>
-                  <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"></path>
-                  <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"></path>
-                </svg>
-                <span>Similar Mix</span>
-              </button>
-              <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <line x1="12" y1="16" x2="12" y2="12"></line>
-                  <line x1="12" y1="8" x2="12.01" y2="8"></line>
-                </svg>
-                <span>More Info</span>
-              </button>
-            </div>
-          `;
-          })() : ""}
-        </div>
-        <div class="panel-box np-queue-card">
-          <div class="np-queue-header">
-            <h3>Up Next</h3>
-            <span class="sd-badge">${upNext.length} queued</span>
-          </div>
-          <div class="track-list np-queue-list">
-            ${upNext.length ? upNext.map(({ idx, t: item }) => `
-              <div class="track-row" data-idx="${idx}">
-                <div class="track-thumb">${artHtml(item.thumbnail_url, item.title, false)}</div>
-                <div class="track-info">
-                  <div class="track-title">${esc(item.title)}</div>
-                  <div class="track-sub">${esc(cleanArtist(item.artist))}</div>
-                </div>
-              </div>
-            `).join("") : `<p style="color:var(--text-muted);font-size:13px">Queue is empty.</p>`}
-          </div>
-        </div>
-      </div>
+    const isLiked = !!(vid && state.liked_tracks && state.liked_tracks.some((x) => x.video_id === vid));
 
-      <div class="panel-box" style="margin-top:20px">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:12px;flex-wrap:wrap">
+    // Preserve mounted YouTube iframe without reloading when comments arrive or likes/state update for the same track & tab
+    const existingShell = main.querySelector(".np-shell");
+    const canPatchInPlace =
+      existingShell &&
+      existingShell.dataset.npPlatform === "yt" &&
+      existingShell.dataset.npVid === vid &&
+      existingShell.dataset.npMode === npMediaTab;
+
+    if (canPatchInPlace) {
+      const likeBtn = $("np-like");
+      if (likeBtn) {
+        likeBtn.classList.toggle("is-active", isLiked);
+        const svg = likeBtn.querySelector("svg");
+        if (svg) svg.setAttribute("fill", isLiked ? "currentColor" : "none");
+      }
+      const commentsNote = $("np-comments-note");
+      if (commentsNote) {
+        commentsNote.textContent = cState?.sourceNote ? `• ${cState.sourceNote}` : "";
+      }
+      const commentsBody = $("np-comments-body");
+      if (commentsBody) {
+        const nextCommentsHtml = renderNpCommentsBodyHtml(vid, cState);
+        if (commentsBody.dataset.sig !== `${cState?.loading ? 1 : 0}:${cState?.items?.length || 0}:${cState?.error || ""}`) {
+          commentsBody.dataset.sig = `${cState?.loading ? 1 : 0}:${cState?.items?.length || 0}:${cState?.error || ""}`;
+          commentsBody.innerHTML = nextCommentsHtml;
+          $("np-reauth-comments")?.addEventListener("click", () => {
+            commentsCache = {};
+            invoke("start_google_signin");
+          });
+        }
+      }
+      if (npMediaTab === "lyrics") {
+        const lyrBox = $("np-inline-lyrics-list");
+        const lyrSig = `${state?.lyrics?.lines?.length || 0}:${state?.lyrics?.status || ""}`;
+        if (lyrBox && lyrBox.dataset.lyrSig !== lyrSig) {
+          lyrBox.dataset.lyrSig = lyrSig;
+          lyrBox.innerHTML = buildNpInlineLyricsMarkup();
+          bindNpInlineLyricsEvents(lyrBox);
+          npInlineLastLyricIdx = -1;
+        }
+        updateNpInlineLyrics(false);
+      }
+      if (npMediaTab === "video") {
+        syncNpVideoPlaybackState();
+      }
+      return;
+    }
+
+    const startSec = Math.max(0, Math.floor(Number(state.position_sec) || 0));
+    const originParam = /^https?:$/i.test(window.location.protocol)
+      ? `&origin=${encodeURIComponent(window.location.origin)}`
+      : "";
+    const embedSrc = hasEmbeddableVideo
+      ? `https://www.youtube.com/embed/${encodeURIComponent(vid)}?autoplay=${state.is_playing ? 1 : 0}&mute=${npVideoMuted ? 1 : 0}&start=${startSec}&controls=0&rel=0&modestbranding=1&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&enablejsapi=1&widgetid=1${originParam}`
+      : "";
+    npVideoLastPlaying = Boolean(state.is_playing);
+    npVideoIframePlaying = Boolean(state.is_playing);
+    npVideoIframePos = startSec;
+    npInlineLastLyricIdx = -1;
+
+    main.innerHTML = `
+      <div class="np-shell" data-np-platform="yt" data-np-vid="${esc(vid)}" data-np-mode="${esc(npMediaTab)}">
+        <div class="shelf-header">
           <div>
-            <div class="shelf-kicker">YOUTUBE COMMUNITY</div>
-            <h3 style="margin-top:2px">Comments ${cState?.sourceNote ? `<span style="font-size:12px;font-weight:500;color:var(--text-muted);margin-left:8px">• ${esc(cState.sourceNote)}</span>` : ""}</h3>
+            <div class="shelf-kicker">CURRENTLY STREAMING</div>
+            <h1 class="shelf-title">Now Playing</h1>
           </div>
-          ${vid ? `<button class="btn-secondary" id="np-reload-comments" style="font-size:12px;padding:6px 12px">Refresh Comments</button>` : ""}
         </div>
-        ${!vid ? `<p style="color:var(--text-muted);font-size:13px">Play a track to load YouTube comments.</p>`
-          : cState?.loading ? `<p style="color:var(--text-muted);font-size:13px">Loading top YouTube comments...</p>`
-          : cState?.needsReauth ? `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
-              <p style="color:var(--text-muted);font-size:13px">${esc(cState.error)}</p>
-              <button class="btn-primary" id="np-reauth-comments" style="font-size:12.5px;padding:8px 14px">Reconnect Google Account</button>
+        <div class="np-grid">
+          <div class="panel-box np-hero-card">
+            <div class="np-mode-bar">
+              <div class="np-mode-tabs" role="tablist" aria-label="Now Playing view">
+                <button type="button" role="tab" aria-selected="${npMediaTab === "art"}" class="np-mode-tab ${npMediaTab === "art" ? "active" : ""}" data-np-tab="art">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                  <span>Album Art</span>
+                </button>
+                <button type="button" role="tab" aria-selected="${npMediaTab === "video"}" class="np-mode-tab ${npMediaTab === "video" ? "active" : ""}" data-np-tab="video">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+                  <span>Video</span>
+                </button>
+                <button type="button" role="tab" aria-selected="${npMediaTab === "lyrics"}" class="np-mode-tab ${npMediaTab === "lyrics" ? "active" : ""}" data-np-tab="lyrics">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                  <span>Lyrics</span>
+                </button>
+              </div>
+              <div class="np-mode-utils">
+                ${npMediaTab === "video" && hasEmbeddableVideo ? `
+                  <button type="button" class="np-util-btn ${!npVideoMuted ? "is-active" : ""}" id="np-video-audio-toggle" title="Toggle between FREQ native audio and YouTube video audio">
+                    ${npVideoMuted ? "Video Muted" : "Video Audio"}
+                  </button>
+                  <button type="button" class="np-util-btn" id="np-video-sync" title="Sync video timestamp to current track position">Sync</button>
+                ` : ""}
+                ${npMediaTab === "lyrics" ? `
+                  <button type="button" class="np-util-btn" id="np-open-fullscreen-lyrics" title="Open Fullscreen Lyrics">Fullscreen</button>
+                ` : ""}
+              </div>
             </div>
-          `
-          : cState?.error ? `<p style="color:var(--text-muted);font-size:13px">${esc(cState.error)}</p>`
-          : (cState?.items && cState.items.length) ? `
-            <div class="comments-list">
-              ${cState.items.map((c) => `
-                <div class="comment-item">
-                  <div class="comment-avatar">
-                    ${c.author_avatar ? `<img src="${esc(c.author_avatar)}" alt="" loading="lazy" />` : esc((c.author || "Y").slice(0, 1).toUpperCase())}
-                  </div>
-                  <div class="comment-body">
-                    <div class="comment-head">
-                      <span class="comment-author">${esc(c.author)}</span>
-                      <span class="comment-date">${esc(c.published_at)}</span>
-                      ${c.like_count ? `<span class="comment-likes">• 👍 ${c.like_count}</span>` : ""}
+
+            <div class="np-media-viewport ${npMediaTab === "video" ? "is-video" : npMediaTab === "lyrics" ? "is-lyrics" : "is-art"}">
+              ${npMediaTab === "video" ? `
+                <div class="np-video-frame" id="np-video-slot">
+                  ${hasEmbeddableVideo ? `
+                    <iframe
+                      id="np-yt-iframe"
+                      class="np-yt-iframe"
+                      src="${esc(embedSrc)}"
+                      title="${esc(disp.title)}"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      referrerpolicy="strict-origin-when-cross-origin"
+                      allowfullscreen
+                    ></iframe>
+                    <div class="np-video-overlay ${state.is_playing ? "" : "is-paused"}" id="np-video-overlay" aria-label="Video playback controls">
+                      <button type="button" class="np-video-center-btn" id="np-video-center-toggle" aria-label="${state.is_playing ? "Pause video" : "Play video"}">
+                        <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
+                          ${state.is_playing
+                            ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
+                            : `<polygon points="8,5 20,12 8,19"/>`}
+                        </svg>
+                      </button>
+                      <button type="button" class="np-video-fs-btn" id="np-video-fs-btn" title="Fullscreen video" aria-label="Toggle fullscreen">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="15 3 21 3 21 9"></polyline>
+                          <polyline points="9 21 3 21 3 15"></polyline>
+                          <line x1="21" y1="3" x2="14" y2="10"></line>
+                          <line x1="3" y1="21" x2="10" y2="14"></line>
+                        </svg>
+                      </button>
                     </div>
-                    <div class="comment-text">${esc(c.text)}</div>
+                  ` : `
+                    <div class="np-video-unavailable">
+                      <p>No YouTube video stream is linked to this track.</p>
+                      <button type="button" class="np-mini-btn np-chip-btn" id="np-video-back-art">Show Album Art</button>
+                    </div>
+                  `}
+                </div>
+              ` : npMediaTab === "lyrics" ? `
+                <div class="np-inline-lyrics" id="np-inline-lyrics-list" data-lyr-sig="${esc(`${state?.lyrics?.lines?.length || 0}:${state?.lyrics?.status || ""}`)}">
+                  ${buildNpInlineLyricsMarkup()}
+                </div>
+              ` : `
+                <div class="np-art-frame">
+                  ${t ? artHtml(t.thumbnail_url, disp.title, false) : ""}
+                </div>
+              `}
+            </div>
+
+            <div class="np-hero-footer">
+              <div class="np-footer-meta">
+                <h2 class="np-track-title">${esc(disp.title || "No Track Selected")}</h2>
+                <p class="np-track-sub">${esc(t ? formatTrackSub(t) : "")}</p>
+              </div>
+              ${t ? `
+                <div class="np-actions-bar" role="group" aria-label="Track actions">
+                  <div class="np-rate-group">
+                    <button class="np-mini-btn ${isLiked ? "is-active" : ""}" id="np-like" title="Like track">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="${isLiked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M7 10v12"></path>
+                        <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"></path>
+                      </svg>
+                      <span>Like</span>
+                    </button>
+                    <span class="np-divider" aria-hidden="true"></span>
+                    <button class="np-mini-btn" id="np-dislike" title="Dislike track">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M17 14V2"></path>
+                        <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"></path>
+                      </svg>
+                      <span>Dislike</span>
+                    </button>
+                  </div>
+                  <button class="np-mini-btn np-chip-btn" id="np-add-pl" title="Save to or create a playlist">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M11 12H3"></path>
+                      <path d="M16 6H3"></path>
+                      <path d="M16 18H3"></path>
+                      <path d="M18 9v6"></path>
+                      <path d="M21 12h-6"></path>
+                    </svg>
+                    <span>Playlist</span>
+                  </button>
+                  <button class="np-mini-btn np-chip-btn" id="np-similar" title="Play similar mix">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"></path>
+                      <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"></path>
+                      <circle cx="12" cy="12" r="2"></circle>
+                      <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"></path>
+                      <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"></path>
+                    </svg>
+                    <span>Similar Mix</span>
+                  </button>
+                  <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <line x1="12" y1="16" x2="12" y2="12"></line>
+                      <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                    </svg>
+                    <span>More Info</span>
+                  </button>
+                </div>
+              ` : ""}
+            </div>
+          </div>
+
+          <div class="panel-box np-queue-card">
+            <div class="np-queue-header">
+              <h3>Up Next</h3>
+              <span class="np-queue-count">${upNext.length} queued</span>
+            </div>
+            <div class="track-list np-queue-list">
+              ${upNext.length ? upNext.map(({ idx, t: item }) => {
+                const itemDisp = formatTrackDisplay(item);
+                return `
+                <div class="track-row" data-idx="${idx}">
+                  <div class="track-thumb">${artHtml(item.thumbnail_url, itemDisp.title, false)}</div>
+                  <div class="track-info">
+                    <div class="track-title">${esc(itemDisp.title)}</div>
+                    <div class="track-sub">${esc(itemDisp.artist)}</div>
                   </div>
                 </div>
-              `).join("")}
+              `;
+              }).join("") : `<p style="color:var(--text-muted);font-size:13px">Queue is empty.</p>`}
             </div>
-          ` : `<p style="color:var(--text-muted);font-size:13px">No comments found for this track.</p>`}
+          </div>
+        </div>
+
+        <div class="panel-box" style="margin-top:20px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:12px;flex-wrap:wrap">
+            <div>
+              <div class="shelf-kicker">YOUTUBE COMMUNITY</div>
+              <h3 style="margin-top:2px">Comments <span id="np-comments-note" style="font-size:12px;font-weight:500;color:var(--text-muted);margin-left:8px">${cState?.sourceNote ? `• ${esc(cState.sourceNote)}` : ""}</span></h3>
+            </div>
+            ${vid ? `<button class="btn-secondary" id="np-reload-comments" style="font-size:12px;padding:6px 12px">Refresh Comments</button>` : ""}
+          </div>
+          <div id="np-comments-body" data-sig="${esc(`${cState?.loading ? 1 : 0}:${cState?.items?.length || 0}:${cState?.error || ""}`)}">
+            ${renderNpCommentsBodyHtml(vid, cState)}
+          </div>
+        </div>
       </div>
     `;
-    $("btn-np-stage")?.addEventListener("click", () => openLyricsStage());
+
+    main.querySelectorAll("[data-np-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextTab = btn.dataset.npTab;
+        if (nextTab === npMediaTab) return;
+        if (npMediaTab === "video" && !npVideoMuted) {
+          npVideoMuted = true;
+        }
+        npMediaTab = nextTab;
+        npInlineLastLyricIdx = -1;
+        renderNowPlaying();
+        renderTransport();
+      });
+    });
+    if (npMediaTab === "video" && hasEmbeddableVideo) {
+      bindNpVideoBridge();
+      bindNpVideoOverlay();
+    }
+    $("np-open-fullscreen-lyrics")?.addEventListener("click", () => openLyricsStage());
+    $("np-video-back-art")?.addEventListener("click", () => {
+      npVideoMuted = true;
+      npMediaTab = "art";
+      renderNowPlaying();
+      renderTransport();
+    });
+    $("np-video-audio-toggle")?.addEventListener("click", () => {
+      npVideoMuted = !npVideoMuted;
+      const btn = $("np-video-audio-toggle");
+      if (btn) {
+        btn.classList.toggle("is-active", !npVideoMuted);
+        btn.textContent = npVideoMuted ? "Video Muted" : "Video Audio";
+      }
+      if (!npVideoMuted) {
+        // Unmute YouTube video and pause native FREQ audio to avoid echo; transport mirrors iframe
+        npVideoIgnoreSyncUntil = performance.now() + 1800;
+        npVideoLastPlaying = false;
+        if (state?.is_playing) {
+          state.is_playing = false;
+          invoke?.("toggle_play_pause");
+        }
+        npVideoIframePlaying = true;
+        npVideoLastYtState = 1;
+        sendNpVideoCommand("unMute");
+        sendNpVideoCommand("playVideo");
+        renderTransport();
+      } else {
+        // Mute YouTube video and resume native FREQ audio
+        npVideoIgnoreSyncUntil = performance.now() + 1800;
+        npVideoLastPlaying = true;
+        npVideoIframePlaying = true;
+        npVideoLastYtState = 1;
+        sendNpVideoCommand("mute");
+        if (state && !state.is_playing) {
+          state.is_playing = true;
+          invoke?.("toggle_play_pause");
+        }
+        renderTransport();
+      }
+    });
+    $("np-video-sync")?.addEventListener("click", () => {
+      const targetSec = Math.max(0, Math.floor(getInterpolatedPosSec()));
+      sendNpVideoCommand("seekTo", [targetSec, true]);
+      sendNpVideoCommand(state?.is_playing ? "playVideo" : "pauseVideo");
+      showToast(`Video synced to ${fmtTime(targetSec)}.`, false);
+    });
+    if (npMediaTab === "lyrics") {
+      bindNpInlineLyricsEvents($("np-inline-lyrics-list"));
+      updateNpInlineLyrics(true);
+    }
+
     $("np-like")?.addEventListener("click", () => invoke("rate_current_track", { rating: "like" }));
     $("np-dislike")?.addEventListener("click", () => invoke("rate_current_track", { rating: "dislike" }));
     $("np-add-pl")?.addEventListener("click", () => openPlaylistModal());
     $("np-similar")?.addEventListener("click", () => {
       if (t) {
-        const { artist } = resolveTrackArtist(t.artist, t.title);
-        const queryArtist = artist || t.title;
+        const queryArtist = disp.artist || t.title;
         invoke("search_and_play", { query: `${queryArtist} similar bands official audio`, label: `Similar to ${queryArtist}` });
       }
     });
     $("np-artist-info")?.addEventListener("click", () => {
       if (t) {
-        openArtistInfo(t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || "");
+        openArtistInfo(disp.artist || t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || "");
       }
     });
     $("np-reauth-comments")?.addEventListener("click", () => {
@@ -5222,6 +5936,17 @@
               </div>
             ` : ""}
 
+            <div class="settings-launcher-theme-row">
+              <label class="settings-launcher-theme-label" for="settings-apply-theme-launcher">
+                <input type="checkbox" id="settings-apply-theme-launcher" ${state.apply_theme_to_launcher !== false ? "checked" : ""} />
+                <span>
+                  <strong>Apply active theme to Launcher Hub</strong>
+                  <small>Styles both the Platform Launcher and the main app with ${esc(activeThemeObj.label)} (uncheck to keep the classic dark launcher).</small>
+                </span>
+              </label>
+              <button type="button" class="btn-secondary" id="settings-preview-launcher-theme" style="height:32px;font-size:12px;white-space:nowrap">Preview Launcher</button>
+            </div>
+
             <div class="settings-sublabel" id="settings-weather-section" style="margin-top:16px">
               <span>Regional Weather (Live Themes)</span>
               <span class="settings-subnote">Privacy-first · Off by default · No IP or exact location lookup</span>
@@ -5510,6 +6235,21 @@
       invoke("update_settings", { patch: { theme_mode: "Ambient" } });
     });
 
+    $("settings-apply-theme-launcher")?.addEventListener("change", (e) => {
+      const enabled = !!e.target.checked;
+      invoke("update_settings", { patch: { apply_theme_to_launcher: enabled } });
+      showToast(
+        enabled
+          ? `Launcher Hub now uses ${activeThemeObj.label}.`
+          : "Launcher Hub set to classic dark mode.",
+        false
+      );
+    });
+
+    $("settings-preview-launcher-theme")?.addEventListener("click", () => {
+      openLauncher();
+    });
+
     // Wire Privacy-First Regional Weather selector
     $("settings-weather-region")?.addEventListener("change", (e) => {
       const sel = e.target;
@@ -5685,14 +6425,15 @@
     } else {
       bg.style.backgroundImage = `url("${t.thumbnail_url}")`;
     }
-    $("stage-art").innerHTML = artHtml(t.thumbnail_url, t.title, false);
-    $("stage-title").textContent = t.title;
+    const stageDisp = formatTrackDisplay(t);
+    $("stage-art").innerHTML = artHtml(t.thumbnail_url, stageDisp.title, false);
+    $("stage-title").textContent = stageDisp.title;
     $("stage-sub").textContent = formatTrackSub(t);
     const stageMoreBtn = $("stage-more-info");
     if (stageMoreBtn) {
       stageMoreBtn.textContent = "More Info";
       stageMoreBtn.onclick = () => openArtistInfo(
-        t.artist || t.title,
+        stageDisp.artist || t.artist || t.title,
         { tab: activeTab === "artist-info" ? artistInfoReturn.tab : activeTab, reopenStage: true },
         t.title || ""
       );
@@ -5727,12 +6468,14 @@
     const nextIdx = len > 0 ? (activeIdx + 1) % len : 0;
     const pt = len > 1 ? queueSrc[prevIdx] : null;
     const nt = len > 1 ? queueSrc[nextIdx] : null;
+    const ptDisp = pt ? formatTrackDisplay(pt) : null;
+    const ntDisp = nt ? formatTrackDisplay(nt) : null;
 
     $("stage-prev-card").innerHTML = pt ? `
-      <div class="qp-art" style="width:38px;height:38px">${artHtml(pt.thumbnail_url, pt.title, false)}</div>
+      <div class="qp-art" style="width:38px;height:38px">${artHtml(pt.thumbnail_url, ptDisp.title, false)}</div>
       <div style="min-width:0">
         <div style="font-size:9px;color:var(--text-muted)">PREVIOUS</div>
-        <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(pt.title)}</div>
+        <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ptDisp.title)}</div>
       </div>
     ` : "";
     $("stage-prev-card").onclick = () => isSpotifyMode() ? spPrev() : invoke("prev_track");
@@ -5740,9 +6483,9 @@
     $("stage-next-card").innerHTML = nt ? `
       <div style="min-width:0;text-align:right">
         <div style="font-size:9px;color:var(--text-muted)">NEXT</div>
-        <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(nt.title)}</div>
+        <div style="font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ntDisp.title)}</div>
       </div>
-      <div class="qp-art" style="width:38px;height:38px">${artHtml(nt.thumbnail_url, nt.title, false)}</div>
+      <div class="qp-art" style="width:38px;height:38px">${artHtml(nt.thumbnail_url, ntDisp.title, false)}</div>
     ` : "";
     $("stage-next-card").onclick = () => isSpotifyMode() ? spNext() : invoke("next_track");
 
@@ -7163,7 +7906,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.62")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.63")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -7315,7 +8058,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.62",
+            version: state.version || "0.4.63",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -7348,7 +8091,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.62"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.63"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -7693,9 +8436,7 @@
       else invoke("prev_track");
     };
     $("btn-play").onclick = () => {
-      if (!currentTrack()) return;
-      if (isSpotifyMode()) spTogglePlay();
-      else invoke("toggle_play_pause");
+      toggleNpAwarePlayPause();
     };
     $("btn-next").onclick = () => {
       if (!currentTrack()) return;
@@ -7781,7 +8522,16 @@
         spSeek(ratio * Math.max(1, spDur || t.duration_sec));
         return;
       }
-      invoke("seek_to", { sec: ratio * Math.max(1, t.duration_sec) });
+      const targetSec = ratio * Math.max(1, t.duration_sec);
+      if (activeTab === "nowplaying" && npMediaTab === "video" && $("np-yt-iframe")) {
+        sendNpVideoCommand("seekTo", [targetSec, true]);
+        if (isNpVideoAudioActive()) {
+          npVideoIframePos = targetSec;
+          renderTransport();
+          return;
+        }
+      }
+      invoke("seek_to", { sec: targetSec });
     };
 
     // Lyrics controls
@@ -8144,7 +8894,7 @@
         return;
       }
 
-      if (e.code === "Space") { e.preventDefault(); if (currentTrack()) { if (isSpotifyMode()) spTogglePlay(); else invoke?.("dispatch_media_key", { action: "play_pause" }); } }
+      if (e.code === "Space") { e.preventDefault(); toggleNpAwarePlayPause(); }
       else if (k === "m" && !ctrl && !e.altKey) { e.preventDefault(); invoke?.("dispatch_media_key", { action: "mute" }); }
       else if (e.key === "/") { e.preventDefault(); $("search-input")?.focus(); }
       else if (e.key === "Escape") {
@@ -8198,13 +8948,23 @@
       });
       await listen("playback-tick", (ev) => {
         if (!state) return;
-        state.is_playing = ev.payload.playing;
+        const now = performance.now();
+        const tickPlaying = typeof ev.payload?.playing === "boolean"
+          ? ev.payload.playing
+          : typeof ev.payload?.is_playing === "boolean"
+            ? ev.payload.is_playing
+            : state.is_playing;
+        if (now >= npVideoIgnoreSyncUntil) {
+          state.is_playing = tickPlaying;
+        }
         state.position_sec = ev.payload.position_sec;
-        lastTickPerfMs = performance.now();
+        lastTickPerfMs = now;
         const t = currentTrack();
         if (t && ev.payload.duration_sec > 1) t.duration_sec = Math.round(ev.payload.duration_sec);
         renderTransport();
         if (stageOpen) updateActiveLyric(false);
+        if (activeTab === "nowplaying" && npMediaTab === "lyrics") updateNpInlineLyrics(false);
+        if (activeTab === "nowplaying" && npMediaTab === "video") syncNpVideoPlaybackState();
       });
       await listen("toast", (ev) => showToast(ev.payload.message, ev.payload.is_error));
       await listen("update-progress", (ev) => {

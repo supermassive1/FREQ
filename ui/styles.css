@@ -2125,6 +2125,109 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   margin: 0;
 }
 
+/* Active Theme Sync for Platform Launcher Hub (when "Apply active theme to Launcher Hub" is enabled) */
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-screen {
+  background: var(--bg, #090a0d);
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-bg {
+  background:
+    radial-gradient(ellipse 68% 46% at 50% -4%, var(--accent-soft, rgba(229, 57, 69, 0.17)), transparent 64%),
+    radial-gradient(ellipse 52% 40% at 50% 108%, var(--surface, rgba(238, 237, 232, 0.05)), transparent 65%);
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner {
+  background: var(--bg-card, rgba(18, 19, 23, 0.86));
+  border-color: var(--border, rgba(255, 255, 255, 0.08));
+  color: var(--text, #eeede8);
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-kicker {
+  color: var(--accent, #e53945);
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .brand-dot.lg {
+  border-color: var(--accent, #e53945);
+  box-shadow: 0 8px 24px var(--accent-soft, rgba(229, 57, 69, 0.24));
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-title {
+  color: var(--text, #eeede8);
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-ver,
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-sub {
+  color: var(--text-muted, #9ba2b0);
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .platform-card {
+  background: var(--bg-elevated, rgba(255, 255, 255, 0.04));
+  border-color: var(--border, rgba(255, 255, 255, 0.08));
+  color: var(--text, #eeede8);
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .platform-card.active-platform:hover {
+  background: var(--bg-hover, rgba(255, 255, 255, 0.08));
+  border-color: var(--accent, rgba(255, 255, 255, 0.22));
+}
+
+/* Light & Apple Music bright Launcher Hub polish */
+body[data-theme="Light"]:not(.launcher-theme-default) .launcher-inner,
+body[data-theme="AppleMusic"]:not(.launcher-theme-default) .launcher-inner {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 24px 68px rgba(15, 23, 42, 0.14);
+}
+body[data-theme="Light"]:not(.launcher-theme-default) .brand-dot.lg,
+body[data-theme="AppleMusic"]:not(.launcher-theme-default) .brand-dot.lg {
+  background: #ffffff;
+  color: var(--accent, #fa243c);
+}
+body[data-theme="Light"]:not(.launcher-theme-default) .platform-card,
+body[data-theme="AppleMusic"]:not(.launcher-theme-default) .platform-card {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.10);
+  color: #14171f;
+}
+body[data-theme="Light"]:not(.launcher-theme-default) .launcher-update-bar,
+body[data-theme="AppleMusic"]:not(.launcher-theme-default) .launcher-update-bar {
+  background: rgba(15, 23, 42, 0.045);
+  border-color: rgba(15, 23, 42, 0.11);
+  color: #1e293b;
+  box-shadow: none;
+}
+
+/* Settings: Apply active theme to Launcher Hub toggle row */
+.settings-launcher-theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.10));
+}
+.settings-launcher-theme-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  min-width: 0;
+}
+.settings-launcher-theme-label input[type="checkbox"] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+.settings-launcher-theme-label span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-launcher-theme-label strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.settings-launcher-theme-label small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
 /* Inline Launcher Hub Update Status & Check Bar (Centered & Compact) */
 .launcher-update-bar {
   display: flex;
@@ -2611,14 +2714,19 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   word-break: break-word;
 }
 
-/* ================= NOW PLAYING SYMMETRIC LAYOUT ================= */
+/* Hide bottom-right transport Lyrics button while on Now Playing (Lyrics lives in the media tabs) */
+body.np-tab-active:not(.stage-open) #btn-lyrics-stage {
+  display: none;
+}
+
+/* ================= NOW PLAYING ASYMMETRIC STAGE LAYOUT ================= */
 .np-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: minmax(0, 1.75fr) minmax(270px, 340px);
+  gap: 18px;
   align-items: stretch;
 }
-@media (max-width: 920px) {
+@media (max-width: 980px) {
   .np-grid {
     grid-template-columns: 1fr;
   }
@@ -2626,42 +2734,295 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
 .np-hero-card {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 28px 24px;
-  min-height: 430px;
+  align-items: stretch;
+  justify-content: space-between;
+  text-align: left;
+  padding: 18px 22px 20px;
+  min-height: 510px;
+  gap: 14px;
 }
-.np-art-frame {
-  width: clamp(170px, 20vw, 224px);
-  height: clamp(170px, 20vw, 224px);
-  border-radius: 14px;
-  overflow: hidden;
-  margin-bottom: 18px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+.np-mode-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
   flex-shrink: 0;
 }
+.np-mode-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.np-mode-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.np-mode-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+.np-mode-tab.active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22);
+}
+.np-mode-utils {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.np-util-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.np-util-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+.np-util-btn.is-active {
+  color: #ffffff;
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(125, 211, 252, 0.45);
+}
+.np-media-viewport {
+  flex: 1;
+  min-height: 310px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+.np-art-frame {
+  width: clamp(200px, 22vw, 272px);
+  height: clamp(200px, 22vw, 272px);
+  border-radius: 14px;
+  overflow: hidden;
+  margin: 0;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
+  flex-shrink: 0;
+}
+.np-video-frame {
+  position: relative;
+  width: 100%;
+  max-width: 720px;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #06080d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.46);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.np-video-frame:fullscreen {
+  max-width: none;
+  width: 100vw;
+  height: 100vh;
+  aspect-ratio: auto;
+  border-radius: 0;
+  border: 0;
+}
+.np-yt-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+.np-video-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at center, rgba(6, 10, 18, 0.24) 0%, rgba(6, 10, 18, 0.04) 55%, transparent 100%);
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  cursor: pointer;
+  user-select: none;
+}
+.np-video-overlay.is-visible,
+.np-video-overlay.is-paused {
+  opacity: 1;
+}
+.np-video-overlay:not(.is-visible):not(.is-paused) {
+  cursor: default;
+}
+.np-video-center-btn {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(8, 12, 20, 0.62);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  transform: scale(0.94);
+  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+.np-video-overlay.is-visible .np-video-center-btn,
+.np-video-overlay.is-paused .np-video-center-btn {
+  transform: scale(1);
+}
+.np-video-center-btn:hover {
+  background: rgba(14, 22, 36, 0.8);
+  border-color: rgba(255, 255, 255, 0.34);
+  transform: scale(1.06);
+}
+.np-video-fs-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(8, 12, 20, 0.6);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+.np-video-fs-btn:hover {
+  background: rgba(16, 26, 42, 0.84);
+  border-color: rgba(255, 255, 255, 0.3);
+  transform: scale(1.05);
+}
+.np-video-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.np-inline-lyrics {
+  width: 100%;
+  height: 340px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 28px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  text-align: center;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 10%, #000 86%, transparent 100%);
+}
+.np-lyric-line {
+  font-size: 18px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.56);
+  max-width: 580px;
+  cursor: pointer;
+  transition: color 0.18s ease, transform 0.18s ease, opacity 0.18s ease;
+}
+.np-lyric-line:hover {
+  color: rgba(255, 255, 255, 0.92);
+}
+.np-lyric-line.past {
+  color: rgba(255, 255, 255, 0.34);
+}
+.np-lyric-line.active {
+  color: #ffffff;
+  font-weight: 700;
+  transform: scale(1.03);
+}
+.np-inline-lyrics-empty {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.np-hero-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  width: 100%;
+  flex-shrink: 0;
+}
+.np-footer-meta {
+  min-width: 0;
+  flex: 1 1 220px;
+}
 .np-track-title {
-  font-size: 21px;
+  font-size: 19px;
   line-height: 1.25;
-  margin-bottom: 4px;
+  margin: 0 0 3px;
   max-width: 100%;
   word-break: break-word;
 }
 .np-track-sub {
   color: var(--text-muted);
-  font-size: 13.5px;
+  font-size: 13px;
+  margin: 0;
   max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .np-actions-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  max-width: 390px;
-  margin-top: 20px;
+  justify-content: flex-end;
+  gap: 7px;
+  flex-shrink: 0;
+  margin-top: 0;
 }
 .np-rate-group {
   display: inline-flex;
@@ -2682,8 +3043,8 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 12px;
+  height: 30px;
+  padding: 0 11px;
   border-radius: 999px;
   background: transparent;
   border: 1px solid transparent;
@@ -2714,13 +3075,45 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   color: var(--accent, #ff4f6d);
 }
 .np-chip-btn {
-  height: 36px;
-  padding: 0 13px;
+  height: 34px;
+  padding: 0 12px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 .np-chip-btn:hover {
   border-color: rgba(255, 255, 255, 0.2);
+}
+body[data-theme="Light"] .np-mode-tabs,
+body[data-theme="AppleMusic"] .np-mode-tabs {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+body[data-theme="Light"] .np-mode-tab.active,
+body[data-theme="AppleMusic"] .np-mode-tab.active {
+  color: #0f172a;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+body[data-theme="Light"] .np-util-btn,
+body[data-theme="AppleMusic"] .np-util-btn {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+body[data-theme="Light"] .np-hero-footer,
+body[data-theme="AppleMusic"] .np-hero-footer {
+  border-top-color: rgba(15, 23, 42, 0.1);
+}
+body[data-theme="Light"] .np-lyric-line,
+body[data-theme="AppleMusic"] .np-lyric-line {
+  color: rgba(15, 23, 42, 0.5);
+}
+body[data-theme="Light"] .np-lyric-line.past,
+body[data-theme="AppleMusic"] .np-lyric-line.past {
+  color: rgba(15, 23, 42, 0.3);
+}
+body[data-theme="Light"] .np-lyric-line.active,
+body[data-theme="AppleMusic"] .np-lyric-line.active {
+  color: #0f172a;
 }
 body[data-theme="Light"] .np-rate-group,
 body[data-theme="Light"] .np-chip-btn,
@@ -2740,15 +3133,31 @@ body[data-theme="AppleMusic"] .np-mini-btn:hover {
 .np-queue-card {
   display: flex;
   flex-direction: column;
-  padding: 24px;
-  min-height: 430px;
-  max-height: 490px;
+  padding: 18px 16px;
+  min-height: 510px;
+  max-height: 580px;
 }
 .np-queue-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 12px;
+  flex-shrink: 0;
+}
+.np-queue-header h3 {
+  font-size: 15px;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.np-queue-count {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .np-queue-list {
@@ -2756,6 +3165,21 @@ body[data-theme="AppleMusic"] .np-mini-btn:hover {
   min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
+}
+.np-queue-list .track-row {
+  padding: 7px 8px;
+  gap: 10px;
+}
+.np-queue-list .track-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 7px;
+}
+.np-queue-list .track-title {
+  font-size: 12.5px;
+}
+.np-queue-list .track-sub {
+  font-size: 11.5px;
 }
 .sd-badge.album {
   background: rgba(255, 0, 51, 0.2);
@@ -3710,60 +4134,60 @@ body[data-theme="WinterSnow"] {
 }
 
 /* Living Winter Snow Platform Launcher — sits cleanly between alpine backdrop (z:0) and foreground snow/critters (z:165) */
-body[data-theme="WinterSnow"].launcher-open .app-shell {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default).launcher-open .app-shell {
   opacity: 0;
   pointer-events: none;
 }
-body[data-theme="WinterSnow"] .launcher-screen {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-screen {
   z-index: 150;
   background: transparent;
 }
-body[data-theme="WinterSnow"] .launcher-bg {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-bg {
   background:
     radial-gradient(ellipse 72% 48% at 50% -6%, rgba(125, 211, 252, 0.18), transparent 64%),
     radial-gradient(ellipse 60% 42% at 50% 108%, rgba(186, 230, 253, 0.10), transparent 68%);
 }
-body[data-theme="WinterSnow"] .launcher-inner {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-inner {
   background: rgba(11, 18, 34, 0.72);
   border: 1px solid rgba(186, 224, 255, 0.20);
   box-shadow: 0 28px 80px rgba(3, 8, 20, 0.62), inset 0 1px 0 rgba(224, 242, 254, 0.14);
   backdrop-filter: blur(14px);
 }
-body[data-theme="WinterSnow"] .launcher-kicker {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-kicker {
   color: #7dd3fc;
 }
-body[data-theme="WinterSnow"] .brand-dot.lg {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .brand-dot.lg {
   background: rgba(13, 24, 46, 0.92);
   border-color: #7dd3fc;
   color: #e0f2fe;
   box-shadow: 0 8px 26px rgba(125, 211, 252, 0.28);
 }
-body[data-theme="WinterSnow"] .launcher-title {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-title {
   color: #f0f8ff;
   text-shadow: 0 2px 18px rgba(125, 211, 252, 0.22);
 }
-body[data-theme="WinterSnow"] .launcher-ver {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-ver {
   color: rgba(186, 230, 253, 0.78);
   background: transparent;
   border: none;
 }
-body[data-theme="WinterSnow"] .launcher-sub {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-sub {
   color: #a9bedb;
 }
-body[data-theme="WinterSnow"] .platform-card {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .platform-card {
   background: rgba(16, 25, 45, 0.78);
   border: 1px solid rgba(186, 224, 255, 0.15);
 }
-body[data-theme="WinterSnow"] .platform-card.active-platform:hover {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .platform-card.active-platform:hover {
   background: rgba(22, 34, 60, 0.90);
   border-color: rgba(125, 211, 252, 0.55);
   box-shadow: 0 16px 36px rgba(4, 12, 28, 0.52);
 }
-body[data-theme="WinterSnow"] .launcher-import-step {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-import-step {
   background: rgba(14, 22, 40, 0.78);
   border-color: rgba(186, 224, 255, 0.18);
 }
-body[data-theme="WinterSnow"] .launcher-update-bar {
+body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-update-bar {
   background: rgba(18, 30, 54, 0.84);
   border-color: rgba(186, 224, 255, 0.24);
   box-shadow: 0 10px 28px rgba(4, 12, 28, 0.42);
@@ -3913,62 +4337,64 @@ body[data-theme="IslandLife"] {
 }
 
 /* Living Island Life Platform Launcher — Night-Comfortable Dusk Sky-Blue Glass */
-body[data-theme="IslandLife"].launcher-open .app-shell {
+body[data-theme="IslandLife"]:not(.launcher-theme-default).launcher-open .app-shell {
   opacity: 0;
   pointer-events: none;
 }
-body[data-theme="IslandLife"] .launcher-screen {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-screen {
   z-index: 150;
   background: transparent;
+  align-items: center;
+  padding-bottom: 72px;
 }
-body[data-theme="IslandLife"] .launcher-bg {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-bg {
   background:
-    radial-gradient(ellipse 70% 45% at 78% 12%, rgba(186, 230, 253, 0.14), transparent 62%),
-    radial-gradient(ellipse 68% 40% at 50% 106%, rgba(12, 34, 58, 0.24), transparent 68%);
+    radial-gradient(ellipse 70% 45% at 78% 12%, rgba(186, 230, 253, 0.12), transparent 62%),
+    radial-gradient(ellipse 68% 38% at 50% 106%, rgba(12, 34, 58, 0.18), transparent 68%);
 }
-body[data-theme="IslandLife"] .launcher-inner {
-  background: linear-gradient(180deg, rgba(18, 46, 74, 0.72) 0%, rgba(11, 29, 48, 0.80) 100%);
-  border: 1px solid rgba(186, 230, 253, 0.22);
-  box-shadow: 0 26px 76px rgba(4, 16, 30, 0.50), inset 0 1px 0 rgba(224, 242, 254, 0.16);
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-inner {
+  background: linear-gradient(180deg, rgba(16, 44, 72, 0.66) 0%, rgba(10, 27, 46, 0.76) 100%);
+  border: 1px solid rgba(186, 230, 253, 0.24);
+  box-shadow: 0 26px 76px rgba(4, 16, 30, 0.46), inset 0 1px 0 rgba(224, 242, 254, 0.18);
   backdrop-filter: blur(14px);
   color: #f2f9ff;
 }
-body[data-theme="IslandLife"] .launcher-kicker {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-kicker {
   color: #7dd3fc;
 }
-body[data-theme="IslandLife"] .brand-dot.lg {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .brand-dot.lg {
   background: linear-gradient(135deg, #0284c7, #38bdf8);
   border-color: rgba(224, 242, 254, 0.55);
   color: #ffffff;
   box-shadow: 0 8px 24px rgba(2, 132, 199, 0.32);
 }
-body[data-theme="IslandLife"] .launcher-title {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-title {
   color: #f8fcff;
   text-shadow: 0 2px 12px rgba(4, 18, 34, 0.45);
 }
-body[data-theme="IslandLife"] .launcher-ver {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-ver {
   color: rgba(186, 230, 253, 0.82);
   background: transparent;
   border: none;
 }
-body[data-theme="IslandLife"] .launcher-sub {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-sub {
   color: #c5e2f8;
 }
-body[data-theme="IslandLife"] .platform-card {
-  background: linear-gradient(180deg, rgba(22, 54, 84, 0.62) 0%, rgba(13, 34, 56, 0.68) 100%);
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .platform-card {
+  background: linear-gradient(180deg, rgba(22, 54, 84, 0.60) 0%, rgba(13, 34, 56, 0.68) 100%);
   border: 1px solid rgba(186, 230, 253, 0.18);
   color: #f2f9ff;
 }
-body[data-theme="IslandLife"] .platform-card.active-platform:hover {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .platform-card.active-platform:hover {
   background: linear-gradient(180deg, rgba(28, 68, 106, 0.78) 0%, rgba(16, 42, 68, 0.84) 100%);
   border-color: #7dd3fc;
   box-shadow: 0 14px 32px rgba(4, 20, 38, 0.36);
 }
-body[data-theme="IslandLife"] .launcher-import-step {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-import-step {
   background: rgba(16, 42, 68, 0.74);
   border-color: rgba(186, 230, 253, 0.20);
 }
-body[data-theme="IslandLife"] .launcher-update-bar {
+body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-update-bar {
   background: rgba(16, 42, 68, 0.82);
   border-color: rgba(186, 230, 253, 0.28);
   box-shadow: 0 10px 28px rgba(4, 18, 34, 0.34);
@@ -4363,6 +4789,25 @@ body[data-theme="IslandLife"] .select-input {
   background: rgba(10, 28, 48, 0.72);
   color: #f2f9ff;
   border-color: rgba(186, 230, 253, 0.24);
+}
+body[data-theme="IslandLife"] .np-mode-tabs {
+  background: rgba(10, 28, 48, 0.52);
+  border-color: rgba(186, 230, 253, 0.22);
+}
+body[data-theme="IslandLife"] .np-mode-tab {
+  color: rgba(224, 242, 254, 0.78);
+}
+body[data-theme="IslandLife"] .np-mode-tab.active {
+  background: rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+}
+body[data-theme="IslandLife"] .np-util-btn {
+  background: rgba(13, 36, 60, 0.56);
+  border-color: rgba(186, 230, 253, 0.2);
+  color: #dff1ff;
+}
+body[data-theme="IslandLife"] .np-hero-footer {
+  border-top-color: rgba(186, 230, 253, 0.18);
 }
 body[data-theme="IslandLife"] .np-rate-group,
 body[data-theme="IslandLife"] .np-chip-btn {
