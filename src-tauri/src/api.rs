@@ -1,4 +1,7 @@
-use crate::storage::{CachedArtistGraph, CachedCommunityPlaylist, TrackItem, YouTubeAuthState};
+use crate::storage::{
+    CachedArtistGraph, CachedCommunityPlaylist, DiscordGuildSummary, DiscordVoiceChannel,
+    TrackItem, YouTubeAuthState,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
@@ -2310,45 +2313,6 @@ pub struct TrackCommentsResponse {
     pub error: Option<String>,
 }
 
-fn format_compact_views(n: u64) -> String {
-    if n >= 1_000_000_000 {
-        format!("{:.1}B views", n as f64 / 1_000_000_000.0)
-    } else if n >= 1_000_000 {
-        format!("{:.1}M views", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.1}K views", n as f64 / 1_000.0)
-    } else if n > 0 {
-        format!("{n} views")
-    } else {
-        String::new()
-    }
-}
-
-fn tokenize_keywords(input: &str) -> Vec<String> {
-    const STOP: &[&str] = &["the", "and", "for", "with", "from", "album", "full", "playlist", "official", "audio", "video"];
-    let raw: Vec<String> = input
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| s.len() >= 2)
-        .map(|s| s.to_string())
-        .collect();
-    let filtered: Vec<String> = raw
-        .iter()
-        .filter(|w| !STOP.contains(&w.as_str()))
-        .cloned()
-        .collect();
-    if filtered.is_empty() {
-        raw
-    } else {
-        filtered
-    }
-}
-
-fn keyword_hit_count(haystack: &str, tokens: &[String]) -> usize {
-    let lower = haystack.to_lowercase();
-    tokens.iter().filter(|tok| lower.contains(tok.as_str())).count()
-}
-
 pub fn fetch_community_playlists(
     token: &str,
     query: &str,
@@ -3360,9 +3324,228 @@ fn track_matches_artist_name(tr: &TrackItem, target_artist: &str) -> bool {
     }
 }
 
+fn decode_basic_html_entities(input: &str) -> String {
+    input
+        .replace("&amp;", "&")
+        .replace("&#039;", "'")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+}
+
+/// Splits multi-artist collaboration strings ("A & B", "A feat. B", "A x B", "A, B")
+/// into strictly deduplicated individual artist names while preserving band names
+/// like "Echo & The Bunnymen" or "Above & Beyond".
+pub fn split_artist_collaborators(raw: &str) -> Vec<String> {
+    let base = clean_artist_name(raw);
+    let low = base.to_lowercase();
+    if base.len() < 2
+        || matches!(
+            low.as_str(),
+            "youtube music"
+                | "youtube"
+                | "spotify"
+                | "unknown"
+                | "unknown artist"
+                | "various"
+                | "various artists"
+                | "topic"
+                | "official"
+        )
+    {
+        return Vec::new();
+    }
+
+    const PRESERVED_AMP: &[&str] = &[
+        "above & beyond",
+        "simon & garfunkel",
+        "hall & oates",
+        "daryl hall & john oates",
+        "florence + the machine",
+        "florence & the machine",
+        "mumford & sons",
+        "chase & status",
+        "the chainsmokers",
+        "earth, wind & fire",
+        "crosby, stills & nash",
+        "crosby, stills, nash & young",
+        "peter, paul and mary",
+        "tom petty and the heartbreakers",
+        "bruce springsteen & the e street band",
+        "huey lewis and the news",
+        "sly & the family stone",
+        "bob marley & the wailers",
+        "echo & the bunnymen",
+        "siouxsie and the banshees",
+        "martha and the vandellas",
+        "kool & the gang",
+        "kc and the sunshine band",
+        "tears for fears",
+        "kairo & the echoes",
+    ];
+    if PRESERVED_AMP.contains(&low.as_str())
+        || low.contains(" & the ")
+        || low.contains(" and the ")
+    {
+        return vec![base];
+    }
+
+    // Normalize common collaboration delimiters into a sentinel token
+    let mut normalized = base.clone();
+    for sep in [
+        " featuring ",
+        " Featuring ",
+        " FEATURING ",
+        " feat. ",
+        " Feat. ",
+        " FEAT. ",
+        " feat ",
+        " Feat ",
+        " FEAT ",
+        " ft. ",
+        " Ft. ",
+        " FT. ",
+        " ft ",
+        " Ft ",
+        " FT ",
+        " with ",
+        " With ",
+        " WITH ",
+        " × ",
+        " x ",
+        " X ",
+        " & ",
+        ", ",
+    ] {
+        normalized = normalized.replace(sep, "\u{001F}");
+    }
+
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for part in normalized.split('\u{001F}') {
+        let cleaned = clean_artist_name(part)
+            .trim_matches(|c: char| matches!(c, '-' | '–' | '—' | ',' | ';' | '|'))
+            .trim()
+            .to_string();
+        let pk = cleaned.to_lowercase();
+        if cleaned.len() < 2
+            || matches!(
+                pk.as_str(),
+                "youtube music"
+                    | "youtube"
+                    | "spotify"
+                    | "unknown"
+                    | "unknown artist"
+                    | "various"
+                    | "various artists"
+                    | "topic"
+                    | "official"
+            )
+        {
+            continue;
+        }
+        if seen.insert(pk) {
+            out.push(cleaned);
+        }
+    }
+
+    if out.is_empty() {
+        vec![base]
+    } else {
+        out
+    }
+}
+
+/// Queries Music-Map.com (GNOD relational artist map) for proximity-ordered similar artists.
+/// Zero YouTube quota, strictly deduplicated, and tolerant of timeouts/missing artists.
+fn fetch_music_map_similar_artists(agent: &ureq::Agent, clean_artist: &str) -> Vec<String> {
+    let trimmed = clean_artist.trim();
+    if trimmed.len() < 2 {
+        return Vec::new();
+    }
+    let slug: String = trimmed
+        .to_lowercase()
+        .split_whitespace()
+        .map(|w| urlencoding::encode(w).into_owned())
+        .collect::<Vec<_>>()
+        .join("+");
+    if slug.is_empty() {
+        return Vec::new();
+    }
+    let url = format!("https://www.music-map.com/{slug}");
+    let body = match agent
+        .get(&url)
+        .set("Accept", "text/html,application/xhtml+xml")
+        .call()
+    {
+        Ok(resp) => resp.into_string().unwrap_or_default(),
+        Err(_) => return Vec::new(),
+    };
+    if body.is_empty() {
+        return Vec::new();
+    }
+
+    // Music-Map renders related artists inside <div id="gnodMap"> as <a ... class="S" ...>Artist</a>
+    // ordered by proximity. Anchor s0 is the queried seed artist.
+    let search_slice = if let Some(idx) = body.find("id=\"gnodMap\"") {
+        &body[idx..]
+    } else if let Some(idx) = body.find("id='gnodMap'") {
+        &body[idx..]
+    } else {
+        body.as_str()
+    };
+
+    let seed_low = trimmed.to_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cursor = search_slice;
+
+    while let Some(a_start) = cursor.find("<a ") {
+        let after_a = &cursor[a_start..];
+        let Some(tag_end) = after_a.find('>') else {
+            break;
+        };
+        let open_tag = &after_a[..tag_end];
+        let rest = &after_a[tag_end + 1..];
+        let Some(close_a) = rest.find("</a>") else {
+            break;
+        };
+        let is_map_node = open_tag.contains("class=\"S\"")
+            || open_tag.contains("class='S'")
+            || open_tag.contains("class=S ")
+            || open_tag.contains("class=S>");
+        if is_map_node {
+            let raw_text = decode_basic_html_entities(&rest[..close_a]);
+            let name = clean_artist_name(&raw_text);
+            let low = name.to_lowercase();
+            if name.len() >= 2
+                && low != seed_low
+                && !low.contains("various artists")
+                && seen.insert(low)
+            {
+                out.push(name);
+                if out.len() >= 16 {
+                    break;
+                }
+            }
+        }
+        cursor = &rest[close_a + 4..];
+        if cursor.starts_with("</div>") && !out.is_empty() {
+            break;
+        }
+    }
+
+    out
+}
+
 /// Resolves real scene peers, band affiliations, and sub-genres from MusicBrainz,
-/// ListenBrainz collaborative listener graphs, and Deezer's related-artists graph,
-/// then verifies playable tracks & community playlists on YouTube with ZERO YouTube Data API quota.
+/// ListenBrainz collaborative listener graphs, Music-Map relational proximity maps,
+/// and Deezer's related-artists graph, then verifies playable tracks & community playlists
+/// on YouTube with ZERO YouTube Data API quota.
 pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
     let clean_seed = clean_artist_name(seed_artist);
     if clean_seed.is_empty() || clean_seed.eq_ignore_ascii_case("YouTube Music") {
@@ -3371,16 +3554,18 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
 
     let agent = metadata_agent();
 
-    let ((mbid, genres, affiliated, lb_similar), dz_related) = std::thread::scope(|s| {
+    let ((mbid, genres, affiliated, lb_similar), dz_related, mm_similar) = std::thread::scope(|s| {
         let mb_handle = s.spawn(|| {
             let (mbid, genres, affiliated) = fetch_musicbrainz_artist_meta(agent, &clean_seed);
             let lb_similar = fetch_listenbrainz_similar_artists(agent, &mbid);
             (mbid, genres, affiliated, lb_similar)
         });
         let dz_handle = s.spawn(|| fetch_deezer_related_artists(agent, &clean_seed));
+        let mm_handle = s.spawn(|| fetch_music_map_similar_artists(agent, &clean_seed));
         (
             mb_handle.join().unwrap_or_default(),
             dz_handle.join().unwrap_or_default(),
+            mm_handle.join().unwrap_or_default(),
         )
     });
 
@@ -3391,7 +3576,11 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
         let mut add_candidate = |name: &str, points: i32, is_affiliated: bool| {
             let clean = clean_artist_name(name);
             let low = clean.to_lowercase();
-            if low.is_empty() || low == seed_low || low.contains("various artists") {
+            if low.len() < 2
+                || low == seed_low
+                || low.contains("various artists")
+                || low == "youtube music"
+            {
                 return;
             }
             let entry = score_map
@@ -3404,6 +3593,9 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
         };
 
         // Multi-source consensus weighting: artists appearing in 2+ graphs rise to the top
+        for (idx, a) in mm_similar.iter().enumerate() {
+            add_candidate(a, 19 - (idx as i32).min(12), false);
+        }
         for (idx, a) in dz_related.iter().enumerate() {
             add_candidate(a, 18 - (idx as i32).min(12), false);
         }
@@ -3433,10 +3625,11 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
     // using ZERO YouTube Data API search quota (public YouTube search parser only).
     let mut verified_tracks: Vec<TrackItem> = Vec::new();
     let mut seen_vids: HashSet<String> = HashSet::new();
+    let mut seen_track_sig: HashSet<String> = HashSet::new();
     let mut verified_peers: Vec<String> = Vec::new();
     let mut unverified_peers: Vec<String> = Vec::new();
 
-    for (peer_name, _score, is_aff) in ranked.iter().take(14) {
+    for (peer_name, _score, is_aff) in ranked.iter().take(16) {
         // Reject cross-genre feature bleed when we know both seed & peer belong to conflicting genre families
         if !seed_family.is_empty() {
             let peer_fams = detect_track_genre_families(peer_name, "", "", "");
@@ -3463,7 +3656,12 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
                 if tr.duration_sec > 720 || (tr.duration_sec > 0 && tr.duration_sec < 45) {
                     continue;
                 }
-                if !seen_vids.insert(vid) {
+                let sig = format!(
+                    "{}::{}",
+                    tr.title.trim().to_lowercase(),
+                    clean_artist_name(&tr.artist).to_lowercase()
+                );
+                if !seen_vids.insert(vid) || !seen_track_sig.insert(sig) {
                     continue;
                 }
                 tr.album = if *is_aff {
@@ -3490,17 +3688,23 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
         }
     }
 
-    let mut related_artists = verified_peers.clone();
-    for p in unverified_peers {
-        if related_artists.len() >= 12 {
-            break;
+    let mut related_artists: Vec<String> = Vec::new();
+    let mut seen_rel: HashSet<String> = HashSet::new();
+    for p in verified_peers.into_iter().chain(unverified_peers.into_iter()) {
+        let pk = clean_artist_name(&p).to_lowercase();
+        if pk.is_empty() || pk == seed_low || !seen_rel.insert(pk) {
+            continue;
         }
         related_artists.push(p);
+        if related_artists.len() >= 14 {
+            break;
+        }
     }
 
     // Zero-quota YouTube community playlist discovery seeded by verified peer artists + genre
     let mut community_playlists: Vec<CachedCommunityPlaylist> = Vec::new();
     let mut seen_pl: HashSet<String> = HashSet::new();
+    let mut seen_pl_sig: HashSet<String> = HashSet::new();
     let pl_query = if let Some(top_peer) = related_artists.first() {
         if !primary_genre.is_empty() {
             format!("{clean_seed} {top_peer} {primary_genre} playlist mix")
@@ -3514,10 +3718,16 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
     };
 
     if let Ok(res) = search_music_ranked_zero_quota(&pl_query) {
-        for pl in res.playlists.into_iter().take(4) {
-            if !pl.playlist_id.trim().is_empty() && seen_pl.insert(pl.playlist_id.clone()) {
+        for pl in res.playlists.into_iter().take(6) {
+            let pid = pl.playlist_id.trim().to_string();
+            let psig = format!(
+                "{}::{}",
+                pl.title.trim().to_lowercase(),
+                pl.channel.trim().to_lowercase()
+            );
+            if !pid.is_empty() && seen_pl.insert(pid.clone()) && seen_pl_sig.insert(psig) {
                 community_playlists.push(CachedCommunityPlaylist {
-                    id: pl.playlist_id,
+                    id: pid,
                     title: pl.title,
                     channel: pl.channel,
                     thumbnail_url: pl.thumbnail_url,
@@ -3527,6 +3737,9 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
                         clean_seed.clone()
                     },
                 });
+                if community_playlists.len() >= 4 {
+                    break;
+                }
             }
         }
     }
@@ -4436,5 +4649,566 @@ pub fn run_spotify_oauth_pkce_flow(
     })
 }
 
+pub const DISCORD_LOOPBACK_REDIRECT_URI: &str = "http://127.0.0.1:43824/callback";
 
+#[derive(Debug, Clone)]
+pub struct DiscordAuthResult {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub expires_in: u64,
+    pub user_id: String,
+    pub username: String,
+    pub global_name: String,
+    pub avatar_url: String,
+    pub guilds: Vec<DiscordGuildSummary>,
+}
 
+#[derive(Deserialize)]
+struct DiscordTokenResponse {
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_in: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct DiscordUserPayload {
+    id: String,
+    username: String,
+    #[serde(default)]
+    global_name: Option<String>,
+    #[serde(default)]
+    avatar: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DiscordGuildPayload {
+    id: String,
+    name: String,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    owner: bool,
+}
+
+#[derive(Deserialize)]
+struct DiscordChannelPayload {
+    id: String,
+    name: String,
+    #[serde(rename = "type")]
+    kind: u8,
+}
+
+pub fn decode_base64_standard(input: &str) -> Result<Vec<u8>, String> {
+    let cleaned = input
+        .split_once("base64,")
+        .map(|(_, b)| b)
+        .unwrap_or(input);
+    let mut out = Vec::with_capacity((cleaned.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in cleaned.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
+            _ => return Err("Invalid base64 image payload.".to_string()),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+pub fn open_instagram_web() -> Result<(), String> {
+    open_external_url("https://www.instagram.com/")
+}
+
+pub fn open_discord_bot_invite_url(
+    client_id: &str,
+    guild_id: Option<&str>,
+) -> Result<String, String> {
+    let cid = client_id.trim();
+    if cid.len() < 15 || !cid.chars().all(|c| c.is_ascii_digit()) {
+        return Err(
+            "Enter your Discord Application Client ID (17-20 digits from discord.com/developers/applications) first."
+                .to_string(),
+        );
+    }
+    // Permissions 36700160 = View Channels + Send Messages + Embed Links + Connect + Speak + Use Voice Activity
+    let mut url = format!(
+        "https://discord.com/oauth2/authorize?client_id={}&permissions=36700160&scope=bot%20applications.commands",
+        urlencoding::encode(cid)
+    );
+    if let Some(gid) = guild_id.map(str::trim).filter(|g| !g.is_empty() && g.chars().all(|c| c.is_ascii_digit())) {
+        url.push_str("&guild_id=");
+        url.push_str(gid);
+        url.push_str("&disable_guild_select=false");
+    }
+    open_external_url(&url)?;
+    Ok(url)
+}
+
+pub fn fetch_discord_guild_voice_channels(
+    bot_token: &str,
+    guild_id: &str,
+) -> Result<Vec<DiscordVoiceChannel>, String> {
+    let tok = bot_token.trim();
+    let gid = guild_id.trim();
+    if tok.is_empty() || gid.is_empty() || !gid.chars().all(|c| c.is_ascii_digit()) {
+        return Ok(Vec::new());
+    }
+    let url = format!("https://discord.com/api/v10/guilds/{gid}/channels");
+    let agent = http_agent();
+    let resp = agent
+        .get(&url)
+        .set("Authorization", &format!("Bot {tok}"))
+        .call()
+        .map_err(|e| format_ureq_err("Discord guild channels error", e))?;
+    let channels: Vec<DiscordChannelPayload> = resp
+        .into_json()
+        .map_err(|e| format!("Invalid Discord channels JSON: {e}"))?;
+    let mut out: Vec<DiscordVoiceChannel> = channels
+        .into_iter()
+        .filter(|c| c.kind == 2 || c.kind == 13)
+        .map(|c| DiscordVoiceChannel {
+            id: c.id,
+            name: c.name,
+            kind: if c.kind == 13 {
+                "stage".to_string()
+            } else {
+                "voice".to_string()
+            },
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+pub fn dispatch_discord_bot_bridge(
+    bridge_url: &str,
+    bot_token: &str,
+    endpoint: &str,
+    payload: serde_json::Value,
+) -> Result<(), String> {
+    let base = bridge_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("No FREQ Discord Bot bridge URL configured.".to_string());
+    }
+    let lower = base.to_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err("Bot bridge URL must start with http:// or https://".to_string());
+    }
+    let full = format!("{base}{endpoint}");
+    let agent = http_agent();
+    let mut req = agent
+        .post(&full)
+        .set("Content-Type", "application/json");
+    if !bot_token.trim().is_empty() {
+        req = req.set("Authorization", &format!("Bearer {}", bot_token.trim()));
+    }
+    req.send_json(payload)
+        .map(|_| ())
+        .map_err(|e| format_ureq_err("FREQ Discord Bot bridge request failed", e))
+}
+
+pub fn run_discord_oauth_pkce_flow(
+    client_id: String,
+    client_secret: String,
+) -> Result<DiscordAuthResult, String> {
+    let clean_client_id = client_id.trim().to_string();
+    if clean_client_id.len() < 15 || !clean_client_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(
+            "Enter a valid Discord Application Client ID from discord.com/developers/applications first."
+                .to_string(),
+        );
+    }
+
+    let server = tiny_http::Server::http("127.0.0.1:43824").map_err(|e| {
+        format!("Could not bind local Discord callback port 43824 ({e}). Close any pending sign-in window and try again.")
+    })?;
+
+    let mut verifier_raw = [0u8; 48];
+    fill_os_random_bytes(&mut verifier_raw);
+    let code_verifier = base64url_no_pad(&verifier_raw);
+    let code_challenge = base64url_no_pad(&sha256_bytes(code_verifier.as_bytes()));
+
+    let mut state_raw = [0u8; 24];
+    fill_os_random_bytes(&mut state_raw);
+    let csrf_state = format!("freq_dc_{}", hex_encode(&state_raw));
+
+    let scope = "identify guilds";
+    let auth_url = format!(
+        "https://discord.com/oauth2/authorize?response_type=code&client_id={}&scope={}&redirect_uri={}&code_challenge_method=S256&code_challenge={}&state={}&prompt=consent",
+        urlencoding::encode(&clean_client_id),
+        urlencoding::encode(scope),
+        urlencoding::encode(DISCORD_LOOPBACK_REDIRECT_URI),
+        urlencoding::encode(&code_challenge),
+        urlencoding::encode(&csrf_state),
+    );
+
+    open_external_url(&auth_url)?;
+
+    let mut connected_tokens: Option<(String, String, u64)> = None;
+    let mut exchange_error: Option<String> = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            exchange_error = Some("Discord sign-in timed out after 3 minutes.".to_string());
+            break;
+        }
+        let req = match server.recv_timeout(remaining) {
+            Ok(Some(r)) => r,
+            Ok(None) => {
+                exchange_error = Some("Discord sign-in timed out.".to_string());
+                break;
+            }
+            Err(_) => {
+                exchange_error = Some("Discord local callback server interrupted.".to_string());
+                break;
+            }
+        };
+
+        let url_str = req.url().to_string();
+        if !url_str.starts_with("/callback") {
+            let _ = req.respond(
+                tiny_http::Response::from_string("FREQ Discord OAuth listener")
+                    .with_status_code(404),
+            );
+            continue;
+        }
+
+        let returned_err = extract_query_param(&url_str, "error");
+        let returned_state = extract_query_param(&url_str, "state");
+        let auth_code = if returned_err.is_none()
+            && returned_state.as_deref() == Some(csrf_state.as_str())
+        {
+            extract_query_param(&url_str, "code")
+        } else {
+            None
+        };
+
+        if let Some(err_code) = returned_err {
+            exchange_error = Some(format!("Discord authorization declined: {err_code}"));
+        } else if returned_state.as_deref() != Some(csrf_state.as_str()) {
+            exchange_error = Some("Discord OAuth state mismatch — sign-in aborted.".to_string());
+        } else if let Some(code) = auth_code {
+            let agent = http_agent();
+            let mut form: Vec<(&str, &str)> = vec![
+                ("grant_type", "authorization_code"),
+                ("code", code.as_str()),
+                ("redirect_uri", DISCORD_LOOPBACK_REDIRECT_URI),
+                ("client_id", clean_client_id.as_str()),
+                ("code_verifier", code_verifier.as_str()),
+            ];
+            let trimmed_secret = client_secret.trim();
+            if !trimmed_secret.is_empty() {
+                form.push(("client_secret", trimmed_secret));
+            }
+            match agent
+                .post("https://discord.com/api/v10/oauth2/token")
+                .send_form(&form)
+                .map_err(|e| format_ureq_err("Discord token endpoint error", e))
+                .and_then(|resp| {
+                    resp.into_json::<DiscordTokenResponse>()
+                        .map_err(|e| format!("Invalid Discord token JSON: {e}"))
+                }) {
+                Ok(parsed) if !parsed.access_token.trim().is_empty() => {
+                    connected_tokens = Some((
+                        parsed.access_token,
+                        parsed.refresh_token.unwrap_or_default(),
+                        parsed.expires_in.unwrap_or(604_800),
+                    ));
+                }
+                Ok(_) => {
+                    exchange_error = Some("Discord returned an empty access token.".to_string());
+                }
+                Err(err) => {
+                    exchange_error = Some(err);
+                }
+            }
+        } else {
+            exchange_error = Some("Discord did not return an authorization code.".to_string());
+        }
+
+        let body = if connected_tokens.is_some() {
+            "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Discord Connected</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(88,101,242,0.45)'><div style='width:48px;height:48px;margin:0 auto 14px;border-radius:12px;background:#5865F2;color:#ffffff;display:grid;place-items:center;font-weight:900;font-size:22px'>✓</div><h2 style='margin:0 0 8px;font-size:20px'>Discord Connected to FREQ</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Your Discord account and server list are linked locally in FREQ. Close this browser tab and return to FREQ Socials.</p></div></body></html>"
+        } else {
+            "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Discord Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(239,68,68,0.35)'><h2 style='margin:0 0 8px;font-size:20px'>Discord Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Make sure <code>http://127.0.0.1:43824/callback</code> is added under OAuth2 Redirects in your Discord Application and try again.</p></div></body></html>"
+        };
+        let resp = tiny_http::Response::from_string(body).with_header(
+            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+                .unwrap(),
+        );
+        let _ = req.respond(resp);
+        break;
+    }
+
+    let (access_token, refresh_token, expires_in) = match connected_tokens {
+        Some(t) => t,
+        None => {
+            return Err(exchange_error
+                .unwrap_or_else(|| "Discord sign-in did not complete.".to_string()));
+        }
+    };
+
+    let agent = http_agent();
+    let user: DiscordUserPayload = agent
+        .get("https://discord.com/api/v10/users/@me")
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .call()
+        .map_err(|e| format_ureq_err("Discord profile error", e))?
+        .into_json()
+        .map_err(|e| format!("Invalid Discord profile JSON: {e}"))?;
+
+    let avatar_url = match user.avatar.as_deref() {
+        Some(hash) if !hash.trim().is_empty() => format!(
+            "https://cdn.discordapp.com/avatars/{}/{}.png?size=128",
+            user.id, hash
+        ),
+        _ => String::new(),
+    };
+
+    let guilds_raw: Vec<DiscordGuildPayload> = agent
+        .get("https://discord.com/api/v10/users/@me/guilds")
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .call()
+        .ok()
+        .and_then(|r| r.into_json().ok())
+        .unwrap_or_default();
+
+    let guilds: Vec<DiscordGuildSummary> = guilds_raw
+        .into_iter()
+        .take(30)
+        .map(|g| {
+            let icon_url = match g.icon.as_deref() {
+                Some(h) if !h.trim().is_empty() => format!(
+                    "https://cdn.discordapp.com/icons/{}/{}.png?size=128",
+                    g.id, h
+                ),
+                _ => String::new(),
+            };
+            DiscordGuildSummary {
+                id: g.id,
+                name: g.name,
+                icon_url,
+                owner: g.owner,
+                bot_present: false,
+                voice_channels: Vec::new(),
+            }
+        })
+        .collect();
+
+    Ok(DiscordAuthResult {
+        access_token,
+        refresh_token,
+        expires_in,
+        user_id: user.id,
+        username: user.username,
+        global_name: user.global_name.unwrap_or_default(),
+        avatar_url,
+        guilds,
+    })
+}
+
+pub const INSTAGRAM_LOOPBACK_REDIRECT_URI: &str = "http://127.0.0.1:43826/callback";
+
+#[derive(Debug, Clone)]
+pub struct InstagramAuthResult {
+    pub access_token: String,
+    pub expires_in: u64,
+    pub user_id: String,
+    pub username: String,
+    pub display_name: String,
+    pub avatar_url: String,
+}
+
+#[derive(Deserialize)]
+struct InstagramTokenResponse {
+    access_token: String,
+    #[serde(default)]
+    user_id: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+struct InstagramProfileResponse {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    profile_picture_url: String,
+}
+
+pub fn run_instagram_oauth_flow(
+    app_id: String,
+    app_secret: String,
+) -> Result<InstagramAuthResult, String> {
+    let clean_app_id: String = app_id.trim().chars().filter(|c| c.is_ascii_digit()).collect();
+    if clean_app_id.len() < 8 {
+        return Err(
+            "Enter a valid Instagram / Meta App ID from developers.facebook.com first.".to_string(),
+        );
+    }
+    let clean_secret = app_secret.trim().to_string();
+    if clean_secret.is_empty() {
+        return Err(
+            "Enter your Instagram App Secret (required by Meta's OAuth token endpoint) or use Quick Handle Link below."
+                .to_string(),
+        );
+    }
+
+    let server = tiny_http::Server::http("127.0.0.1:43826").map_err(|e| {
+        format!(
+            "Could not start local Instagram sign-in listener on 127.0.0.1:43826: {e}"
+        )
+    })?;
+
+    let mut state_raw = [0u8; 24];
+    fill_os_random_bytes(&mut state_raw);
+    let state_token = format!("freq_ig_{}", hex_encode(&state_raw));
+    let auth_url = format!(
+        "https://www.instagram.com/oauth/authorize?client_id={}&redirect_uri={}&response_type=code&scope=instagram_business_basic&state={}",
+        urlencoding::encode(&clean_app_id),
+        urlencoding::encode(INSTAGRAM_LOOPBACK_REDIRECT_URI),
+        urlencoding::encode(&state_token),
+    );
+    open_external_url(&auth_url)?;
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    let mut connected_token: Option<(String, String)> = None;
+    let mut exchange_error: Option<String> = None;
+
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            exchange_error = Some("Instagram sign-in timed out after 3 minutes.".to_string());
+            break;
+        }
+        let req = match server.recv_timeout(remaining) {
+            Ok(Some(r)) => r,
+            Ok(None) => {
+                exchange_error = Some("Instagram sign-in timed out.".to_string());
+                break;
+            }
+            Err(_) => {
+                exchange_error = Some("Instagram local callback server interrupted.".to_string());
+                break;
+            }
+        };
+        let url_str = req.url().to_string();
+        if !url_str.starts_with("/callback") {
+            let _ = req.respond(tiny_http::Response::from_string("Not found").with_status_code(404));
+            continue;
+        }
+        let oauth_err = extract_query_param(&url_str, "error_description")
+            .or_else(|| extract_query_param(&url_str, "error"))
+            .unwrap_or_default();
+        let returned_state = extract_query_param(&url_str, "state").unwrap_or_default();
+        let code = extract_query_param(&url_str, "code")
+            .map(|c| c.trim_end_matches("#_").to_string())
+            .unwrap_or_default();
+
+        if !oauth_err.is_empty() {
+            exchange_error = Some(format!("Instagram authorization declined: {oauth_err}"));
+        } else if returned_state != state_token {
+            exchange_error = Some("Instagram sign-in state mismatch. Please try again.".to_string());
+        } else if !code.is_empty() {
+            let agent = http_agent();
+            let form = vec![
+                ("client_id", clean_app_id.as_str()),
+                ("client_secret", clean_secret.as_str()),
+                ("grant_type", "authorization_code"),
+                ("redirect_uri", INSTAGRAM_LOOPBACK_REDIRECT_URI),
+                ("code", code.as_str()),
+            ];
+            match agent
+                .post("https://api.instagram.com/oauth/access_token")
+                .send_form(&form)
+                .map_err(|e| format_ureq_err("Instagram token endpoint error", e))
+                .and_then(|resp| {
+                    resp.into_json::<InstagramTokenResponse>()
+                        .map_err(|e| format!("Invalid Instagram token JSON: {e}"))
+                }) {
+                Ok(parsed) if !parsed.access_token.trim().is_empty() => {
+                    let uid = match parsed.user_id {
+                        serde_json::Value::String(s) => s,
+                        serde_json::Value::Number(n) => n.to_string(),
+                        _ => String::new(),
+                    };
+                    connected_token = Some((parsed.access_token, uid));
+                }
+                Ok(_) => {
+                    exchange_error = Some("Instagram returned an empty access token.".to_string());
+                }
+                Err(err) => {
+                    exchange_error = Some(err);
+                }
+            }
+        } else {
+            exchange_error = Some("Instagram did not return an authorization code.".to_string());
+        }
+
+        let body = if connected_token.is_some() {
+            "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Instagram Connected</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(221,42,123,0.45)'><div style='width:48px;height:48px;margin:0 auto 14px;border-radius:12px;background:linear-gradient(135deg,#f58529,#dd2a7b,#8134af);color:#ffffff;display:grid;place-items:center;font-weight:900;font-size:22px'>✓</div><h2 style='margin:0 0 8px;font-size:20px'>Instagram Connected to FREQ</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Your Instagram account is linked locally in FREQ. Close this tab and return to FREQ Socials.</p></div></body></html>"
+        } else {
+            "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Instagram Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(239,68,68,0.35)'><h2 style='margin:0 0 8px;font-size:20px'>Instagram Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Make sure <code>http://127.0.0.1:43826/callback</code> is configured as an OAuth Redirect URI in your Meta App and try again.</p></div></body></html>"
+        };
+        let resp = tiny_http::Response::from_string(body).with_header(
+            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+                .unwrap(),
+        );
+        let _ = req.respond(resp);
+        break;
+    }
+
+    let (access_token, fallback_uid) = match connected_token {
+        Some(t) => t,
+        None => {
+            return Err(exchange_error
+                .unwrap_or_else(|| "Instagram sign-in did not complete.".to_string()));
+        }
+    };
+
+    let agent = http_agent();
+    let profile_url = format!(
+        "https://graph.instagram.com/v21.0/me?fields=id,username,name,profile_picture_url&access_token={}",
+        urlencoding::encode(&access_token)
+    );
+    let profile: InstagramProfileResponse = agent
+        .get(&profile_url)
+        .call()
+        .ok()
+        .and_then(|r| r.into_json().ok())
+        .unwrap_or(InstagramProfileResponse {
+            id: fallback_uid.clone(),
+            username: String::new(),
+            name: String::new(),
+            profile_picture_url: String::new(),
+        });
+
+    Ok(InstagramAuthResult {
+        access_token,
+        expires_in: 3600,
+        user_id: if profile.id.trim().is_empty() {
+            fallback_uid
+        } else {
+            profile.id
+        },
+        username: profile.username,
+        display_name: profile.name,
+        avatar_url: profile.profile_picture_url,
+    })
+}

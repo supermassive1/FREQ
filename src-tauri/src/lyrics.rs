@@ -1,12 +1,4 @@
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize)]
-pub struct LyricsResult {
-    pub cache_key: String,
-    pub is_synced: bool,
-    pub lines: Vec<(f32, String)>,
-    pub status: String,
-}
+use serde::Deserialize;
 
 #[derive(Deserialize)]
 struct LrclibSearchItem {

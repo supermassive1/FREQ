@@ -26,8 +26,11 @@ use api::{
     fetch_vibe_radio_tracks, fetch_vibe_radio_tracks_with_peers, run_oauth_loopback_flow,
     fetch_spotify_profile_and_counts, refresh_spotify_access_token, run_spotify_oauth_pkce_flow,
     SPOTIFY_LOOPBACK_REDIRECT_URI,
-    search_music_ranked_zero_quota, upgrade_artwork_url, FreshRelease, LocalWeather,
-    SubscribedArtist, YouTubePlaylistSummary,
+    decode_base64_standard, dispatch_discord_bot_bridge, fetch_discord_guild_voice_channels,
+    open_discord_bot_invite_url, open_instagram_web, run_discord_oauth_pkce_flow,
+    run_instagram_oauth_flow, DISCORD_LOOPBACK_REDIRECT_URI, INSTAGRAM_LOOPBACK_REDIRECT_URI,
+    search_music_ranked_zero_quota, split_artist_collaborators, upgrade_artwork_url, FreshRelease,
+    LocalWeather, SubscribedArtist, YouTubePlaylistSummary,
 };
 use lyrics::fetch_lrclib_lyrics;
 use platform::Platform;
@@ -39,9 +42,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use storage::{
-    CachedArtistGraph, PendingPlaylistBatch, PendingPlaylistTrack, PlaylistFolder,
-    CachedCommunityPlaylist, FreqProfileStore, ScrobbleEntry, SpotifyImportedPlaylist,
-    SpotifyTrackItem, StageEffect, ThemeMode, TrackItem, UiSkin,
+    CachedArtistGraph, DiscordGuildSummary, DiscordQueuedTrack, ExperienceLevel,
+    PendingPlaylistBatch, PendingPlaylistTrack, PlaylistFolder, CachedCommunityPlaylist,
+    FreqProfileStore, ScrobbleEntry, SpotifyImportedPlaylist, SpotifyTrackItem, StageEffect,
+    ThemeMode, TrackItem, UiSkin,
 };
 use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType};
 
@@ -198,6 +202,51 @@ fn build_release_notes_payload(last_seen: &str, current: &str) -> ReleaseNotesPa
     }
 }
 
+#[derive(Clone, Serialize, Default)]
+pub struct ArtistReferenceStatus {
+    pub file_path: String,
+    pub artist_count: usize,
+    pub collab_pair_count: usize,
+    pub mapped_artist_count: usize,
+    pub syncing: bool,
+    pub sync_progress: String,
+    pub last_synced_at: u64,
+}
+
+#[derive(Clone, Serialize, Default)]
+pub struct SocialsSnapshot {
+    pub instagram_connected: bool,
+    pub instagram_app_id: String,
+    pub instagram_redirect_uri: String,
+    pub instagram_user_id: String,
+    pub instagram_handle: String,
+    pub instagram_display_name: String,
+    pub instagram_avatar_url: String,
+    pub instagram_connection_mode: String,
+    pub instagram_story_style: String,
+    pub instagram_include_lyric: bool,
+    pub instagram_shares_count: u32,
+    pub stories_dir: String,
+    pub discord_connected: bool,
+    pub discord_client_id: String,
+    pub discord_redirect_uri: String,
+    pub discord_user_id: String,
+    pub discord_username: String,
+    pub discord_global_name: String,
+    pub discord_avatar_url: String,
+    pub discord_has_bot_token: bool,
+    pub discord_bot_bridge_url: String,
+    pub discord_guilds: Vec<DiscordGuildSummary>,
+    pub discord_active_guild_id: String,
+    pub discord_active_channel_id: String,
+    pub discord_active_channel_name: String,
+    pub discord_bot_in_voice: bool,
+    pub discord_bot_paused: bool,
+    pub discord_sync_playback: bool,
+    pub discord_rich_presence: bool,
+    pub discord_bot_queue: Vec<DiscordQueuedTrack>,
+}
+
 #[derive(Clone, Serialize)]
 pub struct AppSnapshot {
     pub version: String,
@@ -252,6 +301,9 @@ pub struct AppSnapshot {
     pub debug_logging: bool,
     pub remember_platform: bool,
     pub apply_theme_to_launcher: bool,
+    pub experience_level: ExperienceLevel,
+    pub experience_onboarding_done: bool,
+    pub learned_guide_terms: Vec<String>,
     pub has_github_token: bool,
     pub taste_seeds: Vec<String>,
     pub taste_onboarding_done: bool,
@@ -275,6 +327,8 @@ pub struct AppSnapshot {
     pub providers: Vec<ProviderSummary>,
     pub home: DynamicHomeData,
     pub lyrics: LyricsPayload,
+    pub artist_reference: ArtistReferenceStatus,
+    pub socials: SocialsSnapshot,
 }
 
 #[derive(Deserialize)]
@@ -293,6 +347,9 @@ pub struct SettingsPatch {
     pub debug_logging: Option<bool>,
     pub remember_platform: Option<bool>,
     pub apply_theme_to_launcher: Option<bool>,
+    pub experience_level: Option<ExperienceLevel>,
+    pub experience_onboarding_done: Option<bool>,
+    pub learned_guide_terms: Option<Vec<String>>,
     pub github_token: Option<String>,
 }
 
@@ -337,64 +394,12 @@ struct BackendState {
     weather_cache: Option<(String, u64, LocalWeather)>,
     graph_fetching_artists: HashSet<String>,
     last_media_action: HashMap<String, Instant>,
+    artist_ref_syncing: bool,
+    artist_ref_sync_progress: String,
+    artist_ref_bg_running: bool,
 }
 
 type SharedState = Arc<Mutex<BackendState>>;
-
-#[allow(dead_code)]
-fn sample_catalog() -> Vec<TrackItem> {
-    vec![
-        TrackItem {
-            id: "ytm-1".to_string(),
-            video_id: String::new(),
-            title: "Days of Thunder".to_string(),
-            artist: "The Midnight".to_string(),
-            album: "Endless Summer".to_string(),
-            genre: "Synthwave".to_string(),
-            thumbnail_url: String::new(),
-            duration_sec: 254,
-            lyrics: vec![
-                (0.0, "Chasing taillights down the coast".to_string()),
-                (8.0, "Neon static in the midnight air".to_string()),
-                (16.0, "Every engine hums a familiar beat".to_string()),
-                (24.0, "Hold onto the night while it's still right here".to_string()),
-            ],
-        },
-        TrackItem {
-            id: "ytm-2".to_string(),
-            video_id: String::new(),
-            title: "Midnight Cruiser".to_string(),
-            artist: "FM-84".to_string(),
-            album: "Atlas".to_string(),
-            genre: "Retrowave".to_string(),
-            thumbnail_url: String::new(),
-            duration_sec: 228,
-            lyrics: Vec::new(),
-        },
-        TrackItem {
-            id: "ytm-3".to_string(),
-            video_id: String::new(),
-            title: "Sunset Drive".to_string(),
-            artist: "Timecop1983".to_string(),
-            album: "Night Drive".to_string(),
-            genre: "Chillwave".to_string(),
-            thumbnail_url: String::new(),
-            duration_sec: 212,
-            lyrics: Vec::new(),
-        },
-        TrackItem {
-            id: "ytm-4".to_string(),
-            video_id: String::new(),
-            title: "Neon Harbor".to_string(),
-            artist: "Kalax".to_string(),
-            album: "Illusions".to_string(),
-            genre: "Electronic".to_string(),
-            thumbnail_url: String::new(),
-            duration_sec: 241,
-            lyrics: Vec::new(),
-        },
-    ]
-}
 
 impl BackendState {
     fn is_signed_in(&self) -> bool {
@@ -582,6 +587,103 @@ impl BackendState {
         vec!["Tycho", "Bonobo", "Tame Impala", "Khruangbin", "Kaytranada", "Four Tet"]
     }
 
+    fn artist_reference_status(&self) -> ArtistReferenceStatus {
+        let file_path = FreqProfileStore::artist_list_path()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| "artists.txt".to_string());
+        let mapped_artist_count = self
+            .store
+            .artist_graphs
+            .values()
+            .filter(|g| !g.related_artists.is_empty() || !g.affiliated_artists.is_empty())
+            .count();
+        ArtistReferenceStatus {
+            file_path,
+            artist_count: self.store.library_artists.len(),
+            collab_pair_count: self.store.collab_pair_count(),
+            mapped_artist_count,
+            syncing: self.artist_ref_syncing,
+            sync_progress: self.artist_ref_sync_progress.clone(),
+            last_synced_at: self.store.artist_reference_last_synced,
+        }
+    }
+
+    fn display_name_for_canonical_key(&self, key: &str) -> String {
+        if let Some(found) = self
+            .store
+            .library_artists
+            .iter()
+            .find(|a| FreqProfileStore::artist_canonical_key(a) == key)
+        {
+            return found.clone();
+        }
+        if let Some(g) = self.store.artist_graphs.get(key) {
+            if !g.artist.trim().is_empty() {
+                return g.artist.clone();
+            }
+        }
+        // Title-case fallback for canonical key
+        key.split_whitespace()
+            .map(|w| {
+                let mut chars = w.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Returns artists who have collaborated with `seed_artist` in the user's playlists/library,
+    /// sorted by collaboration frequency descending.
+    fn collaborators_for(&self, seed_artist: &str) -> Vec<(String, u32)> {
+        let key = FreqProfileStore::artist_canonical_key(seed_artist);
+        if key.is_empty() {
+            return Vec::new();
+        }
+        let Some(mates) = self.store.artist_collaborations.get(&key) else {
+            return Vec::new();
+        };
+        let mut ranked: Vec<(String, u32)> = mates
+            .iter()
+            .filter(|(k, c)| *k != &key && **c > 0)
+            .map(|(k, c)| (self.display_name_for_canonical_key(k), *c))
+            .collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ranked
+    }
+
+    /// Parses individual artists & collaboration pairs from tracks into the deduplicated
+    /// local artist reference list and bidirectional collaboration graph.
+    fn ingest_tracks_for_artist_ref(&mut self, tracks: &[TrackItem]) -> bool {
+        let mut artists_buf: Vec<String> = Vec::new();
+        let mut collab_changed = false;
+        for t in tracks {
+            let parts = split_artist_collaborators(&t.artist);
+            if parts.is_empty() {
+                continue;
+            }
+            for p in &parts {
+                artists_buf.push(p.clone());
+            }
+            if parts.len() >= 2 {
+                for i in 0..parts.len() {
+                    for j in (i + 1)..parts.len() {
+                        if self.store.record_artist_collaboration(&parts[i], &parts[j]) {
+                            collab_changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        let list_changed = self.store.merge_library_artists(&artists_buf);
+        if list_changed {
+            let _ = self.store.write_artist_reference_file();
+        }
+        list_changed || collab_changed
+    }
+
     fn active_artist_graph(&self) -> Option<&CachedArtistGraph> {
         let key = clean_artist_name(&self.current_track().artist).to_lowercase();
         if key.is_empty() {
@@ -590,28 +692,131 @@ impl BackendState {
         self.store.artist_graphs.get(&key)
     }
 
-    fn graph_peers_for(&self, seed_artist: &str) -> Vec<(String, bool)> {
-        let key = clean_artist_name(seed_artist).to_lowercase();
-        let Some(graph) = self.store.artist_graphs.get(&key) else {
+    /// Returns strictly deduplicated peer artists for `seed_artist`:
+    /// `(artist_name, is_affiliated, via_collaborator_opt)`.
+    /// When `seed_artist` has collaborated with other artists in the user's library,
+    /// expands the genre cloud to weave in associated artists from BOTH collaborators'
+    /// Music-Map / ListenBrainz / Deezer graphs with zero duplicates.
+    fn graph_peers_for(&self, seed_artist: &str) -> Vec<(String, bool, Option<String>)> {
+        let seed_key = FreqProfileStore::artist_canonical_key(seed_artist);
+        if seed_key.is_empty() {
             return Vec::new();
-        };
-        let aff_set: HashSet<String> = graph
-            .affiliated_artists
-            .iter()
-            .map(|a| a.to_lowercase())
-            .collect();
-        let mut out: Vec<(String, bool)> = Vec::new();
+        }
+
         let mut seen: HashSet<String> = HashSet::new();
-        for a in &graph.related_artists {
-            let low = a.to_lowercase();
-            if !low.is_empty() && seen.insert(low.clone()) {
-                out.push((a.clone(), aff_set.contains(&low)));
+        seen.insert(seed_key.clone());
+
+        let mut primary_peers: Vec<(String, bool, Option<String>)> = Vec::new();
+        if let Some(graph) = self.store.artist_graphs.get(&seed_key) {
+            let aff_set: HashSet<String> = graph
+                .affiliated_artists
+                .iter()
+                .map(|a| FreqProfileStore::artist_canonical_key(a))
+                .filter(|k| !k.is_empty())
+                .collect();
+            for a in &graph.related_artists {
+                let ak = FreqProfileStore::artist_canonical_key(a);
+                if !ak.is_empty() && seen.insert(ak.clone()) {
+                    primary_peers.push((
+                        FreqProfileStore::normalize_artist_ref_name(a),
+                        aff_set.contains(&ak),
+                        None,
+                    ));
+                }
+            }
+            for a in &graph.affiliated_artists {
+                let ak = FreqProfileStore::artist_canonical_key(a);
+                if !ak.is_empty() && seen.insert(ak) {
+                    primary_peers.push((
+                        FreqProfileStore::normalize_artist_ref_name(a),
+                        true,
+                        None,
+                    ));
+                }
             }
         }
-        for a in &graph.affiliated_artists {
-            let low = a.to_lowercase();
-            if !low.is_empty() && seen.insert(low) {
-                out.push((a.clone(), true));
+
+        // Collaboration Genre Cloud Expansion:
+        // If `seed_artist` collaborated with artists in the user's playlists, draw in
+        // associated artists from those collaborators' graphs too, prioritizing artists
+        // that bridge multiple collaborators or heavy collaboration pairs.
+        let collabs = self.collaborators_for(seed_artist);
+        let mut collab_scores: HashMap<String, (String, i32, bool, String)> = HashMap::new();
+        for (collab_name, collab_weight) in collabs.iter().take(4) {
+            let ck = FreqProfileStore::artist_canonical_key(collab_name);
+            if ck.is_empty() || ck == seed_key {
+                continue;
+            }
+            // Don't recommend the collaborator itself as a "new" bridged peer if already known,
+            // instead pull the collaborator's own associated artists to widen the genre cloud.
+            seen.insert(ck.clone());
+            if let Some(cgraph) = self.store.artist_graphs.get(&ck) {
+                let weight_bonus = (*collab_weight as i32).min(5) * 4;
+                for (idx, peer) in cgraph.related_artists.iter().take(10).enumerate() {
+                    let pk = FreqProfileStore::artist_canonical_key(peer);
+                    if pk.is_empty() || seen.contains(&pk) {
+                        continue;
+                    }
+                    let pts = (14 - (idx as i32).min(10)) + weight_bonus;
+                    let entry = collab_scores.entry(pk).or_insert_with(|| {
+                        (
+                            FreqProfileStore::normalize_artist_ref_name(peer),
+                            0,
+                            false,
+                            collab_name.clone(),
+                        )
+                    });
+                    entry.1 += pts;
+                }
+                for (idx, peer) in cgraph.affiliated_artists.iter().take(6).enumerate() {
+                    let pk = FreqProfileStore::artist_canonical_key(peer);
+                    if pk.is_empty() || seen.contains(&pk) {
+                        continue;
+                    }
+                    let pts = (12 - (idx as i32).min(8)) + weight_bonus;
+                    let entry = collab_scores.entry(pk).or_insert_with(|| {
+                        (
+                            FreqProfileStore::normalize_artist_ref_name(peer),
+                            0,
+                            true,
+                            collab_name.clone(),
+                        )
+                    });
+                    entry.1 += pts;
+                    entry.2 = true;
+                }
+            }
+        }
+
+        let mut collab_peers: Vec<(String, i32, bool, String)> = collab_scores.into_values().collect();
+        collab_peers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        // Interleave primary scene peers with collaboration genre-cloud picks for a diverse yet curated shelf
+        let mut out: Vec<(String, bool, Option<String>)> = Vec::new();
+        let mut p_iter = primary_peers.into_iter();
+        let mut c_iter = collab_peers.into_iter();
+        while out.len() < 12 {
+            let mut pushed = false;
+            for _ in 0..2 {
+                if let Some(item) = p_iter.next() {
+                    out.push(item);
+                    pushed = true;
+                    if out.len() >= 12 {
+                        break;
+                    }
+                }
+            }
+            if out.len() < 12 {
+                if let Some((cname, _score, is_aff, via)) = c_iter.next() {
+                    let ck = FreqProfileStore::artist_canonical_key(&cname);
+                    if !ck.is_empty() && seen.insert(ck) {
+                        out.push((cname, is_aff, Some(via)));
+                        pushed = true;
+                    }
+                }
+            }
+            if !pushed {
+                break;
             }
         }
         out
@@ -1596,37 +1801,71 @@ impl BackendState {
             similar_seeds.push(("The Midnight".to_string(), Vec::new()));
         }
 
+        let mut seen_similar_global: HashSet<String> = HashSet::new();
         for (display_seed, seed_genres) in similar_seeds.into_iter().take(2) {
-            let graph_peers = self.graph_peers_for(&display_seed);
+            let seed_key = FreqProfileStore::artist_canonical_key(&display_seed);
+            if !seed_key.is_empty() {
+                seen_similar_global.insert(seed_key);
+            }
+            let graph_peers: Vec<(String, bool, Option<String>)> = self
+                .graph_peers_for(&display_seed)
+                .into_iter()
+                .filter(|(sim_name, _, _)| {
+                    let k = FreqProfileStore::artist_canonical_key(sim_name);
+                    !k.is_empty() && seen_similar_global.insert(k)
+                })
+                .collect();
+            let has_collab_cloud = graph_peers.iter().any(|(_, _, via)| via.is_some());
             let (kicker_label, items): (String, Vec<DynamicHomeCard>) = if !graph_peers.is_empty() {
                 let cards = graph_peers
                     .into_iter()
                     .take(8)
-                    .map(|(sim_name, is_aff)| DynamicHomeCard {
-                        kicker: if is_aff {
-                            "AFFILIATED ARTIST".to_string()
+                    .map(|(sim_name, is_aff, via_collab)| {
+                        let (card_kicker, card_sub) = if let Some(collab_partner) = via_collab {
+                            (
+                                "COLLAB GENRE CLOUD".to_string(),
+                                format!("Bridged via {display_seed} × {collab_partner}"),
+                            )
+                        } else if is_aff {
+                            (
+                                "AFFILIATED ARTIST".to_string(),
+                                format!("Affiliated with {display_seed}"),
+                            )
                         } else {
-                            "SCENE PEER".to_string()
-                        },
-                        title: sim_name.clone(),
-                        kind: "similar".to_string(),
-                        query: format!("{sim_name} official audio mix"),
-                        label: format!("Similar to {display_seed}: {sim_name}"),
-                        thumb_url: self.artist_thumb_lookup(&sim_name),
-                        subtitle: if is_aff {
-                            format!("Affiliated with {display_seed}")
-                        } else {
-                            format!("Listeners also play with {display_seed}")
-                        },
-                        collage_urls: Vec::new(),
-                        mix_tag: String::new(),
+                            (
+                                "MUSIC-MAP PEER".to_string(),
+                                format!("Listeners also play with {display_seed}"),
+                            )
+                        };
+                        DynamicHomeCard {
+                            kicker: card_kicker,
+                            title: sim_name.clone(),
+                            kind: "similar".to_string(),
+                            query: format!("{sim_name} official audio mix"),
+                            label: format!("Similar to {display_seed}: {sim_name}"),
+                            thumb_url: self.artist_thumb_lookup(&sim_name),
+                            subtitle: card_sub,
+                            collage_urls: Vec::new(),
+                            mix_tag: String::new(),
+                        }
                     })
                     .collect();
-                ("AFFILIATED & LISTENER-MATCHED ARTISTS".to_string(), cards)
+                (
+                    if has_collab_cloud {
+                        "MUSIC-MAP & COLLABORATION GENRE CLOUD".to_string()
+                    } else {
+                        "MUSIC-MAP & LISTENER-MATCHED ARTISTS".to_string()
+                    },
+                    cards,
+                )
             } else {
                 let sims = Self::similar_artists_for_style(&display_seed, &seed_genres);
                 let cards = sims
                     .into_iter()
+                    .filter(|sim_name| {
+                        let k = FreqProfileStore::artist_canonical_key(sim_name);
+                        !k.is_empty() && seen_similar_global.insert(k)
+                    })
                     .map(|sim_name| DynamicHomeCard {
                         kicker: "SIMILAR STYLING".to_string(),
                         title: sim_name.to_string(),
@@ -1642,12 +1881,14 @@ impl BackendState {
                 ("MATCHING GENRE TAGS & STYLINGS".to_string(), cards)
             };
 
-            similar_to_shelves.push(DynamicHomeGroup {
-                heading: format!("Similar to {display_seed}"),
-                kicker: kicker_label,
-                circular: true,
-                items,
-            });
+            if !items.is_empty() {
+                similar_to_shelves.push(DynamicHomeGroup {
+                    heading: format!("Similar to {display_seed}"),
+                    kicker: kicker_label,
+                    circular: true,
+                    items,
+                });
+            }
         }
 
         let seed_a = ranked_artists.first().map(|x| x.0.as_str()).unwrap_or("Indie Electronic");
@@ -1860,17 +2101,34 @@ impl BackendState {
 
         let mut community_playlists_live: Vec<CachedCommunityPlaylist> = Vec::new();
         let mut seen_cpl: HashSet<String> = HashSet::new();
+        let mut seen_cpl_sig: HashSet<String> = HashSet::new();
+        let mut push_unique_cpl = |cp: &CachedCommunityPlaylist| {
+            let pid = cp.id.trim().to_string();
+            let sig = format!(
+                "{}::{}",
+                cp.title.trim().to_lowercase(),
+                cp.channel.trim().to_lowercase()
+            );
+            if !pid.is_empty() && seen_cpl.insert(pid) && seen_cpl_sig.insert(sig) {
+                community_playlists_live.push(cp.clone());
+            }
+        };
         if let Some(graph) = self.active_artist_graph() {
             for cp in &graph.community_playlists {
-                if seen_cpl.insert(cp.id.clone()) {
-                    community_playlists_live.push(cp.clone());
+                push_unique_cpl(cp);
+            }
+            // Pull community playlists from collaborating artists' clouds too (deduplicated)
+            for (collab_name, _) in self.collaborators_for(&graph.artist).into_iter().take(3) {
+                let ck = FreqProfileStore::artist_canonical_key(&collab_name);
+                if let Some(cgraph) = self.store.artist_graphs.get(&ck) {
+                    for cp in cgraph.community_playlists.iter().take(2) {
+                        push_unique_cpl(cp);
+                    }
                 }
             }
         }
         for cp in &self.store.cached_buffet.community_playlists {
-            if seen_cpl.insert(cp.id.clone()) {
-                community_playlists_live.push(cp.clone());
-            }
+            push_unique_cpl(cp);
         }
         community_playlists_live.truncate(12);
 
@@ -2108,6 +2366,9 @@ impl BackendState {
             debug_logging: self.store.debug_logging,
             remember_platform: self.store.remember_platform,
             apply_theme_to_launcher: self.store.apply_theme_to_launcher,
+            experience_level: self.store.experience_level,
+            experience_onboarding_done: self.store.experience_onboarding_done,
+            learned_guide_terms: self.store.learned_guide_terms.clone(),
             has_github_token: !self.store.github_token.trim().is_empty(),
             taste_seeds: self.store.taste_seeds.clone(),
             taste_onboarding_done: self.store.taste_onboarding_done,
@@ -2139,6 +2400,8 @@ impl BackendState {
             providers: provider::catalog_providers(),
             home: self.build_dynamic_home(),
             lyrics: lyrics_payload,
+            artist_reference: self.artist_reference_status(),
+            socials: self.socials_snapshot(),
         }
     }
 }
@@ -2513,6 +2776,13 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
             guard.playlists = playlists;
             guard.liked_tracks = liked_tracks;
             guard.playlist_tracks = playlist_tracks;
+            let combined_tracks: Vec<TrackItem> = guard
+                .liked_tracks
+                .iter()
+                .chain(guard.playlist_tracks.iter())
+                .cloned()
+                .collect();
+            guard.ingest_tracks_for_artist_ref(&combined_tracks);
             if !discovered_tracks.is_empty() {
                 guard.discovered_tracks = discovered_tracks.clone();
                 guard.store.cached_buffet.discovered_tracks = discovered_tracks;
@@ -3234,9 +3504,9 @@ fn trigger_artist_graph_fetch(app: AppHandle, state: SharedState) {
                         }
                     }
 
-                    // Keep artist graph cache compact (max 60 most recent artists)
+                    // Keep artist graph cache compact (max 240 most recent artists)
                     guard.store.artist_graphs.insert(key, graph);
-                    if guard.store.artist_graphs.len() > 60 {
+                    if guard.store.artist_graphs.len() > 240 {
                         let mut entries: Vec<(String, u64)> = guard
                             .store
                             .artist_graphs
@@ -3244,7 +3514,7 @@ fn trigger_artist_graph_fetch(app: AppHandle, state: SharedState) {
                             .map(|(k, v)| (k.clone(), v.updated_at))
                             .collect();
                         entries.sort_by_key(|(_, ts)| *ts);
-                        let excess = guard.store.artist_graphs.len().saturating_sub(60);
+                        let excess = guard.store.artist_graphs.len().saturating_sub(240);
                         for (old_k, _) in entries.into_iter().take(excess) {
                             guard.store.artist_graphs.remove(&old_k);
                         }
@@ -3320,7 +3590,7 @@ fn spawn_vibe_radio_fill(app: AppHandle, state: SharedState, seed_artist: String
         let mut peers: Vec<String> = guard
             .graph_peers_for(&seed_artist)
             .into_iter()
-            .map(|(name, _)| name)
+            .map(|(name, _, _)| name)
             .filter(|peer| {
                 let pkey = clean_artist_name(peer).to_lowercase();
                 if suppressed.contains(&pkey) {
@@ -4505,50 +4775,6 @@ fn load_playlist_tracks(app: AppHandle, state: State<'_, SharedState>, playlist_
 }
 
 #[tauri::command]
-fn load_liked_queue(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
-    let has_liked = {
-        let mut guard = state.lock().map_err(|e| e.to_string())?;
-        if !guard.liked_tracks.is_empty() {
-            guard.tracks = guard.liked_tracks.clone();
-            guard.selected_playlist_id = None;
-            true
-        } else {
-            false
-        }
-    };
-    if has_liked {
-        select_track_internal(app, state.inner().clone(), 0);
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn play_channel(app: AppHandle, state: State<'_, SharedState>, channel_id: String, channel_name: String) -> Result<(), String> {
-    let mut auth = {
-        let mut guard = state.lock().map_err(|e| e.to_string())?;
-        guard.status = format!("Loading tracks from '{channel_name}'...");
-        guard.store.yt_auth.clone()
-    };
-    emit_snapshot(&app, &state);
-    let shared = state.inner().clone();
-    thread::spawn(move || {
-        let res = ensure_valid_access_token(&mut auth)
-            .and_then(|token| fetch_channel_tracks(&token, &channel_id, &channel_name));
-        match res {
-            Ok(tracks) => {
-                if let Ok(mut guard) = shared.lock() {
-                    guard.tracks = tracks;
-                    guard.status = format!("Channel: {channel_name}");
-                }
-                select_track_internal(app, shared, 0);
-            }
-            Err(err) => emit_toast(&app, err, true),
-        }
-    });
-    Ok(())
-}
-
-#[tauri::command]
 fn rate_current_track(app: AppHandle, state: State<'_, SharedState>, rating: String) -> Result<(), String> {
     let (track, mut auth, signed_in) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
@@ -4831,6 +5057,23 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
         }
         if let Some(v) = patch.apply_theme_to_launcher {
             guard.store.apply_theme_to_launcher = v;
+        }
+        if let Some(v) = patch.experience_level {
+            guard.store.experience_level = v;
+            guard.store.experience_onboarding_done = true;
+        }
+        if let Some(v) = patch.experience_onboarding_done {
+            guard.store.experience_onboarding_done = v;
+        }
+        if let Some(terms) = patch.learned_guide_terms {
+            let mut clean: Vec<String> = Vec::new();
+            for raw in terms.into_iter().take(64) {
+                let id: String = raw.trim().chars().take(48).collect();
+                if !id.is_empty() && !clean.iter().any(|x| x == &id) {
+                    clean.push(id);
+                }
+            }
+            guard.store.learned_guide_terms = clean;
         }
         if let Some(v) = patch.github_token {
             guard.store.github_token = v.trim().to_string();
@@ -5435,6 +5678,9 @@ fn main() {
         weather_cache: None,
         graph_fetching_artists: HashSet::new(),
         last_media_action: HashMap::new(),
+        artist_ref_syncing: false,
+        artist_ref_sync_progress: String::new(),
+        artist_ref_bg_running: false,
     }));
 
     let state_for_events = Arc::clone(&shared_state);
@@ -5734,8 +5980,6 @@ fn main() {
             toggle_repeat,
             search_and_play,
             load_playlist_tracks,
-            load_liked_queue,
-            play_channel,
             rate_current_track,
             rate_track,
             add_current_to_playlist,
@@ -5777,7 +6021,23 @@ fn main() {
             close_app,
             get_diagnostics_bundle,
             open_mailto_report,
-            rescan_scrobble_genres
+            rescan_scrobble_genres,
+            sync_library_artists,
+            resync_artist_reference,
+            open_artist_reference_file,
+            update_social_preferences,
+            save_instagram_story_card,
+            open_instagram_stories_folder,
+            start_instagram_signin,
+            connect_instagram_profile,
+            disconnect_instagram,
+            start_discord_signin,
+            disconnect_discord,
+            invite_discord_bot,
+            refresh_discord_voice_channels,
+            discord_bot_summon,
+            discord_bot_play_selection,
+            discord_bot_control
         ])
         .run(tauri::generate_context!())
         .expect("error while running FREQ Tauri application");
@@ -6304,5 +6564,964 @@ fn get_diagnostics_bundle(state: State<'_, SharedState>) -> Result<DiagnosticsBu
 fn open_mailto_report(mailto_url: String) -> Result<(), String> {
     open_mailto_url(&mailto_url)
 }
+
+fn spawn_artist_reference_enrichment(
+    app: AppHandle,
+    state: SharedState,
+    force_clear: bool,
+    manual_trigger: bool,
+) {
+    let targets: Vec<String> = {
+        let mut guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if manual_trigger && guard.artist_ref_syncing {
+            return;
+        }
+        if !manual_trigger && (guard.artist_ref_bg_running || guard.artist_ref_syncing) {
+            return;
+        }
+
+        // Pull any manual or existing entries from artists.txt on disk and merge strictly deduplicated
+        if let Ok(file_artists) = FreqProfileStore::read_artist_reference_file() {
+            let mut split_clean: Vec<String> = Vec::new();
+            for raw in file_artists {
+                let parts = split_artist_collaborators(&raw);
+                for p in parts {
+                    split_clean.push(p);
+                }
+            }
+            guard.store.merge_library_artists(&split_clean);
+        }
+
+        // Also ingest current tracks in memory so playlist & liked artists + collabs are always up to date
+        let live_tracks: Vec<TrackItem> = guard
+            .liked_tracks
+            .iter()
+            .chain(guard.playlist_tracks.iter())
+            .cloned()
+            .collect();
+        guard.ingest_tracks_for_artist_ref(&live_tracks);
+        let _ = guard.store.write_artist_reference_file();
+
+        if force_clear {
+            guard.store.artist_graphs.clear();
+            guard.store.cached_buffet.community_playlists.clear();
+            guard.store.cached_buffet.discovered_tracks.clear();
+            guard.store.cached_buffet.updated_at = 0;
+            guard.discovered_tracks.clear();
+        }
+
+        let now = now_unix_secs();
+        let max_batch = if manual_trigger { 14 } else { 6 };
+
+        // Prioritize artists who have collaborations first so their genre clouds bridge cleanly,
+        // then remaining uncached/stale local reference artists.
+        let mut candidates: Vec<(String, usize)> = guard
+            .store
+            .library_artists
+            .iter()
+            .filter_map(|name| {
+                let key = FreqProfileStore::artist_canonical_key(name);
+                if key.is_empty() {
+                    return None;
+                }
+                if !force_clear {
+                    if let Some(existing) = guard.store.artist_graphs.get(&key) {
+                        let age = now.saturating_sub(existing.updated_at);
+                        if age < 7 * 86_400
+                            && (!existing.related_artists.is_empty()
+                                || !existing.youtube_verified_tracks.is_empty())
+                        {
+                            return None;
+                        }
+                    }
+                }
+                let collab_degree = guard
+                    .store
+                    .artist_collaborations
+                    .get(&key)
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                Some((name.clone(), collab_degree))
+            })
+            .collect();
+
+        candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+
+        let picked: Vec<String> = candidates
+            .into_iter()
+            .take(max_batch)
+            .map(|(name, _)| name)
+            .collect();
+
+        if picked.is_empty() {
+            if manual_trigger {
+                guard.store.artist_reference_last_synced = now;
+                let _ = guard.store.save();
+            }
+            return;
+        }
+
+        if manual_trigger {
+            guard.artist_ref_syncing = true;
+            guard.artist_ref_sync_progress = format!(
+                "Resyncing 0 of {} artists via Music-Map & genre cloud...",
+                picked.len()
+            );
+        } else {
+            guard.artist_ref_bg_running = true;
+        }
+        let _ = guard.store.save();
+        picked
+    };
+
+    if manual_trigger {
+        emit_snapshot(&app, &state);
+    }
+
+    let _ = thread::Builder::new()
+        .name("artist-reference-sync".to_string())
+        .spawn(move || {
+            let total = targets.len();
+            let mut synced_ok = 0usize;
+
+            for (idx, artist_name) in targets.into_iter().enumerate() {
+                if manual_trigger {
+                    if let Ok(mut guard) = state.lock() {
+                        guard.artist_ref_sync_progress = format!(
+                            "Mapping {} of {} ({artist_name}) via Music-Map...",
+                            idx + 1,
+                            total
+                        );
+                    }
+                    emit_snapshot(&app, &state);
+                }
+
+                let graph = fetch_artist_graph_zero_quota(&artist_name);
+                if !graph.artist.is_empty()
+                    && (!graph.related_artists.is_empty()
+                        || !graph.youtube_verified_tracks.is_empty()
+                        || !graph.community_playlists.is_empty()
+                        || !graph.genres.is_empty())
+                {
+                    if let Ok(mut guard) = state.lock() {
+                        // Deduplicated discovery tracks merge
+                        if !graph.youtube_verified_tracks.is_empty() {
+                            let mut merged: Vec<TrackItem> = Vec::new();
+                            let mut seen_v: HashSet<String> = HashSet::new();
+                            let mut seen_sig: HashSet<String> = HashSet::new();
+                            for tr in graph
+                                .youtube_verified_tracks
+                                .iter()
+                                .chain(guard.discovered_tracks.iter())
+                            {
+                                if merged.len() >= 30 {
+                                    break;
+                                }
+                                let vk = tr.video_id.trim().to_lowercase();
+                                let sig = format!(
+                                    "{}::{}",
+                                    tr.title.trim().to_lowercase(),
+                                    clean_artist_name(&tr.artist).to_lowercase()
+                                );
+                                if !vk.is_empty() && seen_v.insert(vk) && seen_sig.insert(sig) {
+                                    merged.push(tr.clone());
+                                }
+                            }
+                            guard.discovered_tracks = merged.clone();
+                            guard.store.cached_buffet.discovered_tracks = merged;
+                            guard.store.cached_buffet.updated_at = now_unix_secs();
+                        }
+
+                        // Deduplicated community playlists merge
+                        if !graph.community_playlists.is_empty() {
+                            let mut merged_cp: Vec<CachedCommunityPlaylist> = Vec::new();
+                            let mut seen_id: HashSet<String> = HashSet::new();
+                            let mut seen_sig: HashSet<String> = HashSet::new();
+                            for cp in graph
+                                .community_playlists
+                                .iter()
+                                .chain(guard.store.cached_buffet.community_playlists.iter())
+                            {
+                                if merged_cp.len() >= 14 {
+                                    break;
+                                }
+                                let pid = cp.id.trim().to_string();
+                                let psig = format!(
+                                    "{}::{}",
+                                    cp.title.trim().to_lowercase(),
+                                    cp.channel.trim().to_lowercase()
+                                );
+                                if !pid.is_empty()
+                                    && seen_id.insert(pid)
+                                    && seen_sig.insert(psig)
+                                {
+                                    merged_cp.push(cp.clone());
+                                }
+                            }
+                            guard.store.cached_buffet.community_playlists = merged_cp;
+                            guard.store.cached_buffet.updated_at = now_unix_secs();
+                        }
+
+                        let key = FreqProfileStore::artist_canonical_key(&graph.artist);
+                        if !key.is_empty() {
+                            guard.store.artist_graphs.insert(key, graph);
+                        }
+                        if guard.store.artist_graphs.len() > 240 {
+                            let mut entries: Vec<(String, u64)> = guard
+                                .store
+                                .artist_graphs
+                                .iter()
+                                .map(|(k, v)| (k.clone(), v.updated_at))
+                                .collect();
+                            entries.sort_by_key(|(_, ts)| *ts);
+                            let excess = guard.store.artist_graphs.len().saturating_sub(240);
+                            for (old_k, _) in entries.into_iter().take(excess) {
+                                guard.store.artist_graphs.remove(&old_k);
+                            }
+                        }
+                        synced_ok += 1;
+                    }
+                }
+
+                // Polite pacing so Music-Map / ListenBrainz / Deezer stay responsive and never throttle
+                if idx + 1 < total {
+                    thread::sleep(Duration::from_millis(if manual_trigger { 900 } else { 1800 }));
+                }
+            }
+
+            if let Ok(mut guard) = state.lock() {
+                guard.artist_ref_syncing = false;
+                guard.artist_ref_bg_running = false;
+                guard.artist_ref_sync_progress.clear();
+                guard.store.artist_reference_last_synced = now_unix_secs();
+                let _ = guard.store.write_artist_reference_file();
+                let _ = guard.store.save();
+            }
+            emit_snapshot(&app, &state);
+            if manual_trigger {
+                emit_toast(
+                    &app,
+                    format!(
+                        "Resynced {synced_ok} artist maps from artists.txt & refreshed Explore suggestions."
+                    ),
+                    false,
+                );
+            }
+        });
+}
+
+#[tauri::command]
+fn sync_library_artists(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    artists: Vec<String>,
+    collab_pairs: Option<Vec<(String, String)>>,
+) -> Result<ArtistReferenceStatus, String> {
+    let mut split_clean: Vec<String> = Vec::new();
+    for raw in artists {
+        for part in split_artist_collaborators(&raw) {
+            split_clean.push(part);
+        }
+    }
+
+    let (status, should_enrich) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let list_changed = guard.store.merge_library_artists(&split_clean);
+        let mut collab_changed = false;
+        if let Some(pairs) = collab_pairs {
+            for (a, b) in pairs {
+                let pa = split_artist_collaborators(&a);
+                let pb = split_artist_collaborators(&b);
+                for x in &pa {
+                    for y in &pb {
+                        if guard.store.record_artist_collaboration(x, y) {
+                            collab_changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if list_changed || collab_changed {
+            let _ = guard.store.write_artist_reference_file();
+            let _ = guard.store.save();
+        }
+        let has_uncached = guard.store.library_artists.iter().any(|name| {
+            let key = FreqProfileStore::artist_canonical_key(name);
+            !key.is_empty() && !guard.store.artist_graphs.contains_key(&key)
+        });
+        (guard.artist_reference_status(), has_uncached)
+    };
+
+    if should_enrich {
+        spawn_artist_reference_enrichment(app.clone(), state.inner().clone(), false, false);
+    }
+    emit_snapshot(&app, state.inner());
+    Ok(status)
+}
+
+#[tauri::command]
+fn resync_artist_reference(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    force_clear: Option<bool>,
+) -> Result<(), String> {
+    let clear = force_clear.unwrap_or(true);
+    spawn_artist_reference_enrichment(app, state.inner().clone(), clear, true);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_artist_reference_file(state: State<'_, SharedState>) -> Result<(), String> {
+    let path = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.write_artist_reference_file()?
+    };
+    let folder = path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or(path);
+    open_folder_in_file_manager(&folder)
+}
+
+impl BackendState {
+    fn socials_snapshot(&self) -> SocialsSnapshot {
+        let s = &self.store.social_state;
+        let stories_dir = FreqProfileStore::stories_dir_path()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| "stories".to_string());
+        SocialsSnapshot {
+            instagram_connected: s.instagram_connected,
+            instagram_app_id: s.instagram_app_id.clone(),
+            instagram_redirect_uri: INSTAGRAM_LOOPBACK_REDIRECT_URI.to_string(),
+            instagram_user_id: s.instagram_user_id.clone(),
+            instagram_handle: s.instagram_handle.clone(),
+            instagram_display_name: s.instagram_display_name.clone(),
+            instagram_avatar_url: s.instagram_avatar_url.clone(),
+            instagram_connection_mode: s.instagram_connection_mode.clone(),
+            instagram_story_style: if s.instagram_story_style.trim().is_empty() {
+                "studio".to_string()
+            } else {
+                s.instagram_story_style.clone()
+            },
+            instagram_include_lyric: s.instagram_include_lyric,
+            instagram_shares_count: s.instagram_shares_count,
+            stories_dir,
+            discord_connected: s.discord_connected,
+            discord_client_id: s.discord_client_id.clone(),
+            discord_redirect_uri: DISCORD_LOOPBACK_REDIRECT_URI.to_string(),
+            discord_user_id: s.discord_user_id.clone(),
+            discord_username: s.discord_username.clone(),
+            discord_global_name: s.discord_global_name.clone(),
+            discord_avatar_url: s.discord_avatar_url.clone(),
+            discord_has_bot_token: !s.discord_bot_token.trim().is_empty(),
+            discord_bot_bridge_url: s.discord_bot_bridge_url.clone(),
+            discord_guilds: s.discord_guilds.clone(),
+            discord_active_guild_id: s.discord_active_guild_id.clone(),
+            discord_active_channel_id: s.discord_active_channel_id.clone(),
+            discord_active_channel_name: s.discord_active_channel_name.clone(),
+            discord_bot_in_voice: s.discord_bot_in_voice,
+            discord_bot_paused: s.discord_bot_paused,
+            discord_sync_playback: s.discord_sync_playback,
+            discord_rich_presence: s.discord_rich_presence,
+            discord_bot_queue: s.discord_bot_queue.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SocialPreferencesPatch {
+    instagram_handle: Option<String>,
+    instagram_story_style: Option<String>,
+    instagram_include_lyric: Option<bool>,
+    discord_client_id: Option<String>,
+    discord_bot_token: Option<String>,
+    discord_bot_bridge_url: Option<String>,
+    discord_sync_playback: Option<bool>,
+    discord_rich_presence: Option<bool>,
+}
+
+#[tauri::command]
+fn update_social_preferences(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    patch: SocialPreferencesPatch,
+) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let s = &mut guard.store.social_state;
+        if let Some(h) = patch.instagram_handle {
+            s.instagram_handle = h.trim().trim_start_matches('@').chars().take(32).collect();
+        }
+        if let Some(style) = patch.instagram_story_style {
+            let st = style.trim().to_lowercase();
+            if matches!(st.as_str(), "studio" | "minimal" | "lyrics") {
+                s.instagram_story_style = st;
+            }
+        }
+        if let Some(inc) = patch.instagram_include_lyric {
+            s.instagram_include_lyric = inc;
+        }
+        if let Some(cid) = patch.discord_client_id {
+            s.discord_client_id = cid.trim().chars().filter(|c| c.is_ascii_digit()).collect();
+        }
+        if let Some(tok) = patch.discord_bot_token {
+            s.discord_bot_token = tok.trim().to_string();
+        }
+        if let Some(url) = patch.discord_bot_bridge_url {
+            s.discord_bot_bridge_url = url.trim().to_string();
+        }
+        if let Some(sync) = patch.discord_sync_playback {
+            s.discord_sync_playback = sync;
+        }
+        if let Some(rpc) = patch.discord_rich_presence {
+            s.discord_rich_presence = rpc;
+        }
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    Ok(())
+}
+
+#[tauri::command]
+fn save_instagram_story_card(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    filename: String,
+    png_base64: String,
+    open_instagram: Option<bool>,
+) -> Result<String, String> {
+    if png_base64.len() > 16 * 1024 * 1024 {
+        return Err("Story image payload exceeded the 12 MB safety limit.".to_string());
+    }
+    let bytes = decode_base64_standard(&png_base64)?;
+    if bytes.len() < 128 {
+        return Err("Generated Story image was empty.".to_string());
+    }
+    let dir = FreqProfileStore::stories_dir_path()?;
+    let safe_stem: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect();
+    let final_name = if safe_stem.is_empty() {
+        format!("freq-story-{}.png", now_unix_secs())
+    } else if safe_stem.to_lowercase().ends_with(".png") {
+        safe_stem
+    } else {
+        format!("{safe_stem}.png")
+    };
+    let path = dir.join(final_name);
+    std::fs::write(&path, bytes).map_err(|e| format!("Could not save Instagram Story PNG: {e}"))?;
+
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.social_state.instagram_shares_count = guard
+            .store
+            .social_state
+            .instagram_shares_count
+            .saturating_add(1);
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+
+    if open_instagram.unwrap_or(false) {
+        let _ = open_instagram_web();
+    }
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn open_instagram_stories_folder() -> Result<(), String> {
+    let dir = FreqProfileStore::stories_dir_path()?;
+    open_folder_in_file_manager(&dir)
+}
+
+#[tauri::command]
+fn start_instagram_signin(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    app_id: Option<String>,
+    app_secret: Option<String>,
+) -> Result<(), String> {
+    let resolved_id = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if let Some(id) = app_id {
+            let clean: String = id.trim().chars().filter(|c| c.is_ascii_digit()).collect();
+            if !clean.is_empty() {
+                guard.store.social_state.instagram_app_id = clean;
+                let _ = guard.store.save();
+            }
+        }
+        guard.store.social_state.instagram_app_id.clone()
+    };
+    let secret = app_secret.unwrap_or_default().trim().to_string();
+    if resolved_id.len() < 8 {
+        return Err(
+            "Enter a valid Instagram / Meta App ID from developers.facebook.com first.".to_string(),
+        );
+    }
+    if secret.is_empty() {
+        return Err(
+            "Enter your Instagram App Secret (required by Meta's OAuth token endpoint) or use Instagram Profile linking."
+                .to_string(),
+        );
+    }
+    let shared = state.inner().clone();
+    emit_toast(&app, "Opening Instagram authorization...".to_string(), false);
+    thread::spawn(move || match run_instagram_oauth_flow(resolved_id, secret) {
+        Ok(res) => {
+            let handle_clean = res.username.trim().trim_start_matches('@').to_string();
+            let disp_label = if !handle_clean.is_empty() {
+                format!("@{handle_clean}")
+            } else if !res.display_name.trim().is_empty() {
+                res.display_name.clone()
+            } else {
+                "Instagram".to_string()
+            };
+            if let Ok(mut guard) = shared.lock() {
+                let s = &mut guard.store.social_state;
+                s.instagram_connected = true;
+                s.instagram_connection_mode = "oauth".to_string();
+                s.instagram_access_token = res.access_token;
+                s.instagram_expires_at = now_unix_secs().saturating_add(res.expires_in);
+                s.instagram_user_id = res.user_id;
+                if !handle_clean.is_empty() {
+                    s.instagram_handle = handle_clean;
+                }
+                s.instagram_display_name = res.display_name;
+                s.instagram_avatar_url = res.avatar_url;
+                let _ = guard.store.save();
+            }
+            emit_snapshot(&app, &shared);
+            emit_toast(&app, format!("Connected Instagram as {disp_label}."), false);
+        }
+        Err(err) => {
+            emit_toast(&app, err, true);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn connect_instagram_profile(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    handle: String,
+    display_name: Option<String>,
+) -> Result<(), String> {
+    let clean_handle: String = handle
+        .trim()
+        .trim_start_matches('@')
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '.')
+        .take(30)
+        .collect();
+    if clean_handle.is_empty() {
+        return Err("Enter your Instagram @username to link your profile.".to_string());
+    }
+    let clean_name = display_name
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(48)
+        .collect::<String>();
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let s = &mut guard.store.social_state;
+        s.instagram_connected = true;
+        s.instagram_connection_mode = "profile".to_string();
+        s.instagram_handle = clean_handle.clone();
+        s.instagram_display_name = if clean_name.is_empty() {
+            clean_handle.clone()
+        } else {
+            clean_name
+        };
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    emit_toast(&app, format!("Connected Instagram as @{clean_handle}."), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn disconnect_instagram(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let s = &mut guard.store.social_state;
+        s.instagram_connected = false;
+        s.instagram_connection_mode.clear();
+        s.instagram_access_token.clear();
+        s.instagram_expires_at = 0;
+        s.instagram_user_id.clear();
+        s.instagram_display_name.clear();
+        s.instagram_avatar_url.clear();
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    emit_toast(&app, "Disconnected Instagram account.".to_string(), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn start_discord_signin(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<(), String> {
+    let resolved_cid = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if let Some(cid) = client_id {
+            let clean: String = cid.trim().chars().filter(|c| c.is_ascii_digit()).collect();
+            if !clean.is_empty() {
+                guard.store.social_state.discord_client_id = clean;
+                let _ = guard.store.save();
+            }
+        }
+        guard.store.social_state.discord_client_id.clone()
+    };
+    if resolved_cid.trim().is_empty() {
+        return Err(
+            "Enter your Discord Application Client ID from discord.com/developers/applications first."
+                .to_string(),
+        );
+    }
+
+    let secret = client_secret.unwrap_or_default();
+    let shared = state.inner().clone();
+    emit_toast(&app, "Opening Discord authorization in your browser...".to_string(), false);
+    thread::spawn(move || match run_discord_oauth_pkce_flow(resolved_cid, secret) {
+        Ok(res) => {
+            let bot_token = shared
+                .lock()
+                .ok()
+                .map(|g| g.store.social_state.discord_bot_token.clone())
+                .unwrap_or_default();
+
+            let mut guilds = res.guilds;
+            if !bot_token.trim().is_empty() {
+                for g in guilds.iter_mut().take(6) {
+                    if let Ok(chans) = fetch_discord_guild_voice_channels(&bot_token, &g.id) {
+                        if !chans.is_empty() {
+                            g.bot_present = true;
+                            g.voice_channels = chans;
+                        }
+                    }
+                }
+            }
+
+            let first_gid = guilds.first().map(|g| g.id.clone()).unwrap_or_default();
+            let username_disp = if !res.global_name.trim().is_empty() {
+                res.global_name.clone()
+            } else {
+                res.username.clone()
+            };
+
+            if let Ok(mut guard) = shared.lock() {
+                let s = &mut guard.store.social_state;
+                s.discord_connected = true;
+                s.discord_access_token = res.access_token;
+                s.discord_refresh_token = res.refresh_token;
+                s.discord_expires_at = now_unix_secs().saturating_add(res.expires_in);
+                s.discord_user_id = res.user_id;
+                s.discord_username = res.username;
+                s.discord_global_name = res.global_name;
+                s.discord_avatar_url = res.avatar_url;
+                s.discord_guilds = guilds;
+                if s.discord_active_guild_id.is_empty() {
+                    s.discord_active_guild_id = first_gid;
+                }
+                let _ = guard.store.save();
+            }
+            emit_snapshot(&app, &shared);
+            emit_toast(&app, format!("Connected Discord as {username_disp}."), false);
+        }
+        Err(err) => {
+            emit_toast(&app, err, true);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn disconnect_discord(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let s = &mut guard.store.social_state;
+        s.discord_connected = false;
+        s.discord_access_token.clear();
+        s.discord_refresh_token.clear();
+        s.discord_expires_at = 0;
+        s.discord_user_id.clear();
+        s.discord_username.clear();
+        s.discord_global_name.clear();
+        s.discord_avatar_url.clear();
+        s.discord_guilds.clear();
+        s.discord_active_guild_id.clear();
+        s.discord_active_channel_id.clear();
+        s.discord_active_channel_name.clear();
+        s.discord_bot_in_voice = false;
+        s.discord_bot_paused = false;
+        s.discord_bot_queue.clear();
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    emit_toast(&app, "Disconnected Discord account.".to_string(), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn invite_discord_bot(
+    state: State<'_, SharedState>,
+    guild_id: Option<String>,
+) -> Result<String, String> {
+    let cid = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.social_state.discord_client_id.clone()
+    };
+    open_discord_bot_invite_url(&cid, guild_id.as_deref())
+}
+
+#[tauri::command]
+fn refresh_discord_voice_channels(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    guild_id: String,
+) -> Result<(), String> {
+    let gid = guild_id.trim().to_string();
+    let bot_token = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.social_state.discord_active_guild_id = gid.clone();
+        let _ = guard.store.save();
+        guard.store.social_state.discord_bot_token.clone()
+    };
+    emit_snapshot(&app, state.inner());
+    if bot_token.trim().is_empty() || gid.is_empty() {
+        return Ok(());
+    }
+    let shared = state.inner().clone();
+    thread::spawn(move || match fetch_discord_guild_voice_channels(&bot_token, &gid) {
+        Ok(chans) => {
+            if let Ok(mut guard) = shared.lock() {
+                if let Some(g) = guard
+                    .store
+                    .social_state
+                    .discord_guilds
+                    .iter_mut()
+                    .find(|x| x.id == gid)
+                {
+                    g.bot_present = true;
+                    g.voice_channels = chans;
+                }
+                let _ = guard.store.save();
+            }
+            emit_snapshot(&app, &shared);
+        }
+        Err(err) => {
+            emit_toast(&app, format!("Could not load server voice channels: {err}"), true);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn discord_bot_summon(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    guild_id: String,
+    channel_id: String,
+    channel_name: String,
+) -> Result<(), String> {
+    let gid = guild_id.trim().to_string();
+    let cid = channel_id.trim().to_string();
+    let cname = channel_name.trim().to_string();
+    if gid.is_empty() || cid.is_empty() {
+        return Err("Choose a Discord server and voice channel first.".to_string());
+    }
+    let (bridge_url, bot_token) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let s = &mut guard.store.social_state;
+        s.discord_active_guild_id = gid.clone();
+        s.discord_active_channel_id = cid.clone();
+        s.discord_active_channel_name = if cname.is_empty() {
+            "Voice Channel".to_string()
+        } else {
+            cname.clone()
+        };
+        s.discord_bot_in_voice = true;
+        s.discord_bot_paused = false;
+        let _ = guard.store.save();
+        (s.discord_bot_bridge_url.clone(), s.discord_bot_token.clone())
+    };
+    emit_snapshot(&app, state.inner());
+
+    if !bridge_url.trim().is_empty() {
+        let app_c = app.clone();
+        let ch_label = cname.clone();
+        thread::spawn(move || {
+            let payload = serde_json::json!({
+                "guild_id": gid,
+                "channel_id": cid,
+                "channel_name": ch_label,
+            });
+            match dispatch_discord_bot_bridge(&bridge_url, &bot_token, "/api/v1/voice/join", payload) {
+                Ok(_) => emit_toast(&app_c, format!("FREQ Bot joined #{ch_label}."), false),
+                Err(err) => emit_toast(&app_c, format!("Bot bridge warning: {err}"), true),
+            }
+        });
+    } else {
+        emit_toast(
+            &app,
+            format!("FREQ Bot session linked to #{cname}. Add a Bot Bridge URL or use /freq join in Discord for live voice audio."),
+            false,
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn discord_bot_play_selection(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    tracks: Vec<DiscordQueuedTrack>,
+    label: String,
+) -> Result<(), String> {
+    if tracks.is_empty() {
+        return Err("No playable tracks in that selection.".to_string());
+    }
+    let mut deduped: Vec<DiscordQueuedTrack> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for mut t in tracks.into_iter().take(40) {
+        let sig = if !t.video_id.trim().is_empty() {
+            t.video_id.trim().to_lowercase()
+        } else {
+            format!("{}::{}", t.title.trim().to_lowercase(), t.artist.trim().to_lowercase())
+        };
+        if !seen.insert(sig) {
+            continue;
+        }
+        if t.url.trim().is_empty() && !t.video_id.trim().is_empty() {
+            t.url = format!("https://music.youtube.com/watch?v={}", t.video_id.trim());
+        }
+        deduped.push(t);
+    }
+
+    let (bridge_url, bot_token, gid, cid, cname) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let s = &mut guard.store.social_state;
+        s.discord_bot_queue = deduped.clone();
+        s.discord_bot_paused = false;
+        let _ = guard.store.save();
+        (
+            s.discord_bot_bridge_url.clone(),
+            s.discord_bot_token.clone(),
+            s.discord_active_guild_id.clone(),
+            s.discord_active_channel_id.clone(),
+            s.discord_active_channel_name.clone(),
+        )
+    };
+    emit_snapshot(&app, state.inner());
+
+    let count = deduped.len();
+    if !bridge_url.trim().is_empty() && !gid.is_empty() && !cid.is_empty() {
+        let app_c = app.clone();
+        let lbl = label.clone();
+        thread::spawn(move || {
+            let payload = serde_json::json!({
+                "guild_id": gid,
+                "channel_id": cid,
+                "label": lbl,
+                "tracks": deduped,
+            });
+            match dispatch_discord_bot_bridge(&bridge_url, &bot_token, "/api/v1/voice/play", payload) {
+                Ok(_) => emit_toast(
+                    &app_c,
+                    format!("Queued {count} track(s) from '{lbl}' on FREQ Bot in #{cname}."),
+                    false,
+                ),
+                Err(err) => emit_toast(&app_c, format!("Bot bridge warning: {err}"), true),
+            }
+        });
+    } else {
+        emit_toast(
+            &app,
+            format!("Loaded {count} track(s) from '{label}' into FREQ Bot queue."),
+            false,
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn discord_bot_control(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    action: String,
+) -> Result<(), String> {
+    let act = action.trim().to_lowercase();
+    let (bridge_url, bot_token, gid, cid) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let s = &mut guard.store.social_state;
+        match act.as_str() {
+            "pause_resume" => {
+                s.discord_bot_paused = !s.discord_bot_paused;
+            }
+            "skip" => {
+                if !s.discord_bot_queue.is_empty() {
+                    s.discord_bot_queue.remove(0);
+                }
+            }
+            "clear" => {
+                s.discord_bot_queue.clear();
+            }
+            "leave" => {
+                s.discord_bot_in_voice = false;
+                s.discord_bot_paused = false;
+                s.discord_bot_queue.clear();
+            }
+            _ => return Err("Unknown Discord bot control action.".to_string()),
+        }
+        let _ = guard.store.save();
+        (
+            s.discord_bot_bridge_url.clone(),
+            s.discord_bot_token.clone(),
+            s.discord_active_guild_id.clone(),
+            s.discord_active_channel_id.clone(),
+        )
+    };
+    emit_snapshot(&app, state.inner());
+
+    if !bridge_url.trim().is_empty() && !gid.is_empty() {
+        let endpoint = if act == "leave" {
+            "/api/v1/voice/leave"
+        } else {
+            "/api/v1/voice/control"
+        };
+        thread::spawn(move || {
+            let _ = dispatch_discord_bot_bridge(
+                &bridge_url,
+                &bot_token,
+                endpoint,
+                serde_json::json!({
+                    "guild_id": gid,
+                    "channel_id": cid,
+                    "action": act,
+                }),
+            );
+        });
+    }
+    Ok(())
+}
+
+
 
 

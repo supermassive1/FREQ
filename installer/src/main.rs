@@ -28,7 +28,7 @@ mod win_installer {
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const WIN_W: i32 = 544;
-    const WIN_H: i32 = 278;
+    const WIN_H: i32 = 384;
 
     const WM_DESTROY: u32 = 0x0002;
     const WM_PAINT: u32 = 0x000F;
@@ -247,13 +247,46 @@ mod win_installer {
     static PROGRESS_PCT: AtomicU32 = AtomicU32::new(0);
     static COMPLETED: AtomicBool = AtomicBool::new(false);
     static CANCELLED: AtomicBool = AtomicBool::new(false);
-    static HOVER_PART: AtomicU32 = AtomicU32::new(0); // 1=min, 2=close, 3=action_btn
+    static HOVER_PART: AtomicU32 = AtomicU32::new(0); // 1=min, 2=close, 3=action_btn, 4..6=experience cards
+    static EXPERIENCE_CHOICE: AtomicU32 = AtomicU32::new(1); // 0=Beginner, 1=Average, 2=Power
     static ANIM_TICK: AtomicU32 = AtomicU32::new(0);
     static STATE: OnceLock<Mutex<InstallState>> = OnceLock::new();
 
     fn rect_min() -> Rect { Rect { left: WIN_W - 84, top: 0, right: WIN_W - 42, bottom: 38 } }
     fn rect_close() -> Rect { Rect { left: WIN_W - 42, top: 0, right: WIN_W, bottom: 38 } }
-    fn rect_action() -> Rect { Rect { left: WIN_W - 184, top: 218, right: WIN_W - 22, bottom: 254 } }
+    fn rect_action() -> Rect { Rect { left: WIN_W - 184, top: 324, right: WIN_W - 22, bottom: 360 } }
+    fn rect_exp(idx: u32) -> Rect {
+        let w = 160;
+        let gap = 8;
+        let left = 24 + (idx as i32) * (w + gap);
+        Rect { left, top: 160, right: left + w, bottom: 210 }
+    }
+
+    fn experience_code(idx: u32) -> &'static str {
+        match idx {
+            0 => "Beginner",
+            2 => "Power",
+            _ => "Average",
+        }
+    }
+
+    fn experience_label(idx: u32) -> &'static str {
+        match idx {
+            0 => "Beginner",
+            2 => "Advanced Power User",
+            _ => "Average User",
+        }
+    }
+
+    fn write_experience_seed() {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let data_dir = PathBuf::from(appdata).join("FREQ").join("FREQ").join("data");
+            if fs::create_dir_all(&data_dir).is_ok() {
+                let code = experience_code(EXPERIENCE_CHOICE.load(Ordering::Relaxed));
+                let _ = fs::write(data_dir.join("install-experience.txt"), code);
+            }
+        }
+    }
 
     fn set_status(hwnd_raw: usize, pct: u32, msg: &str) {
         PROGRESS_PCT.store(pct.min(100), Ordering::SeqCst);
@@ -431,11 +464,13 @@ mod win_installer {
                 g.installed_exe = Some(exe_path);
             }
         }
+        write_experience_seed();
         COMPLETED.store(true, Ordering::SeqCst);
         set_status(hwnd_raw, 100, "Soundcheck complete! Ready to open FREQ Launcher.");
     }
 
     fn launch_freq() {
+        write_experience_seed();
         if let Some(m) = STATE.get() {
             if let Ok(g) = m.lock() {
                 if let Some(ref exe) = g.installed_exe {
@@ -490,13 +525,13 @@ mod win_installer {
 
         // Footer strip (#191919)
         let br_foot = CreateSolidBrush(rgb(25, 25, 25));
-        let rc_foot = Rect { left: 0, top: 196, right: WIN_W, bottom: WIN_H };
+        let rc_foot = Rect { left: 0, top: 302, right: WIN_W, bottom: WIN_H };
         FillRect(mem_dc, &rc_foot, br_foot);
         DeleteObject(br_foot);
 
         // Subtle divider line above footer
         let br_div = CreateSolidBrush(rgb(46, 46, 46));
-        let rc_div = Rect { left: 1, top: 196, right: WIN_W - 1, bottom: 197 };
+        let rc_div = Rect { left: 1, top: 302, right: WIN_W - 1, bottom: 303 };
         FillRect(mem_dc, &rc_div, br_div);
         DeleteObject(br_div);
 
@@ -576,6 +611,93 @@ mod win_installer {
         SelectObject(mem_dc, old_f);
         DeleteObject(f_pub);
 
+        // Experience Preference Selector (Beginner / Average User / Advanced Power User)
+        let exp_sel = EXPERIENCE_CHOICE.load(Ordering::Relaxed);
+        let f_exp_hdr = make_font(-12, FW_SEMIBOLD, "Segoe UI");
+        let old_f = SelectObject(mem_dc, f_exp_hdr);
+        SetTextColor(mem_dc, rgb(230, 230, 230));
+        let mut r_eh = Rect { left: 24, top: 138, right: 260, bottom: 156 };
+        let s_eh = wide("Choose your experience");
+        DrawTextW(mem_dc, s_eh.as_ptr(), -1, &mut r_eh, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(mem_dc, old_f);
+        DeleteObject(f_exp_hdr);
+
+        let f_exp_sub = make_font(-11, FW_NORMAL, "Segoe UI");
+        let old_f = SelectObject(mem_dc, f_exp_sub);
+        SetTextColor(mem_dc, rgb(156, 156, 156));
+        let mut r_es = Rect { left: 260, top: 138, right: WIN_W - 24, bottom: 156 };
+        let s_es = wide("Change anytime in Launcher or Settings");
+        DrawTextW(mem_dc, s_es.as_ptr(), -1, &mut r_es, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(mem_dc, old_f);
+        DeleteObject(f_exp_sub);
+
+        let exp_cards: [(&str, &str); 3] = [
+            ("Beginner", "Light & guided"),
+            ("Average User", "Clean & familiar"),
+            ("Advanced Power User", "Shortcuts & pro tips"),
+        ];
+        for (i, (title, sub)) in exp_cards.iter().enumerate() {
+            let idx = i as u32;
+            let rc = rect_exp(idx);
+            let is_sel = exp_sel == idx;
+            let is_hov = hov == (4 + idx);
+            let bg = if is_sel {
+                rgb(42, 51, 45)
+            } else if is_hov {
+                rgb(44, 44, 44)
+            } else {
+                rgb(38, 38, 38)
+            };
+            let bd = if is_sel {
+                rgb(74, 222, 128)
+            } else if is_hov {
+                rgb(76, 76, 76)
+            } else {
+                rgb(54, 54, 54)
+            };
+            let br_c = CreateSolidBrush(bg);
+            let pen_c = CreatePen(PS_SOLID, 1, bd);
+            let ob = SelectObject(mem_dc, br_c);
+            let op = SelectObject(mem_dc, pen_c);
+            RoundRect(mem_dc, rc.left, rc.top, rc.right, rc.bottom, 8, 8);
+            SelectObject(mem_dc, ob);
+            SelectObject(mem_dc, op);
+            DeleteObject(br_c);
+            DeleteObject(pen_c);
+
+            let f_ct = make_font(-12, FW_SEMIBOLD, "Segoe UI");
+            let of = SelectObject(mem_dc, f_ct);
+            SetTextColor(mem_dc, rgb(250, 250, 250));
+            let mut rt = Rect { left: rc.left + 10, top: rc.top + 8, right: rc.right - 8, bottom: rc.top + 26 };
+            let st = wide(title);
+            DrawTextW(mem_dc, st.as_ptr(), -1, &mut rt, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            SelectObject(mem_dc, of);
+            DeleteObject(f_ct);
+
+            let f_cs = make_font(-11, FW_NORMAL, "Segoe UI");
+            let of = SelectObject(mem_dc, f_cs);
+            SetTextColor(mem_dc, if is_sel { rgb(134, 239, 172) } else { rgb(156, 156, 156) });
+            let mut rs = Rect { left: rc.left + 10, top: rc.top + 26, right: rc.right - 8, bottom: rc.bottom - 6 };
+            let ss = wide(sub);
+            DrawTextW(mem_dc, ss.as_ptr(), -1, &mut rs, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            SelectObject(mem_dc, of);
+            DeleteObject(f_cs);
+        }
+
+        let detail_txt = match exp_sel {
+            0 => "Fewer inputs, streamlined settings, and helpful tips across the app.",
+            2 => "Full controls plus reminders for deeper shortcuts, sync, and sharing tools.",
+            _ => "Standard streaming layout without tip banners — jump straight in.",
+        };
+        let f_det = make_font(-11, FW_NORMAL, "Segoe UI");
+        let old_f = SelectObject(mem_dc, f_det);
+        SetTextColor(mem_dc, rgb(172, 172, 172));
+        let mut r_det = Rect { left: 24, top: 215, right: WIN_W - 24, bottom: 233 };
+        let s_det = wide(detail_txt);
+        DrawTextW(mem_dc, s_det.as_ptr(), -1, &mut r_det, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        SelectObject(mem_dc, old_f);
+        DeleteObject(f_det);
+
         // Status label directly above progress bar
         let (status_str, failed) = STATE
             .get()
@@ -586,7 +708,7 @@ mod win_installer {
         let f_st = make_font(-14, FW_SEMIBOLD, "Segoe UI");
         let old_f = SelectObject(mem_dc, f_st);
         SetTextColor(mem_dc, if failed { rgb(248, 113, 113) } else { rgb(244, 244, 244) });
-        let mut r_st = Rect { left: 24, top: 142, right: WIN_W - 24, bottom: 164 };
+        let mut r_st = Rect { left: 24, top: 246, right: WIN_W - 24, bottom: 268 };
         let s_st = wide(&status_str);
         DrawTextW(mem_dc, s_st.as_ptr(), -1, &mut r_st, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         SelectObject(mem_dc, old_f);
@@ -597,7 +719,7 @@ mod win_installer {
         let bar_r = WIN_W - 24;
         let bar_w = bar_r - bar_l;
         let br_track = CreateSolidBrush(rgb(79, 79, 79));
-        let rc_track = Rect { left: bar_l, top: 170, right: bar_r, bottom: 173 };
+        let rc_track = Rect { left: bar_l, top: 274, right: bar_r, bottom: 277 };
         FillRect(mem_dc, &rc_track, br_track);
         DeleteObject(br_track);
 
@@ -605,7 +727,7 @@ mod win_installer {
         if failed && pct > 0 {
             let fill_w = ((bar_w * pct) / 100).max(24).min(bar_w);
             let br_err = CreateSolidBrush(rgb(239, 68, 68));
-            let rc_err = Rect { left: bar_l, top: 169, right: bar_l + fill_w, bottom: 174 };
+            let rc_err = Rect { left: bar_l, top: 273, right: bar_l + fill_w, bottom: 278 };
             FillRect(mem_dc, &rc_err, br_err);
             DeleteObject(br_err);
         } else if pct > 0 {
@@ -651,7 +773,7 @@ mod win_installer {
                     )
                 };
                 let br_seg = CreateSolidBrush(rgb(r, g, b));
-                let rc_seg = Rect { left: x, top: 169, right: nx, bottom: 174 };
+                let rc_seg = Rect { left: x, top: 273, right: nx, bottom: 278 };
                 FillRect(mem_dc, &rc_seg, br_seg);
                 DeleteObject(br_seg);
                 x = nx;
@@ -659,12 +781,12 @@ mod win_installer {
         }
 
         // Footer Left: Clean square F badge + version & privacy metadata
-        draw_f_mark(mem_dc, 24, 214, 42, 10);
+        draw_f_mark(mem_dc, 24, 320, 42, 10);
 
         let f_meta_h = make_font(-13, FW_BOLD, "Segoe UI");
         let old_f = SelectObject(mem_dc, f_meta_h);
         SetTextColor(mem_dc, rgb(242, 242, 242));
-        let mut r_mh = Rect { left: 78, top: 212, right: 330, bottom: 230 };
+        let mut r_mh = Rect { left: 78, top: 318, right: 336, bottom: 336 };
         let s_mh = wide(&format!("FREQ v{VERSION}"));
         DrawTextW(mem_dc, s_mh.as_ptr(), -1, &mut r_mh, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         SelectObject(mem_dc, old_f);
@@ -673,12 +795,12 @@ mod win_installer {
         let f_meta_s = make_font(-11, FW_NORMAL, "Segoe UI");
         let old_f = SelectObject(mem_dc, f_meta_s);
         SetTextColor(mem_dc, rgb(172, 172, 172));
-        let mut r_ms1 = Rect { left: 78, top: 230, right: 330, bottom: 245 };
+        let mut r_ms1 = Rect { left: 78, top: 336, right: 336, bottom: 351 };
         let s_ms1 = wide("Native Desktop Music Player");
         DrawTextW(mem_dc, s_ms1.as_ptr(), -1, &mut r_ms1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        let mut r_ms2 = Rect { left: 78, top: 245, right: 330, bottom: 260 };
-        let s_ms2 = wide("Privacy-First • Free • Local Profile");
-        DrawTextW(mem_dc, s_ms2.as_ptr(), -1, &mut r_ms2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        let mut r_ms2 = Rect { left: 78, top: 351, right: 336, bottom: 366 };
+        let s_ms2 = wide(&format!("Privacy-First • Free • {}", experience_label(exp_sel)));
+        DrawTextW(mem_dc, s_ms2.as_ptr(), -1, &mut r_ms2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         SelectObject(mem_dc, old_f);
         DeleteObject(f_meta_s);
 
@@ -757,6 +879,12 @@ mod win_installer {
                         2
                     } else if rect_action().contains(x, y) {
                         3
+                    } else if rect_exp(0).contains(x, y) {
+                        4
+                    } else if rect_exp(1).contains(x, y) {
+                        5
+                    } else if rect_exp(2).contains(x, y) {
+                        6
                     } else {
                         0
                     };
@@ -774,6 +902,18 @@ mod win_installer {
                     } else if rect_close().contains(x, y) {
                         CANCELLED.store(true, Ordering::SeqCst);
                         DestroyWindow(hwnd);
+                    } else if rect_exp(0).contains(x, y) {
+                        EXPERIENCE_CHOICE.store(0, Ordering::SeqCst);
+                        if COMPLETED.load(Ordering::Relaxed) { write_experience_seed(); }
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    } else if rect_exp(1).contains(x, y) {
+                        EXPERIENCE_CHOICE.store(1, Ordering::SeqCst);
+                        if COMPLETED.load(Ordering::Relaxed) { write_experience_seed(); }
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
+                    } else if rect_exp(2).contains(x, y) {
+                        EXPERIENCE_CHOICE.store(2, Ordering::SeqCst);
+                        if COMPLETED.load(Ordering::Relaxed) { write_experience_seed(); }
+                        InvalidateRect(hwnd, std::ptr::null(), 0);
                     } else if rect_action().contains(x, y) {
                         if COMPLETED.load(Ordering::Relaxed) {
                             launch_freq();

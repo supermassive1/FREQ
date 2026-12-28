@@ -1,4 +1,3 @@
-use crate::storage::TrackItem;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -51,12 +50,4 @@ pub fn catalog_providers() -> Vec<ProviderSummary> {
             availability: ProviderAvailability::ComingSoon,
         },
     ]
-}
-
-#[allow(dead_code)]
-pub trait MusicProvider {
-    fn id(&self) -> ProviderId;
-    fn display_name(&self) -> &'static str;
-    fn is_connected(&self) -> bool;
-    fn search_tracks(&self, query: &str) -> Result<Vec<TrackItem>, String>;
 }

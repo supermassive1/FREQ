@@ -74,9 +74,1260 @@
   const artistInfoCache = {};
 
   // Non-disruptive Collection Browse state (playlists, Liked Music, personalized genre mixes)
+  let libraryShowAllPlaylistArtists = false;
   let libraryShowAllArtists = false;
   let collectionView = null; // { key, kind, id, title, kicker, subtitle, query, returnTab, tracks, loading, error }
   const collectionCache = {};
+  const libraryPlaylistPrefetch = { inflight: new Set(), failed: new Set() };
+
+  // Socials hub state (Instagram Story Studio + Discord FREQ Bot management)
+  let socialStoryTrackKey = "current";
+  let socialSelectedGuildId = "";
+  let socialSelectedChannelId = "";
+  let socialManualChannelName = "";
+  let socialDiscordSourceKey = "current_track";
+  let socialDiscordSetupOpen = false;
+  let socialStoryBusy = false;
+  let socialDiscordBusy = false;
+  let socialCanvasRenderSeq = 0;
+  let socialIgHandleTimer = null;
+  let activeModalCleanup = null;
+
+  // Experience Preference (Beginner | Average | Power)
+  const EXP_DISMISSED_STORAGE_KEY = "freq_dismissed_exp_tips_v1";
+  const GUIDE_LEARNED_STORAGE_KEY = "freq_learned_guide_terms_v1";
+  let beginnerSettingsExpanded = false;
+  let beginnerAppearanceExpanded = false;
+  const powerTipCursor = {};
+
+  const GUIDE_TERMS_INDEX = [
+    {
+      id: "launcher_hub",
+      term: "Launcher Hub",
+      category: "Navigation",
+      level: "Core",
+      desc: "FREQ's starting screen where you pick between isolated YouTube Music and Spotify spaces and choose your Experience Preference.",
+      behindSummary: "Behind the Launcher Hub, FREQ keeps your YouTube Music and Spotify spaces completely separate—each keeps its own library, playlists, listening history, and queue so nothing ever mixes together. You can also adjust your Experience Preference right from this screen.",
+      tryLabel: "Open Launcher",
+      tryAction: () => openLauncher(),
+      highlights: [
+        {
+          selector: "#launcher-grid",
+          label: "Isolated Spaces",
+          note: "Pick YouTube Music or Spotify to enter its dedicated workspace without cross-mixing libraries.",
+        },
+        {
+          selector: "#launcher-experience",
+          label: "Experience Preference",
+          note: "Switch between Beginner, Average User, and Advanced Power User guidance anytime.",
+        },
+      ],
+    },
+    {
+      id: "lyrics_stage",
+      term: "Lyrics Stage & Resync",
+      category: "Playback",
+      level: "Core",
+      desc: "Full-screen synchronized lyrics view. If lyrics ever drift slightly off beat, click Resync Lyrics inside the stage to re-anchor without restarting the track.",
+      behindSummary: "Behind the Lyrics Stage, FREQ fetches time-synced lyrics and follows your playback position line by line. If an alternate upload starts a second earlier or later, Resync Lyrics nudges the timing right back onto the beat without interrupting your music.",
+      tryLabel: "Open Lyrics",
+      tryAction: () => {
+        if (currentTrack()) openLyricsStage();
+        else { activeTab = "nowplaying"; renderAll(); }
+      },
+      highlights: [
+        {
+          selector: "#stage-btn-resync, #btn-lyrics-stage",
+          label: "Resync & Stage Toggle",
+          note: "Re-anchor drifted lyrics mid-song, or launch the full-screen Lyrics Stage once a track is playing.",
+        },
+        {
+          selector: "#stage-lyrics-list, .np-empty-state, #main-view",
+          label: "Synced Lyrics View",
+          note: "Beat-matched lyrics scroll automatically as your track plays.",
+        },
+        {
+          selector: "#stage-btn-options, #btn-play",
+          label: "Stage Options",
+          note: "Customize lyric font size, glow, and ambient stage visuals right from the top bar.",
+        },
+      ],
+    },
+    {
+      id: "scrobbling",
+      term: "Local Scrobbling",
+      category: "Stats",
+      level: "Core",
+      desc: "Automatic, private listening history saved strictly on your device to calculate your top songs, favorite genres, and listening hours with zero cloud tracking.",
+      behindSummary: "Behind your Stats page, FREQ records each track you play locally on your computer—never uploaded to external trackers. From those local plays, it builds your listening-hour breakdown, favorite genres, and top artists across any timeframe.",
+      tryLabel: "View Stats",
+      tryAction: () => { activeTab = "stats"; renderAll(); },
+      highlights: [
+        {
+          selector: "#main-view .shelf-header .chip-row",
+          label: "Time Window",
+          note: "Switch between 24h, 7 Days, 30 Days, or All Time to inspect recent or long-term habits.",
+        },
+        {
+          selector: ".lh-panel",
+          label: "Listening Hours",
+          note: "Compare your listening hours by Time of Day or By Genre in one interactive ring chart.",
+        },
+        {
+          selector: ".stats-grid",
+          label: "Top Songs & Artists",
+          note: "See your most-played tracks and artists ranked strictly from on-device scrobbles.",
+        },
+      ],
+    },
+    {
+      id: "taste_seeds",
+      term: "Music Buffet & Taste Seeds",
+      category: "Discovery",
+      level: "Core",
+      desc: "Starter genres and favorite artists you pick so Home and Explore recommendations lock onto your taste right away.",
+      behindSummary: "Behind Tune Buffet, FREQ uses the starter genres and favorite artists you choose to anchor your curated Music Buffet—so Home shelves and Explore stay tightly aligned to your taste instead of drifting into unrelated mainstream filler.",
+      tryLabel: "Tune Buffet",
+      tryAction: () => openTasteModal(),
+      highlights: [
+        {
+          selector: "#taste-genre-chips",
+          label: "Starter Genres",
+          note: "Tap any styles you enjoy so FREQ shapes your Home mixes and genre tabs immediately.",
+        },
+        {
+          selector: "#taste-custom-input",
+          label: "Favorite Artists",
+          note: "Type favorite bands or artists (comma-separated) to guide artist-neighborhood discovery.",
+        },
+        {
+          selector: "#btn-save-taste",
+          label: "Save & Personalize",
+          note: "Applies your new taste seeds right away without touching your saved playlists.",
+        },
+      ],
+    },
+    {
+      id: "playlist_artists",
+      term: "Playlist Artists vs. Channels",
+      category: "Library",
+      level: "Core",
+      desc: "Inside Library, FREQ separates actual musical artists parsed out of your playlists from general YouTube channels you subscribe to.",
+      behindSummary: "Behind your Library page, FREQ scans the tracks inside your playlists to build a clean roster of real musical artists—keeping them separate from general YouTube channels so non-music subscriptions never clutter your music discovery.",
+      tryLabel: "Open Library",
+      tryAction: () => { activeTab = "library"; renderAll(); },
+      highlights: [
+        {
+          selector: "#lib-shelf-playlists, #main-view .shelf",
+          label: "Your Playlists",
+          note: "All of your playlists and liked tracks in one place, ready to play or organize.",
+        },
+        {
+          selector: "#lib-shelf-artists",
+          label: "Playlist Artists",
+          note: "Musical artists automatically extracted from the songs in your playlists.",
+        },
+        {
+          selector: "#lib-shelf-channels",
+          label: "Subscribed Channels",
+          note: "General YouTube subscriptions kept neatly separate from your musical artists.",
+        },
+      ],
+    },
+    {
+      id: "playlist_folders",
+      term: "Playlist Folders",
+      category: "Library",
+      level: "Power",
+      desc: "Collapsible sidebar folders for grouping playlists by mood or genre. Right-click any playlist to move it, or press Ctrl+Shift+N to create a folder.",
+      behindSummary: "Behind Playlist Folders, FREQ lets you tuck long lists of playlists into tidy collapsible groups right in your sidebar. Your underlying YouTube Music or Spotify playlists stay untouched—folders simply keep your sidebar calm and scannable.",
+      tryLabel: "New Folder",
+      tryAction: () => {
+        if (typeof openCreateFolderModal === "function") openCreateFolderModal();
+      },
+      highlights: [
+        {
+          selector: "#modal-card",
+          label: "Create Folder",
+          note: "Name a mood or genre folder here and choose a subtle color accent.",
+        },
+        {
+          selector: "#sidebar-playlists",
+          label: "Sidebar Playlists",
+          note: "Right-click any playlist here to move it into or out of a folder anytime.",
+        },
+      ],
+    },
+    {
+      id: "artist_reference",
+      term: "Local Artist Reference (artists.txt)",
+      category: "Discovery",
+      level: "Power",
+      desc: "A strictly deduplicated local text list of artists from your playlists used to cross-reference Music-Map for Explore suggestions and Community Playlists.",
+      behindSummary: "Behind Local Artist Reference, FREQ maintains a clean, deduplicated artists.txt file on your computer built from your playlists. That file powers Music-Map cross-referencing so Explore and Community Playlists stay faithful to your real library.",
+      tryLabel: "Artist Sync",
+      tryAction: () => {
+        activeTab = "settings";
+        beginnerSettingsExpanded = true;
+        renderAll();
+        setTimeout(() => $("settings-artist-ref-panel")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+      },
+      highlights: [
+        {
+          selector: "#settings-artist-ref-panel",
+          label: "Artist Reference Panel",
+          note: "Shows how many unique artists are synced in your local artists.txt file.",
+        },
+        {
+          selector: "#settings-resync-artist-ref",
+          label: "Force Resync",
+          note: "Refreshes Explore suggestions and Community Playlists from your latest artist list.",
+        },
+      ],
+    },
+    {
+      id: "collab_cloud",
+      term: "Collab Genre Cloud",
+      category: "Discovery",
+      level: "Power",
+      desc: "When artists collaborate on tracks in your library, FREQ bridges both artists' related neighborhoods to widen discovery while staying coherent.",
+      behindSummary: "Behind the Collab Genre Cloud on Explore, FREQ notices featured collaborators in your library and links both artists' sonic neighborhoods—widening your discovery pool while filtering out off-genre noise.",
+      tryLabel: "Open Explore",
+      tryAction: () => { activeTab = "explore"; renderAll(); },
+      highlights: [
+        {
+          selector: ".explore-genre-strip",
+          label: "Genre Filters",
+          note: "Tap a genre slice to narrow recommendations down to one coherent vibe.",
+        },
+        {
+          selector: ".explore-spotlight-grid",
+          label: "Related Artists",
+          note: "Artists discovered through your library and bridged collaboration neighborhoods.",
+        },
+      ],
+    },
+    {
+      id: "zero_quota",
+      term: "Zero-Quota Discovery",
+      category: "Discovery",
+      level: "Power",
+      desc: "Lightweight lookups that pull fresh genre tracks and community playlists in the background without consuming your daily YouTube Data API quota.",
+      behindSummary: "Behind Zero-Quota Discovery, FREQ combines lightweight public lookups with multi-source cross-checks so you can explore new genres and community playlists freely all day without running into YouTube API rate limits.",
+      tryLabel: "Open Explore",
+      tryAction: () => { activeTab = "explore"; renderAll(); },
+      highlights: [
+        {
+          selector: ".explore-genre-strip",
+          label: "Instant Genre Switching",
+          note: "Flip between genres freely—refreshes run cleanly in the background with zero API quota drain.",
+        },
+        {
+          selector: ".explore-spotlight-grid",
+          label: "Curated Discovery Cards",
+          note: "Click any card to jump straight into verified audio tracks and community playlists.",
+        },
+      ],
+    },
+    {
+      id: "story_studio",
+      term: "Instagram 9:16 Story Studio",
+      category: "Socials",
+      level: "Core",
+      desc: "One-click 1080×1920 vertical story preview accessible right from Now Playing or Socials, complete with synced lyric captions and studio templates.",
+      behindSummary: "Behind Instagram Story Studio, FREQ composes a crisp 1080×1920 vertical card with your current track's artwork, optional synced lyric highlight, and studio background—ready to preview and share in one click.",
+      tryLabel: "Preview Story",
+      tryAction: () => {
+        if (currentTrack()) openInstagramQuickShareModal();
+        else { activeTab = "socials"; renderAll(); }
+      },
+      highlights: [
+        {
+          selector: "#modal-card .ig-story-stage, #modal-card, .socials-grid .socials-card:first-child",
+          label: "9:16 Story Preview",
+          note: "See your track artwork, style template, and optional synced lyric line before posting.",
+        },
+        {
+          selector: "#modal-card .socials-seg, .ig-conn-indicator",
+          label: "Style & Instagram Status",
+          note: "Pick a visual template or connect your Instagram account right inside FREQ.",
+        },
+      ],
+    },
+    {
+      id: "freq_bot",
+      term: "FREQ Discord Bot",
+      category: "Socials",
+      level: "Power",
+      desc: "Connect your Discord account on the Socials page to pull FREQ Bot into a voice channel and play your active queue or playlists with friends.",
+      behindSummary: "Behind the FREQ Discord Bot card on Socials, connecting your Discord account lets you invite FREQ Bot into your server's voice channel and send your active song or playlist straight to the room.",
+      tryLabel: "Open Socials",
+      tryAction: () => { activeTab = "socials"; renderAll(); },
+      highlights: [
+        {
+          selector: ".socials-grid .socials-card:last-child",
+          label: "FREQ Discord Bot",
+          note: "Connect Discord, choose a server and voice channel, and summon FREQ Bot in one click.",
+        },
+        {
+          selector: ".socials-grid .socials-card:first-child",
+          label: "Instagram Quick Share",
+          note: "Check your Instagram connection badge and launch the Story Studio anytime.",
+        },
+      ],
+    },
+    {
+      id: "live_themes",
+      term: "Live Themes & Regional Weather",
+      category: "Appearance",
+      level: "Power",
+      desc: "Animated themes like Winter Snow and Island Life that only load when active, plus optional broad-region weather forecasts with no IP or GPS tracking.",
+      behindSummary: "Behind Live Themes & Regional Weather in Settings, animated worlds like Winter Snow and Island Life only load their graphics when you turn them on—keeping memory light—and optional broad-region weather updates the sky without ever tracking your GPS or IP.",
+      tryLabel: "Browse Themes",
+      tryAction: () => {
+        activeTab = "settings";
+        beginnerAppearanceExpanded = true;
+        renderAll();
+        setTimeout(() => $("settings-live-themes-section")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+      },
+      highlights: [
+        {
+          selector: "#settings-live-themes-section",
+          label: "Live Themes",
+          note: "Try Winter Snow or Island Life—their animation scripts stay completely unloaded until activated.",
+        },
+        {
+          selector: "#settings-weather-section",
+          label: "Regional Weather",
+          note: "Optionally pick a broad region so live skies match local conditions with zero location tracking.",
+        },
+      ],
+    },
+  ];
+
+  let activeGuideSpotlightCleanup = null;
+
+  function getLearnedGuideTerms() {
+    const out = new Set();
+    if (Array.isArray(state?.learned_guide_terms)) {
+      for (const id of state.learned_guide_terms) {
+        const clean = String(id || "").trim();
+        if (clean) out.add(clean);
+      }
+    }
+    try {
+      const raw = window.localStorage?.getItem(GUIDE_LEARNED_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const id of parsed) {
+            const clean = String(id || "").trim();
+            if (clean) out.add(clean);
+          }
+        }
+      }
+    } catch {}
+    return out;
+  }
+
+  function isBeginnerGuideCompleted(termSet) {
+    const set = termSet || getLearnedGuideTerms();
+    return GUIDE_TERMS_INDEX.every((t) => set.has(t.id));
+  }
+
+  function saveLearnedGuideTerms(termSet) {
+    const arr = [...termSet].slice(0, 64);
+    if (state) state.learned_guide_terms = arr;
+    try {
+      window.localStorage?.setItem(GUIDE_LEARNED_STORAGE_KEY, JSON.stringify(arr));
+    } catch {}
+    invoke?.("update_settings", { patch: { learned_guide_terms: arr } }).catch(() => {});
+  }
+
+  function clearGuideSpotlight() {
+    if (typeof activeGuideSpotlightCleanup === "function") {
+      const fn = activeGuideSpotlightCleanup;
+      activeGuideSpotlightCleanup = null;
+      try { fn(); } catch {}
+    }
+    document.querySelectorAll(".guide-spotlight-target").forEach((el) => {
+      el.classList.remove("guide-spotlight-target");
+      el.removeAttribute("data-guide-spot-label");
+    });
+    document.querySelectorAll(".guide-spotlight-bar").forEach((el) => el.remove());
+  }
+
+  function startGuideSpotlight(item) {
+    clearGuideSpotlight();
+    if (!item || getExperienceLevel() !== "Beginner") return;
+
+    const specs = Array.isArray(item.highlights) ? item.highlights : [];
+    const applied = [];
+
+    const applyTargets = () => {
+      for (const spec of specs) {
+        if (!spec?.selector) continue;
+        const selectors = spec.selector.split(",").map((s) => s.trim()).filter(Boolean);
+        let found = null;
+        for (const sel of selectors) {
+          const candidate = document.querySelector(sel);
+          if (candidate && candidate.offsetParent !== null) {
+            found = candidate;
+            break;
+          }
+        }
+        if (!found) {
+          for (const sel of selectors) {
+            const candidate = document.querySelector(sel);
+            if (candidate) {
+              found = candidate;
+              break;
+            }
+          }
+        }
+        if (found && !applied.includes(found)) {
+          found.classList.add("guide-spotlight-target");
+          if (spec.label) found.setAttribute("data-guide-spot-label", spec.label);
+          applied.push(found);
+        }
+      }
+
+      if (applied.length > 0) {
+        try {
+          applied[0].scrollIntoView({ behavior: "smooth", block: "center" });
+        } catch {}
+      }
+    };
+
+    const timer = setTimeout(() => {
+      if (getExperienceLevel() !== "Beginner") return;
+      applyTargets();
+
+      const learnedSet = getLearnedGuideTerms();
+      const alreadyLearned = learnedSet.has(item.id);
+
+      const bar = document.createElement("div");
+      bar.className = "guide-spotlight-bar";
+      bar.setAttribute("role", "status");
+      bar.innerHTML = `
+        <div class="guide-spotlight-bar-copy">
+          <span class="guide-spotlight-dot" aria-hidden="true"></span>
+          <div class="guide-spotlight-bar-text">
+            <strong>${esc(item.term)}</strong>
+            <span>${applied.length ? `${applied.length} area${applied.length === 1 ? "" : "s"} of interest highlighted` : "Explore this screen at your own pace"}</span>
+          </div>
+        </div>
+        <div class="guide-spotlight-bar-actions">
+          ${!alreadyLearned ? `<button type="button" class="btn-primary guide-spot-btn" data-spot-act="learn">Mark as Learned</button>` : `<span class="guide-spot-learned-note">Learned</span>`}
+          <button type="button" class="btn-secondary guide-spot-btn" data-spot-act="index">Back to Index</button>
+          <button type="button" class="guide-spot-close" data-spot-act="done" aria-label="Clear highlights" title="Clear highlights">✕</button>
+        </div>
+      `;
+      document.body.appendChild(bar);
+
+      const onKey = (e) => {
+        if (e.key === "Escape") clearGuideSpotlight();
+      };
+      document.addEventListener("keydown", onKey);
+
+      bar.querySelector('[data-spot-act="learn"]')?.addEventListener("click", () => {
+        const nextSet = getLearnedGuideTerms();
+        nextSet.add(item.id);
+        saveLearnedGuideTerms(nextSet);
+        clearGuideSpotlight();
+        mountExperienceTip();
+        if (activeTab === "settings") renderMain();
+        if (isBeginnerGuideCompleted(nextSet)) {
+          showToast("All Beginner Guide terms learned! The checklist is now hidden—revisit anytime in Settings.", false);
+        } else {
+          showToast(`Marked "${item.term}" as learned.`, false);
+        }
+      });
+
+      bar.querySelector('[data-spot-act="index"]')?.addEventListener("click", () => {
+        clearGuideSpotlight();
+        if (launcherOpen) {
+          launcherOpen = false;
+          document.body.classList.remove("launcher-open");
+          $("launcher-screen")?.classList.add("hidden");
+        }
+        if (stageOpen) {
+          stageOpen = false;
+          document.body.classList.remove("stage-open");
+          $("lyrics-stage")?.classList.add("hidden");
+        }
+        $("modal-taste")?.classList.add("hidden");
+        openGuideGlossaryModal();
+      });
+
+      bar.querySelector('[data-spot-act="done"]')?.addEventListener("click", () => {
+        clearGuideSpotlight();
+      });
+
+      activeGuideSpotlightCleanup = () => {
+        clearTimeout(timer);
+        document.removeEventListener("keydown", onKey);
+        bar.remove();
+      };
+    }, 90);
+
+    activeGuideSpotlightCleanup = () => {
+      clearTimeout(timer);
+    };
+  }
+
+  function openGuideFeatureExplainerModal(item) {
+    if (!item || getExperienceLevel() !== "Beginner") return;
+    clearGuideSpotlight();
+    closeActiveModal();
+    const backdrop = $("modal-backdrop");
+    const card = $("modal-card");
+    if (!backdrop || !card) return;
+
+    const learnedSet = getLearnedGuideTerms();
+    const isLearned = learnedSet.has(item.id);
+    const highlights = Array.isArray(item.highlights) ? item.highlights : [];
+
+    backdrop.classList.add("modal-backdrop--ig");
+    card.classList.add("modal-card--guide", "modal-card--guide-explainer");
+    card.style.maxWidth = "560px";
+
+    card.innerHTML = `
+      <div class="modal-header">
+        <div>
+          <div class="guide-modal-kicker">Beginner Walkthrough · ${esc(item.category)}</div>
+          <h2 style="margin:2px 0 0 0">${esc(item.term)}</h2>
+        </div>
+        <button type="button" class="icon-btn" id="btn-close-explainer-modal" aria-label="Close explanation">✕</button>
+      </div>
+      <div class="modal-body guide-explainer-body">
+        <div class="guide-explainer-section">
+          <div class="guide-explainer-label">What's Behind This</div>
+          <p class="guide-explainer-text">${esc(item.behindSummary || item.desc)}</p>
+        </div>
+
+        ${highlights.length ? `
+          <div class="guide-explainer-section">
+            <div class="guide-explainer-label">Highlighted When You Click Okay</div>
+            <div class="guide-explainer-points">
+              ${highlights.map((h, idx) => `
+                <div class="guide-explainer-point">
+                  <span class="guide-explainer-num">${idx + 1}</span>
+                  <div class="guide-explainer-point-copy">
+                    <strong>${esc(h.label)}</strong>
+                    <span>${esc(h.note)}</span>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+
+        <div class="guide-modal-footer">
+          <button type="button" id="btn-explainer-back" class="btn-secondary">← Back to Index</button>
+          <div class="guide-explainer-footer-right">
+            ${isLearned ? `<span class="guide-explainer-learned-tag">Already Learned</span>` : ""}
+            <button type="button" id="btn-explainer-ok" class="btn-primary">Okay</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    backdrop.classList.remove("hidden");
+
+    const close = () => {
+      activeModalCleanup = null;
+      backdrop.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onEscKey);
+      backdrop.classList.add("hidden");
+      backdrop.classList.remove("modal-backdrop--ig");
+      card.classList.remove("modal-card--guide", "modal-card--guide-explainer");
+      card.style.maxWidth = "";
+    };
+    const onBackdropClick = (e) => {
+      if (e.target === backdrop) close();
+    };
+    const onEscKey = (e) => {
+      if (e.key === "Escape") close();
+    };
+    activeModalCleanup = close;
+    backdrop.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onEscKey);
+
+    $("btn-close-explainer-modal")?.addEventListener("click", close);
+    $("btn-explainer-back")?.addEventListener("click", () => {
+      close();
+      openGuideGlossaryModal();
+    });
+    $("btn-explainer-ok")?.addEventListener("click", () => {
+      close();
+      setTimeout(() => {
+        if (typeof item.tryAction === "function") item.tryAction();
+        startGuideSpotlight(item);
+      }, 30);
+    });
+  }
+
+  function openGuideGlossaryModal() {
+    if (getExperienceLevel() !== "Beginner") return;
+    clearGuideSpotlight();
+    closeActiveModal();
+    const backdrop = $("modal-backdrop");
+    const card = $("modal-card");
+    if (!backdrop || !card) return;
+
+    let filterMode = "all"; // "all" | "todo" | "learned"
+    let searchQuery = "";
+    const learnedSet = getLearnedGuideTerms();
+
+    backdrop.classList.add("modal-backdrop--ig");
+    card.classList.add("modal-card--guide");
+    card.style.maxWidth = "680px";
+
+    const renderBody = () => {
+      const total = GUIDE_TERMS_INDEX.length;
+      const learnedCount = GUIDE_TERMS_INDEX.filter((t) => learnedSet.has(t.id)).length;
+      const allDone = learnedCount === total && total > 0;
+      const pct = total ? Math.round((learnedCount / total) * 100) : 0;
+      const q = searchQuery.trim().toLowerCase();
+
+      const filtered = GUIDE_TERMS_INDEX.filter((t) => {
+        const isLearned = learnedSet.has(t.id);
+        if (filterMode === "learned" && !isLearned) return false;
+        if (filterMode === "todo" && isLearned) return false;
+        if (q) {
+          const hay = `${t.term} ${t.category} ${t.desc}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const listEl = $("guide-term-list");
+      const progressTextEl = $("guide-progress-text");
+      const progressFillEl = $("guide-progress-fill");
+      const resetBtn = $("btn-guide-reset");
+      const doneBtn = $("btn-guide-done");
+      const completeNoticeEl = $("guide-complete-notice");
+      if (progressTextEl) {
+        progressTextEl.textContent = `${learnedCount} of ${total} learned`;
+      }
+      if (progressFillEl) {
+        progressFillEl.style.width = `${pct}%`;
+      }
+      if (resetBtn) {
+        resetBtn.disabled = learnedCount === 0;
+      }
+      if (doneBtn) {
+        doneBtn.textContent = allDone ? "Finish & Hide Guide" : "Done";
+      }
+      if (completeNoticeEl) {
+        completeNoticeEl.classList.toggle("hidden", !allDone);
+      }
+
+      if (!listEl) return;
+      if (!filtered.length) {
+        listEl.innerHTML = `
+          <div class="guide-empty-state">
+            ${filterMode === "todo" && allDone
+              ? "You've learned every term! Your Beginner checklist is now hidden and can be revisited anytime in Settings."
+              : "No matching terms found. Try clearing your filter or search."}
+          </div>
+        `;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map((item) => {
+        const checked = learnedSet.has(item.id);
+        return `
+          <div class="guide-term-row ${checked ? "is-learned" : ""}" data-term-row="${esc(item.id)}">
+            <label class="guide-term-check-wrap" title="${checked ? "Mark as not yet learned" : "Mark as learned"}">
+              <input type="checkbox" class="guide-term-check" data-term-check="${esc(item.id)}" ${checked ? "checked" : ""} />
+              <span class="guide-term-box" aria-hidden="true"></span>
+            </label>
+            <div class="guide-term-main">
+              <div class="guide-term-head">
+                <span class="guide-term-name">${esc(item.term)}</span>
+                <span class="guide-term-meta">${esc(item.category)} · ${checked ? "Learned" : esc(item.level)}</span>
+              </div>
+              <p class="guide-term-desc">${esc(item.desc)}</p>
+            </div>
+            ${item.tryLabel ? `
+              <button type="button" class="btn-secondary guide-try-btn" data-term-try="${esc(item.id)}">
+                ${esc(item.tryLabel)}
+              </button>
+            ` : ""}
+          </div>
+        `;
+      }).join("");
+
+      listEl.querySelectorAll("[data-term-check]").forEach((cb) => {
+        cb.addEventListener("change", () => {
+          const id = cb.dataset.termCheck;
+          if (!id) return;
+          const wasDone = isBeginnerGuideCompleted(learnedSet);
+          if (cb.checked) learnedSet.add(id);
+          else learnedSet.delete(id);
+          saveLearnedGuideTerms(learnedSet);
+          const nowDone = isBeginnerGuideCompleted(learnedSet);
+          renderBody();
+          mountExperienceTip();
+          if (activeTab === "settings") renderMain();
+          if (!wasDone && nowDone) {
+            showToast("All Beginner Guide terms learned! The checklist is now hidden—revisit anytime in Settings.", false);
+          }
+        });
+      });
+
+      listEl.querySelectorAll("[data-term-try]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.termTry;
+          const item = GUIDE_TERMS_INDEX.find((x) => x.id === id);
+          if (!item) return;
+          openGuideFeatureExplainerModal(item);
+        });
+      });
+    };
+
+    card.innerHTML = `
+      <div class="modal-header">
+        <div>
+          <div class="guide-modal-kicker">FREQ Beginner Guide</div>
+          <h2 style="margin:2px 0 0 0">Index of Terms &amp; Learning Checklist</h2>
+        </div>
+        <button type="button" class="icon-btn" id="btn-close-guide-modal" aria-label="Close guide">✕</button>
+      </div>
+      <div class="modal-body guide-modal-body">
+        <div class="guide-progress-wrap">
+          <div class="guide-progress-row">
+            <span class="guide-progress-label">Click any action for a quick walkthrough, or check off terms as you learn them</span>
+            <span class="guide-progress-count" id="guide-progress-text">0 of ${GUIDE_TERMS_INDEX.length} learned</span>
+          </div>
+          <div class="guide-progress-track" aria-hidden="true">
+            <div class="guide-progress-fill" id="guide-progress-fill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div id="guide-complete-notice" class="guide-complete-notice hidden">
+          Everything learned! Your Beginner Guide &amp; checklist will stay hidden from your workspace—you can revisit or reset it anytime in Settings.
+        </div>
+
+        <div class="guide-controls-row">
+          <input
+            type="search"
+            id="guide-term-search"
+            class="text-input guide-search-input"
+            placeholder="Search terms (Lyrics, Scrobbling, artists.txt, Discord...)"
+            autocomplete="off"
+          />
+          <div class="guide-filter-tabs" role="tablist" aria-label="Filter glossary terms">
+            <button type="button" role="tab" aria-selected="true" class="guide-filter-tab active" data-guide-filter="all">All</button>
+            <button type="button" role="tab" aria-selected="false" class="guide-filter-tab" data-guide-filter="todo">To Learn</button>
+            <button type="button" role="tab" aria-selected="false" class="guide-filter-tab" data-guide-filter="learned">Learned</button>
+          </div>
+        </div>
+
+        <div id="guide-term-list" class="guide-term-list"></div>
+
+        <div class="guide-modal-footer">
+          <button type="button" id="btn-guide-reset" class="btn-secondary">Reset Checklist</button>
+          <button type="button" id="btn-guide-done" class="btn-primary">Done</button>
+        </div>
+      </div>
+    `;
+
+    backdrop.classList.remove("hidden");
+    renderBody();
+
+    const close = () => {
+      activeModalCleanup = null;
+      backdrop.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onEscKey);
+      backdrop.classList.add("hidden");
+      backdrop.classList.remove("modal-backdrop--ig");
+      card.classList.remove("modal-card--guide");
+      card.style.maxWidth = "";
+    };
+    const onBackdropClick = (e) => {
+      if (e.target === backdrop) close();
+    };
+    const onEscKey = (e) => {
+      if (e.key === "Escape") close();
+    };
+    activeModalCleanup = close;
+    backdrop.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onEscKey);
+
+    $("btn-close-guide-modal")?.addEventListener("click", close);
+    $("btn-guide-done")?.addEventListener("click", close);
+    $("guide-term-search")?.addEventListener("input", (e) => {
+      searchQuery = e.target.value || "";
+      renderBody();
+    });
+    card.querySelectorAll("[data-guide-filter]").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        filterMode = tab.dataset.guideFilter || "all";
+        card.querySelectorAll("[data-guide-filter]").forEach((el) => {
+          const active = el === tab;
+          el.classList.toggle("active", active);
+          el.setAttribute("aria-selected", active ? "true" : "false");
+        });
+        renderBody();
+      });
+    });
+    $("btn-guide-reset")?.addEventListener("click", () => {
+      learnedSet.clear();
+      saveLearnedGuideTerms(learnedSet);
+      renderBody();
+      mountExperienceTip();
+      if (activeTab === "settings") renderMain();
+      showToast("Beginner Guide checklist reset.", false);
+    });
+  }
+
+  const EXPERIENCE_OPTIONS = [
+    {
+      id: "Beginner",
+      title: "Beginner",
+      short: "Light & guided",
+      desc: "Streamlined controls, fewer inputs, and helpful tips across FREQ.",
+    },
+    {
+      id: "Average",
+      title: "Average User",
+      short: "Clean & familiar",
+      desc: "Standard streaming layout with no tip banners — jump straight in.",
+    },
+    {
+      id: "Power",
+      title: "Advanced Power User",
+      short: "Shortcuts & pro tips",
+      desc: "Full controls plus reminders for shortcuts, discovery sync, and sharing tools.",
+    },
+  ];
+
+  function getExperienceLevel() {
+    const raw = String(state?.experience_level || "Average").trim().toLowerCase();
+    if (raw === "beginner") return "Beginner";
+    if (raw === "power" || raw === "advanced") return "Power";
+    return "Average";
+  }
+
+  function getExperienceMeta(level = getExperienceLevel()) {
+    return EXPERIENCE_OPTIONS.find((o) => o.id === level) || EXPERIENCE_OPTIONS[1];
+  }
+
+  function getDismissedTipIds() {
+    try {
+      const raw = window.localStorage?.getItem(EXP_DISMISSED_STORAGE_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return new Set();
+      return new Set(parsed.slice(0, 64).map((x) => String(x)));
+    } catch {
+      return new Set();
+    }
+  }
+
+  function dismissExperienceTip(tipId) {
+    if (!tipId) return;
+    const set = getDismissedTipIds();
+    set.add(String(tipId));
+    try {
+      window.localStorage?.setItem(EXP_DISMISSED_STORAGE_KEY, JSON.stringify([...set].slice(-64)));
+    } catch {}
+  }
+
+  function resetDismissedTips() {
+    try {
+      window.localStorage?.removeItem(EXP_DISMISSED_STORAGE_KEY);
+    } catch {}
+  }
+
+  function setExperienceLevel(level, { showFeedback = true } = {}) {
+    const clean = level === "Beginner" || level === "Power" ? level : "Average";
+    if (state) {
+      state.experience_level = clean;
+      state.experience_onboarding_done = true;
+    }
+    if (clean !== "Beginner") {
+      beginnerSettingsExpanded = false;
+      beginnerAppearanceExpanded = false;
+      clearGuideSpotlight();
+    }
+    document.body.dataset.experience = clean;
+    invoke?.("update_settings", {
+      patch: { experience_level: clean, experience_onboarding_done: true },
+    }).catch(() => {});
+    if (showFeedback) {
+      const meta = getExperienceMeta(clean);
+      showToast(`Experience preference set to ${meta.title} (${meta.short}).`, false);
+    }
+    if (launcherOpen) renderLauncherExperience();
+    else renderMain();
+  }
+
+  function getExperienceTipsForTab(tab, level) {
+    if (level === "Beginner") {
+      const map = {
+        home: [{
+          id: "beg-home",
+          title: "Click any song or mix to start listening",
+          body: "Pick a track below or type an artist into the top search bar. Your playback bar stays anchored at the bottom so you can browse freely.",
+          actionLabel: "Search Music",
+          action: () => { const inp = $("search-input"); inp?.focus(); inp?.select(); },
+        }],
+        explore: [{
+          id: "beg-explore",
+          title: "Tap a genre at the top to narrow discovery",
+          body: "Choose any genre chip to filter artists, fresh releases, and community playlists automatically—no extra setup needed.",
+          actionLabel: "Back to Home",
+          action: () => { activeTab = "home"; renderAll(); },
+        }],
+        library: [{
+          id: "beg-library",
+          title: "Your playlists and artists, organized automatically",
+          body: "Open any playlist to play its tracks, or browse artists found inside your playlists separately from your subscribed YouTube channels.",
+          actionLabel: state?.signed_in ? "Sync Library" : "Connect Account",
+          action: () => {
+            if (state?.signed_in) {
+              invoke?.("bootstrap_profile");
+              showToast("Syncing your library...", false);
+            } else {
+              openAccountModal();
+            }
+          },
+        }],
+        nowplaying: [{
+          id: "beg-nowplaying",
+          title: "Sing along with Lyrics or share a Story",
+          body: "Click Lyrics in the bottom-right corner anytime for full-screen synced lyrics, or tap the Instagram icon beside the song title to preview a shareable story card.",
+          actionLabel: currentTrack() ? "Open Lyrics" : "Browse Home",
+          action: () => {
+            if (currentTrack()) openLyricsStage();
+            else { activeTab = "home"; renderAll(); }
+          },
+        }],
+        stats: [{
+          id: "beg-stats",
+          title: "Private listening stats kept on your device",
+          body: "FREQ tracks your top songs, favorite genres, and listening hours locally—switch the time window at the top to see Today, This Week, or All Time.",
+          actionLabel: "View All Time",
+          action: () => { statsInterval = "all"; renderMain(); },
+        }],
+        socials: [{
+          id: "beg-socials",
+          title: "Share a track or listen with friends",
+          body: "Connect Instagram to create ready-to-post 9:16 song stories, or link Discord to bring FREQ Bot into your voice channel.",
+          actionLabel: "Connect Instagram",
+          action: () => openInstagramConnectModal(),
+        }],
+        settings: [{
+          id: "beg-settings",
+          title: "Streamlined for easy setup",
+          body: "Advanced customization and diagnostics are neatly tucked away below so you can focus on themes, your name, and your account. Nothing here can break FREQ.",
+          actionLabel: "Change Experience Mode",
+          action: () => {
+            const el = $("settings-experience-panel");
+            el?.scrollIntoView({ behavior: "smooth", block: "center" });
+          },
+        }],
+      };
+      return map[tab] || [];
+    }
+
+    if (level === "Power") {
+      const map = {
+        home: [
+          {
+            id: "pwr-home-keys",
+            title: "Navigate playback without leaving the keyboard",
+            body: "Use Ctrl+F for instant search, Space for Play/Pause, Shift+←/→ to scrub 10 seconds, Ctrl+S for Shuffle, Ctrl+R for Repeat One, and M to mute.",
+            actionLabel: "All Shortcuts",
+            action: () => { helpSubTab = "shortcuts"; activeTab = "help"; renderAll(); },
+          },
+          {
+            id: "pwr-home-launcher",
+            title: "Switch isolated YouTube Music & Spotify spaces",
+            body: "Open the Launcher Hub anytime from File → Open Launcher Hub to switch platforms—each space preserves its own skin, playlists, and scrobble history.",
+            actionLabel: "Open Launcher",
+            action: () => openLauncher(),
+          },
+        ],
+        explore: [
+          {
+            id: "pwr-explore-map",
+            title: "Steer recommendations with your local artists.txt graph",
+            body: "FREQ maintains a deduplicated local artist list and bridges collaborating artists' genre clouds via Music-Map. Trigger a manual resync in Settings if suggestions ever drift.",
+            actionLabel: "Artist Sync Settings",
+            action: () => {
+              activeTab = "settings";
+              renderAll();
+              setTimeout(() => $("settings-artist-ref-panel")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+            },
+          },
+          {
+            id: "pwr-explore-refresh",
+            title: "Zero-quota genre-locked discovery batches",
+            body: "Selecting any genre chip filters artists, releases, and mixes to the same family, and Refresh pulls a fresh zero-quota discovery batch without burning API quota.",
+            actionLabel: "Refresh Feed",
+            action: () => $("btn-refresh")?.click(),
+          },
+        ],
+        library: [
+          {
+            id: "pwr-library-folders",
+            title: "Group playlists into custom sidebar folders",
+            body: "Right-click any playlist in the sidebar to move or rename it, or press Ctrl+Shift+N to create a new playlist folder for faster navigation.",
+            actionLabel: "New Folder",
+            action: () => {
+              if (typeof openCreateFolderModal === "function") openCreateFolderModal();
+            },
+          },
+          {
+            id: "pwr-library-artists",
+            title: "Separate playlist collaborators from channel subscriptions",
+            body: "FREQ automatically parses featured artists out of your playlists and stores them cleanly in artists.txt apart from your general YouTube subscriptions.",
+            actionLabel: "Open artists.txt",
+            action: () => {
+              invoke?.("open_artist_reference_file").catch(() => {
+                activeTab = "settings";
+                renderAll();
+              });
+            },
+          },
+        ],
+        nowplaying: [
+          {
+            id: "pwr-np-ig",
+            title: "One-click 1080×1920 Instagram Story studio",
+            body: "Click the Instagram button beside the track title to open the frosted Story preview with live synced lyric captions and crisp PNG export.",
+            actionLabel: "Preview Story",
+            action: () => openInstagramQuickShareModal(),
+          },
+          {
+            id: "pwr-np-resync",
+            title: "Re-anchor drifting lyrics mid-track without restarting",
+            body: "Inside the full-screen Lyrics stage, click Resync Lyrics to snap timestamps back to the active position, or open Up Next & History drawers right on stage.",
+            actionLabel: currentTrack() ? "Open Lyrics Stage" : "Browse Home",
+            action: () => {
+              if (currentTrack()) openLyricsStage();
+              else { activeTab = "home"; renderAll(); }
+            },
+          },
+        ],
+        stats: [
+          {
+            id: "pwr-stats-windows",
+            title: "Slice local listening history across 4 windows",
+            body: "Compare 24 Hours, 7 Days, 30 Days, and All Time alongside Time-of-Day vs. 24-Hour breakdowns—all calculated locally with zero cloud tracking.",
+            actionLabel: "Switch to All Time",
+            action: () => { statsInterval = "all"; renderMain(); },
+          },
+          {
+            id: "pwr-stats-themes",
+            title: "Discover hidden retro skins & live themes",
+            body: "Try classic skins like Kazaa, LimeWire, and Napster or animated Live Themes in Settings to unlock built-in listening milestones.",
+            actionLabel: "Browse Themes",
+            action: () => { activeTab = "settings"; renderAll(); },
+          },
+        ],
+        socials: [
+          {
+            id: "pwr-socials-discord",
+            title: "Sync live queue changes straight to Discord voice",
+            body: "Enable Sync Playback in the Discord panel so skipping tracks or queuing playlists in FREQ automatically pushes updates to the FREQ Bot voice queue.",
+            actionLabel: "Focus Discord",
+            action: () => {
+              document.querySelector(".socials-discord-panel, .socials-panel--discord")?.scrollIntoView({ behavior: "smooth", block: "center" });
+            },
+          },
+          {
+            id: "pwr-socials-story",
+            title: "Swap templates & lyric lines before posting",
+            body: "Compare Studio, Midnight, Vinyl, and Minimal 9:16 templates or toggle Include Lyric—each export saves a clean 1080×1920 PNG to your local stories folder.",
+            actionLabel: "Quick Share Modal",
+            action: () => openInstagramQuickShareModal(),
+          },
+        ],
+        settings: [
+          {
+            id: "pwr-settings-fonts",
+            title: "Hover-preview all 25 desktop fonts live",
+            body: "Move your cursor over any font in the Universal App Font studio to audition it across titles, lyrics, and tabular timestamps before applying.",
+            actionLabel: "Jump to Fonts",
+            action: () => {
+              const inp = $("settings-font-filter");
+              inp?.scrollIntoView({ behavior: "smooth", block: "center" });
+              inp?.focus();
+            },
+          },
+          {
+            id: "pwr-settings-weather",
+            title: "Privacy-first Regional Weather for Live Themes",
+            body: "Pair Winter Snow or Island Life with a broad Open-Meteo region (no IP or exact GPS lookup) to display live sky conditions and moon phase in the top bar.",
+            actionLabel: "Regional Weather",
+            action: () => {
+              $("settings-weather-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
+            },
+          },
+        ],
+      };
+      return map[tab] || [];
+    }
+
+    return [];
+  }
+
+  function mountExperienceTip() {
+    const main = $("main-view");
+    if (!main || !state) return;
+    main.querySelectorAll(".exp-tip-bar").forEach((el) => el.remove());
+
+    const level = getExperienceLevel();
+    if (level === "Average") return;
+    if (level === "Beginner" && isBeginnerGuideCompleted()) return;
+
+    const allTips = getExperienceTipsForTab(activeTab, level);
+    if (!allTips.length) return;
+
+    const dismissed = getDismissedTipIds();
+    const visibleTips = allTips.filter((t) => !dismissed.has(t.id));
+    if (!visibleTips.length) return;
+
+    const curIdx = (powerTipCursor[activeTab] || 0) % visibleTips.length;
+    const tip = visibleTips[curIdx];
+    const isPower = level === "Power";
+    const learnedCount = !isPower ? GUIDE_TERMS_INDEX.filter((t) => getLearnedGuideTerms().has(t.id)).length : 0;
+    const totalTerms = GUIDE_TERMS_INDEX.length;
+
+    const bar = document.createElement("div");
+    bar.className = `exp-tip-bar ${isPower ? "exp-tip-bar--power" : "exp-tip-bar--beginner"}`;
+    bar.setAttribute("role", "note");
+    bar.innerHTML = `
+      <div class="exp-tip-copy">
+        <div class="exp-tip-kicker">
+          ${isPower ? `
+            <span>Power Tip</span>
+            <span aria-hidden="true">·</span>
+            <span>${visibleTips.length > 1 ? `Tip ${curIdx + 1} of ${visibleTips.length}` : "Advanced Power User"}</span>
+          ` : `
+            <button type="button" class="exp-tip-guide-trigger" data-exp-action="guide" title="Open Beginner Guide &amp; Index of Terms">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              <span>Guide</span>
+              <span class="exp-tip-guide-sub">Index of Terms (${learnedCount}/${totalTerms})</span>
+            </button>
+            <span aria-hidden="true">·</span>
+            <span>Beginner</span>
+          `}
+        </div>
+        <div class="exp-tip-title">${esc(tip.title)}</div>
+        <p class="exp-tip-body">${esc(tip.body)}</p>
+      </div>
+      <div class="exp-tip-actions">
+        ${tip.actionLabel ? `<button type="button" class="btn-secondary exp-tip-action-btn" data-exp-action="primary">${esc(tip.actionLabel)}</button>` : ""}
+        ${isPower && visibleTips.length > 1 ? `<button type="button" class="btn-secondary exp-tip-next-btn" data-exp-action="next" title="Show next tip">Next tip</button>` : ""}
+        <button type="button" class="exp-tip-dismiss" data-exp-action="dismiss" aria-label="Dismiss tip" title="Dismiss tip">✕</button>
+      </div>
+    `;
+
+    const shelfHeader = main.querySelector(":scope > .shelf-header");
+    if (shelfHeader && shelfHeader.parentNode === main) {
+      shelfHeader.insertAdjacentElement("afterend", bar);
+    } else {
+      main.insertAdjacentElement("afterbegin", bar);
+    }
+
+    if (!isPower) {
+      bar.querySelector('[data-exp-action="guide"]')?.addEventListener("click", () => {
+        openGuideGlossaryModal();
+      });
+    }
+    bar.querySelector('[data-exp-action="primary"]')?.addEventListener("click", () => {
+      if (typeof tip.action === "function") tip.action();
+    });
+    bar.querySelector('[data-exp-action="next"]')?.addEventListener("click", () => {
+      powerTipCursor[activeTab] = (curIdx + 1) % visibleTips.length;
+      mountExperienceTip();
+    });
+    bar.querySelector('[data-exp-action="dismiss"]')?.addEventListener("click", () => {
+      dismissExperienceTip(tip.id);
+      bar.remove();
+    });
+  }
+
+  function renderLauncherExperience() {
+    const wrap = $("launcher-experience");
+    if (!wrap || !state) return;
+    if (launcherStep === "import") {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    const activeLevel = getExperienceLevel();
+    const isFirstTime = state.experience_onboarding_done === false;
+
+    wrap.innerHTML = `
+      <div class="launcher-exp-head">
+        <span class="launcher-exp-title">Experience Preference</span>
+        <span class="launcher-exp-note">${isFirstTime ? "Pick how FREQ guides you · Change anytime" : "Tailors tips & layout · Change anytime in Settings"}</span>
+      </div>
+      <div class="launcher-exp-grid" role="radiogroup" aria-label="Choose your FREQ experience level">
+        ${EXPERIENCE_OPTIONS.map((opt) => {
+          const active = activeLevel === opt.id;
+          return `
+            <button
+              type="button"
+              role="radio"
+              aria-checked="${active ? "true" : "false"}"
+              class="launcher-exp-card ${active ? "active" : ""}"
+              data-launcher-exp="${opt.id}"
+            >
+              <span class="launcher-exp-name">${esc(opt.title)}</span>
+              <span class="launcher-exp-short">${esc(opt.short)}</span>
+              <span class="launcher-exp-desc">${esc(opt.desc)}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    `;
+
+    wrap.querySelectorAll("[data-launcher-exp]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.dataset.launcherExp;
+        if (!chosen) return;
+        setExperienceLevel(chosen, { showFeedback: true });
+      });
+    });
+  }
+
+  function closeActiveModal() {
+    if (typeof activeModalCleanup === "function") {
+      const fn = activeModalCleanup;
+      activeModalCleanup = null;
+      try { fn(); } catch {}
+      return;
+    }
+    const card = $("modal-card");
+    const backdrop = $("modal-backdrop");
+    if (card) {
+      card.classList.remove("modal-card--connect", "modal-card--ig", "modal-card--ig-auth", "modal-card--guide", "modal-card--guide-explainer");
+      card.style.maxWidth = "";
+    }
+    if (backdrop) {
+      backdrop.classList.remove("modal-backdrop--ig");
+      backdrop.classList.add("hidden");
+    }
+  }
+
+  function trimCacheObject(obj, maxEntries = 36) {
+    if (!obj || typeof obj !== "object") return;
+    const keys = Object.keys(obj);
+    if (keys.length <= maxEntries) return;
+    const excess = keys.length - maxEntries;
+    for (let i = 0; i < excess; i++) {
+      delete obj[keys[i]];
+    }
+  }
 
   // Isolated Spotify Mode ("application within an application" — ZERO YouTube Music calls or data)
   let spQueue = [];
@@ -177,23 +1428,27 @@
     renderTransport();
   }
 
+  function buildSpotifyTrackPayload(track, fallbackId = "") {
+    return {
+      id: String(track.id || fallbackId || ""),
+      spotify_uri: String(track.spotify_uri || ""),
+      title: String(track.title || ""),
+      artist: String(track.artist || ""),
+      album: String(track.album || ""),
+      genre: String(track.genre || ""),
+      thumbnail_url: String(track.thumbnail_url || ""),
+      duration_sec: Number(track.duration_sec) || 180,
+      preview_url: String(track.preview_url || "")
+    };
+  }
+
   function spRecordPlayIfNeeded(track) {
     if (!track || !invoke) return;
     const key = `${track.id || track.title}::${track.artist}`;
     if (spScrobbledKey === key) return;
     spScrobbledKey = key;
     invoke("record_spotify_play", {
-      track: {
-        id: String(track.id || ""),
-        spotify_uri: String(track.spotify_uri || ""),
-        title: String(track.title || ""),
-        artist: String(track.artist || ""),
-        album: String(track.album || ""),
-        genre: String(track.genre || ""),
-        thumbnail_url: String(track.thumbnail_url || ""),
-        duration_sec: Number(track.duration_sec) || 180,
-        preview_url: String(track.preview_url || "")
-      }
+      track: buildSpotifyTrackPayload(track)
     }).catch(() => {});
   }
 
@@ -329,17 +1584,7 @@
   function spToggleLike(track) {
     if (!track || !invoke) return;
     invoke("toggle_spotify_like", {
-      track: {
-        id: String(track.id || track.video_id || ""),
-        spotify_uri: String(track.spotify_uri || ""),
-        title: String(track.title || ""),
-        artist: String(track.artist || ""),
-        album: String(track.album || ""),
-        genre: String(track.genre || ""),
-        thumbnail_url: String(track.thumbnail_url || ""),
-        duration_sec: Number(track.duration_sec) || 180,
-        preview_url: String(track.preview_url || "")
-      }
+      track: buildSpotifyTrackPayload(track, track.video_id)
     }).catch((e) => showToast(String(e), true));
   }
 
@@ -1538,7 +2783,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.63";
+    const curVer = state.version || "0.4.70";
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -1653,6 +2898,7 @@
   }
 
   function closeLauncher() {
+    clearGuideSpotlight();
     setTimeout(() => {
       if (state?.release_notes?.should_prompt && !releaseNotesShown && $("modal-backdrop").classList.contains("hidden")) {
         openReleaseNotesModal(true);
@@ -1687,6 +2933,7 @@
     const chk = $("chk-remember-platform");
     if (chk) chk.checked = !!state.remember_platform;
     renderLauncherUpdateBar();
+    renderLauncherExperience();
     if (launcherStep === "import") {
       renderLauncherImportPrompt();
       return;
@@ -1800,6 +3047,7 @@
   function renderLauncherImportPrompt() {
     const grid = $("launcher-grid");
     if (!grid) return;
+    $("launcher-experience")?.classList.add("hidden");
     grid.style.gridTemplateColumns = "1fr";
     grid.innerHTML = `
       <div class="launcher-import-step">
@@ -1844,6 +3092,7 @@
     if (!state) return;
     const activeTheme = state.theme_mode || "Ambient";
     document.body.dataset.theme = activeTheme;
+    document.body.dataset.experience = getExperienceLevel();
     syncLauncherThemeClass();
     recordRetroThemeVisit(activeTheme, false);
     applyUniversalFont(state.ui_font || "");
@@ -2683,6 +3932,7 @@
   function ensureHomeIdlePromptRotation() {
     if (homeIdlePromptTimer) return;
     homeIdlePromptTimer = setInterval(() => {
+      if (document.hidden) return;
       const slot = $("home-welcome-slot");
       const promptEl = $("home-idle-prompt-text");
       if (!slot || !promptEl || activeTab !== "home") return;
@@ -3230,21 +4480,341 @@
     bindCarousels(main);
   }
 
+  const PRESERVED_AMP_ARTISTS = new Set([
+    "chase & status",
+    "above & beyond",
+    "simon & garfunkel",
+    "florence + the machine",
+    "florence & the machine",
+    "mumford & sons",
+    "hall & oates",
+    "of monsters and men",
+    "tegan and sara",
+    "iron & wine",
+    "belle and sebastian",
+    "angus & julia stone",
+    "kairo & the echoes",
+    "coheed and cambria",
+    "earth, wind & fire",
+    "crosby, stills, nash & young",
+    "the war on drugs",
+    "portugal. the man",
+    "tyler, the creator",
+    "run the jewels",
+    "nick cave & the bad seeds",
+    "tom petty and the heartbreakers",
+    "bruce springsteen & the e street band",
+    "brooks & dunn",
+    "sly & the family stone",
+    "bob marley & the wailers",
+    "echo & the bunnymen",
+    "siouxsie and the banshees",
+    "martha and the vandellas",
+    "kool & the gang",
+    "kc and the sunshine band",
+    "tears for fears"
+  ]);
+
+  const IGNORED_LIBRARY_ARTISTS = new Set([
+    "",
+    "youtube music",
+    "youtube",
+    "spotify",
+    "unknown",
+    "unknown artist",
+    "various",
+    "various artists",
+    "topic",
+    "official"
+  ]);
+
+  function splitPlaylistArtists(rawName) {
+    const base = cleanArtist(rawName || "").trim();
+    if (!base) return [];
+    const low = base.toLowerCase();
+    if (IGNORED_LIBRARY_ARTISTS.has(low)) return [];
+    if (PRESERVED_AMP_ARTISTS.has(low)) return [base];
+
+    // Split collaboration strings ("Artist A & Artist B", "Artist A feat. Artist B", "Artist A, Artist B", "Artist A x Artist B")
+    // while keeping band names like "X & The Y" intact.
+    if (/\s+(?:&|and)\s+the\s+/i.test(base)) {
+      return [base];
+    }
+
+    const parts = base
+      .split(/\s+(?:feat\.?|ft\.?|featuring|with|×|x)\s+|\s*&\s*|,\s+/i)
+      .map((p) => cleanArtist(p).replace(/^[\s\-–—]+|[\s\-–—]+$/g, "").trim())
+      .filter((p) => p.length >= 2 && !IGNORED_LIBRARY_ARTISTS.has(p.toLowerCase()));
+
+    return parts.length ? parts : [base];
+  }
+
+  function extractPlaylistArtists(sources, subscribedList = []) {
+    const subMap = new Map();
+    for (const sub of subscribedList || []) {
+      const key = cleanArtist(sub?.name || "").toLowerCase();
+      if (key && !subMap.has(key)) subMap.set(key, sub);
+    }
+
+    const byKey = new Map();
+    for (const src of sources || []) {
+      const sourceTitle = String(src?.sourceTitle || "Playlist").trim();
+      const tracks = Array.isArray(src?.tracks) ? src.tracks : [];
+      for (const t of tracks) {
+        if (!t) continue;
+        const disp = formatTrackDisplay(t);
+        const names = splitPlaylistArtists(disp.artist || t.artist || "");
+        const trackKey = t.video_id || t.id || `${t.title || ""}::${t.artist || ""}`;
+        for (const name of names) {
+          const key = name.toLowerCase();
+          if (IGNORED_LIBRARY_ARTISTS.has(key)) continue;
+          let entry = byKey.get(key);
+          if (!entry) {
+            const matchedSub = subMap.get(key) || null;
+            entry = {
+              name,
+              key,
+              thumbnail_url: matchedSub?.thumbnail_url || t.thumbnail_url || "",
+              playlists: [],
+              playlistSet: new Set(),
+              tracks: [],
+              trackKeys: new Set(),
+              isSubscribed: Boolean(matchedSub),
+              channel_id: matchedSub?.channel_id || ""
+            };
+            byKey.set(key, entry);
+          }
+          if (!entry.thumbnail_url && t.thumbnail_url) {
+            entry.thumbnail_url = t.thumbnail_url;
+          }
+          if (sourceTitle && !entry.playlistSet.has(sourceTitle)) {
+            entry.playlistSet.add(sourceTitle);
+            entry.playlists.push(sourceTitle);
+          }
+          if (trackKey && !entry.trackKeys.has(trackKey)) {
+            entry.trackKeys.add(trackKey);
+            entry.tracks.push(t);
+          }
+        }
+      }
+    }
+
+    const sortKey = (name) => name.replace(/^the\s+/i, "").toLowerCase();
+    return Array.from(byKey.values()).sort((a, b) => sortKey(a.name).localeCompare(sortKey(b.name)));
+  }
+
+  let artistRefSyncTimer = null;
+  let lastArtistRefSyncSig = "";
+
+  function collectArtistReferencePayload(sources) {
+    const artistMap = new Map();
+    const pairMap = new Map();
+    for (const src of sources || []) {
+      const tracks = Array.isArray(src?.tracks) ? src.tracks : [];
+      for (const t of tracks) {
+        if (!t) continue;
+        const disp = formatTrackDisplay(t);
+        const names = splitPlaylistArtists(disp.artist || t.artist || "");
+        const uniqueTrackArtists = [];
+        const seenTrack = new Set();
+        for (const name of names) {
+          const key = name.toLowerCase();
+          if (!key || IGNORED_LIBRARY_ARTISTS.has(key) || seenTrack.has(key)) continue;
+          seenTrack.add(key);
+          uniqueTrackArtists.push(name);
+          if (!artistMap.has(key)) artistMap.set(key, name);
+        }
+        if (uniqueTrackArtists.length >= 2) {
+          for (let i = 0; i < uniqueTrackArtists.length; i++) {
+            for (let j = i + 1; j < uniqueTrackArtists.length; j++) {
+              const a = uniqueTrackArtists[i];
+              const b = uniqueTrackArtists[j];
+              const ka = a.toLowerCase();
+              const kb = b.toLowerCase();
+              const pk = ka < kb ? `${ka}::${kb}` : `${kb}::${ka}`;
+              if (!pairMap.has(pk)) pairMap.set(pk, [a, b]);
+            }
+          }
+        }
+      }
+    }
+    const sortKey = (name) => name.replace(/^the\s+/i, "").toLowerCase();
+    const artists = Array.from(artistMap.values()).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+    const collabPairs = Array.from(pairMap.values());
+    return { artists, collabPairs };
+  }
+
+  function queueArtistReferenceSync(sources, immediate = false) {
+    const { artists, collabPairs } = collectArtistReferencePayload(sources);
+    if (!artists.length) return;
+    const sig = `${artists.map((a) => a.toLowerCase()).join("|")}##${collabPairs.map(([a, b]) => `${a.toLowerCase()}~${b.toLowerCase()}`).sort().join("|")}`;
+    if (!immediate && sig === lastArtistRefSyncSig) return;
+    lastArtistRefSyncSig = sig;
+    if (artistRefSyncTimer) {
+      clearTimeout(artistRefSyncTimer);
+      artistRefSyncTimer = null;
+    }
+    const run = () => {
+      invoke("sync_library_artists", { artists, collabPairs }).catch(() => {});
+    };
+    if (immediate) run();
+    else artistRefSyncTimer = setTimeout(run, 420);
+  }
+
+  function gatherActiveLibrarySources() {
+    if (isSpotifyMode()) {
+      return [
+        { sourceTitle: "Liked Songs", tracks: state?.spotify_liked_tracks || [] },
+        ...(state?.spotify_playlists || []).map((pl) => ({ sourceTitle: pl.title, tracks: pl.tracks || [] }))
+      ];
+    }
+    return [
+      { sourceTitle: "Liked Music", tracks: state?.liked_tracks || [] },
+      ...(state?.playlists || []).map((pl) => ({
+        sourceTitle: pl.title,
+        tracks: collectionCache[`pl:${pl.id}`] || []
+      }))
+    ];
+  }
+
+  function prefetchLibraryPlaylists() {
+    if (isSpotifyMode()) return;
+    const playlists = (state?.playlists || []).slice(0, 12);
+    const pending = playlists.filter((pl) => {
+      if (!pl?.id) return false;
+      const cacheKey = `pl:${pl.id}`;
+      return !collectionCache[cacheKey] &&
+        !libraryPlaylistPrefetch.inflight.has(pl.id) &&
+        !libraryPlaylistPrefetch.failed.has(pl.id);
+    });
+    if (!pending.length) return;
+
+    const batch = pending.slice(0, 3);
+    for (const pl of batch) {
+      libraryPlaylistPrefetch.inflight.add(pl.id);
+      const cacheKey = `pl:${pl.id}`;
+      invoke("browse_playlist_tracks", { playlistId: pl.id })
+        .then((tracks) => {
+          collectionCache[cacheKey] = Array.isArray(tracks) ? tracks : [];
+        })
+        .catch(() => {
+          libraryPlaylistPrefetch.failed.add(pl.id);
+        })
+        .finally(() => {
+          libraryPlaylistPrefetch.inflight.delete(pl.id);
+          if (activeTab === "library" && !isSpotifyMode()) {
+            renderLibrary();
+          }
+          // Continue next small batch gently if more playlists remain
+          if (libraryPlaylistPrefetch.inflight.size === 0) {
+            prefetchLibraryPlaylists();
+          }
+        });
+    }
+  }
+
+  function renderLibraryPlaylistArtistCard(artist, isSpotify = false) {
+    const playlistPreview = artist.playlists.length > 2
+      ? `${artist.playlists.slice(0, 2).join(" · ")} +${artist.playlists.length - 2}`
+      : artist.playlists.join(" · ");
+    const sourceLabel = artist.isSubscribed
+      ? "Playlist Artist · Subscribed"
+      : "Playlist Artist";
+    return `
+      <div class="explore-spot-card is-playlist-artist" data-pl-artist-key="${esc(artist.key)}" data-pl-artist-sp="${isSpotify ? "1" : "0"}" title="Browse ${esc(artist.name)} in your playlists">
+        <div class="explore-spot-art is-circle is-playlist-ring">
+          ${artHtml(artist.thumbnail_url, artist.name, true)}
+          <div class="explore-spot-play" aria-hidden="true">
+            <div class="explore-spot-play-circle">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="8,5 19,12 8,19"></polygon></svg>
+            </div>
+          </div>
+        </div>
+        <div class="explore-spot-body">
+          <div class="explore-spot-title">${esc(artist.name)}</div>
+          <div class="explore-spot-source is-playlist">${esc(sourceLabel)}</div>
+          <div class="explore-spot-context">${esc(playlistPreview || "From your playlists")}</div>
+          <button type="button" class="inline-more-info-link" data-artist-info="${esc(artist.name)}" title="View artist biography and stats">More info</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderLibraryChannelCard(ch, playlistArtistKeys) {
+    const cleanKey = cleanArtist(ch.name || "").toLowerCase();
+    const inPlaylists = playlistArtistKeys && playlistArtistKeys.has(cleanKey);
+    const sourceLabel = inPlaylists
+      ? "Subscribed Channel · In Playlists"
+      : "Subscribed Channel";
+    return `
+      <div class="explore-spot-card is-subscribed-channel" data-ch-id="${esc(ch.channel_id)}" data-ch-name="${esc(ch.name)}" data-ch-thumb="${esc(ch.thumbnail_url || "")}" data-ch-genre="${esc(ch.genre || "")}" title="Open ${esc(ch.name)} YouTube channel">
+        <div class="explore-spot-art is-circle is-channel-ring">
+          ${artHtml(ch.thumbnail_url, ch.name, true)}
+          <div class="explore-spot-play" aria-hidden="true">
+            <div class="explore-spot-play-circle is-channel-btn">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><polyline points="12 5 19 12 12 19"></polyline></svg>
+            </div>
+          </div>
+        </div>
+        <div class="explore-spot-body">
+          <div class="explore-spot-title">${esc(ch.name)}</div>
+          <div class="explore-spot-source is-channel">${esc(sourceLabel)}</div>
+          <div class="explore-spot-context">YouTube subscription</div>
+          <button type="button" class="inline-more-info-link" data-artist-info="${esc(cleanArtist(ch.name))}" title="View artist biography and stats">More info</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function openPlaylistArtistView(artist, returnTab = "library", isSpotify = false) {
+    if (!artist) return;
+    const fromText = artist.playlists?.length ? `From ${artist.playlists.join(", ")}` : "From your playlists";
+    collectionView = {
+      key: `${isSpotify ? "sp_pl_artist" : "pl_artist"}:${artist.key}`,
+      kind: isSpotify ? "sp_playlist_artist" : "playlist_artist",
+      id: artist.channel_id || "",
+      title: artist.name,
+      kicker: artist.isSubscribed ? "PLAYLIST ARTIST · SUBSCRIBED" : "PLAYLIST ARTIST",
+      subtitle: fromText,
+      cover_url: artist.thumbnail_url || "",
+      query: "",
+      returnTab,
+      tracks: Array.isArray(artist.tracks) ? [...artist.tracks] : [],
+      loading: false,
+      error: null
+    };
+    activeTab = "collection";
+    renderAll();
+    const mv = $("main-view");
+    if (mv) mv.scrollTop = 0;
+  }
+
   function renderSpotifyLibrary() {
     const main = $("main-view");
+    const q = ($("search-input").value || "").trim().toLowerCase();
     const spPlaylists = state.spotify_playlists || [];
     const spLiked = state.spotify_liked_tracks || [];
-    const q = ($("search-input").value || "").trim().toLowerCase();
-    const queueList = spQueue
-      .map((t, idx) => ({ t, idx }))
-      .filter(({ t }) => !q || t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q));
+
+    const filteredPlaylists = spPlaylists.filter((pl) => !q || String(pl.title || "").toLowerCase().includes(q));
+    const spSources = [
+      { sourceTitle: "Liked Songs", tracks: spLiked },
+      ...spPlaylists.map((pl) => ({ sourceTitle: pl.title, tracks: pl.tracks || [] }))
+    ];
+    queueArtistReferenceSync(spSources);
+    const allPlaylistArtists = extractPlaylistArtists(spSources, [])
+      .filter((a) => !q || a.name.toLowerCase().includes(q));
+
+    const visiblePlaylistArtists = libraryShowAllPlaylistArtists ? allPlaylistArtists : allPlaylistArtists.slice(0, 5);
+    const artistByKey = new Map(allPlaylistArtists.map((a) => [a.key, a]));
 
     const plCards = [
-      renderCard(
-        { thumb: spLiked[0]?.thumbnail_url || "", title: "Liked Songs", sub: `Spotify • ${spLiked.length} tracks` },
-        { attrs: `data-sp-lib-liked="1"` }
-      ),
-      ...spPlaylists.map((pl) => renderCard(
+      ...(!q || "liked songs".includes(q) ? [
+        renderCard(
+          { thumb: spLiked[0]?.thumbnail_url || "", title: "Liked Songs", sub: `Spotify • ${spLiked.length} tracks` },
+          { attrs: `data-sp-lib-liked="1"` }
+        )
+      ] : []),
+      ...filteredPlaylists.map((pl) => renderCard(
         {
           thumb: pl.cover_url || pl.tracks?.[0]?.thumbnail_url || "",
           title: pl.title,
@@ -3274,29 +4844,23 @@
         ${renderCarouselRow(plCards, "Your Spotify Playlists")}
       </section>
 
-      <section class="shelf">
-        <div class="shelf-header">
-          <div>
-            <div class="shelf-kicker">ACTIVE SPOTIFY QUEUE</div>
-            <h2 class="shelf-title sm">${esc(spQueueLabel || "Up Next & Current Tracks")}</h2>
+      ${allPlaylistArtists.length ? `
+        <section class="shelf">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">FROM YOUR PLAYLISTS</div>
+              <h2 class="shelf-title sm">Your Artists</h2>
+            </div>
+            <div class="explore-header-actions">
+              <span class="explore-count-meta">Showing ${visiblePlaylistArtists.length} of ${allPlaylistArtists.length}</span>
+              ${allPlaylistArtists.length > 5 ? `<button type="button" class="more-btn" id="btn-lib-toggle-pl-artists">${libraryShowAllPlaylistArtists ? "Show top 5" : `Show all (${allPlaylistArtists.length})`}</button>` : ""}
+            </div>
           </div>
-          <span style="color:var(--text-muted);font-size:13px">${queueList.length} tracks</span>
-        </div>
-        ${queueList.length ? `
-          <div class="track-list">
-            ${queueList.map(({ t, idx }) => `
-              <div class="track-row ${idx === spIdx ? "active" : ""}" data-sp-qidx="${idx}">
-                <div class="track-thumb">${artHtml(t.thumbnail_url, t.title, false)}</div>
-                <div class="track-info">
-                  <div class="track-title">${esc(t.title)}</div>
-                  <div class="track-sub">${esc(t.artist)}${t.album ? ` • ${esc(t.album)}` : ""}</div>
-                </div>
-                <div class="track-dur">${t.duration_sec > 0 ? fmtTime(t.duration_sec) : ""}</div>
-              </div>
-            `).join("")}
+          <div class="explore-spotlight-grid">
+            ${visiblePlaylistArtists.map((a) => renderLibraryPlaylistArtistCard(a, true)).join("")}
           </div>
-        ` : `<div class="panel-box" style="padding:20px;color:var(--text-muted);font-size:13px">No Spotify tracks queued yet. Open an imported Spotify playlist and press Play.</div>`}
-      </section>
+        </section>
+      ` : ""}
     `;
 
     $("btn-sp-lib-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
@@ -3304,11 +4868,20 @@
     main.querySelectorAll("[data-sp-lib-pl]").forEach((el) => {
       el.addEventListener("click", () => openSpotifyPlaylistView(el.dataset.spLibPl, "library"));
     });
-    main.querySelectorAll("[data-sp-qidx]").forEach((row) => {
-      row.addEventListener("click", () => {
-        spIdx = Number(row.dataset.spQidx);
-        spScrobbledKey = "";
-        spLoadCurrentTrack(true);
+    $("btn-lib-toggle-pl-artists")?.addEventListener("click", () => {
+      libraryShowAllPlaylistArtists = !libraryShowAllPlaylistArtists;
+      renderSpotifyLibrary();
+    });
+    main.querySelectorAll("[data-pl-artist-key]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const artist = artistByKey.get(el.dataset.plArtistKey);
+        if (artist) openPlaylistArtistView(artist, "library", true);
+      });
+    });
+    main.querySelectorAll("[data-artist-info]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openArtistInfo(el.dataset.artistInfo, { tab: "library", reopenStage: false });
       });
     });
     bindCarousels(main);
@@ -3321,12 +4894,37 @@
     }
     const main = $("main-view");
     const q = ($("search-input").value || "").trim().toLowerCase();
-    const list = state.tracks
-      .map((t, idx) => ({ t, idx }))
-      .filter(({ t }) => !q || t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q));
     const playlists = state.playlists || [];
-    const allArtists = state.subscribed_artists || [];
-    const visibleArtists = libraryShowAllArtists ? allArtists : allArtists.slice(0, 5);
+    const allChannels = state.subscribed_artists || [];
+
+    // Trigger lightweight background prefetch of uncached YouTube playlists so every playlist's artists appear here
+    prefetchLibraryPlaylists();
+    const isScanningPlaylists = libraryPlaylistPrefetch.inflight.size > 0;
+
+    // Parse & deduplicate artists from Liked Music + all cached YouTube playlists (not ranked by track count)
+    const playlistSources = [
+      { sourceTitle: "Liked Music", tracks: state.liked_tracks || [] },
+      ...playlists.map((pl) => ({
+        sourceTitle: pl.title,
+        tracks: collectionCache[`pl:${pl.id}`] || []
+      }))
+    ];
+    const allPlaylistArtists = extractPlaylistArtists(playlistSources, allChannels);
+    queueArtistReferenceSync(playlistSources);
+    const playlistArtistKeys = new Set(allPlaylistArtists.map((a) => a.key));
+
+    const filteredPlaylists = playlists.filter((pl) => !q || String(pl.title || "").toLowerCase().includes(q));
+    const filteredPlaylistArtists = allPlaylistArtists.filter((a) => !q || a.name.toLowerCase().includes(q));
+    const filteredChannels = allChannels.filter((c) => !q || String(c.name || "").toLowerCase().includes(q));
+
+    const visiblePlaylistArtists = libraryShowAllPlaylistArtists
+      ? filteredPlaylistArtists
+      : filteredPlaylistArtists.slice(0, 5);
+    const visibleChannels = libraryShowAllArtists
+      ? filteredChannels
+      : filteredChannels.slice(0, 5);
+
+    const playlistArtistByKey = new Map(allPlaylistArtists.map((a) => [a.key, a]));
 
     let html = `
       <div class="shelf-header">
@@ -3337,20 +4935,26 @@
       </div>
     `;
 
-    // 1. YouTube Account Playlists (moved from Home into Library; clicking browses without interrupting playback)
+    // 1. YouTube Account Playlists
     const plCards = [
-      renderCard(
-        { thumb: state.liked_tracks?.[0]?.thumbnail_url || "", title: "Liked Music", sub: `Auto playlist • ${(state.liked_tracks || []).length} tracks` },
-        { attrs: `data-lib-liked="1"` }
-      ),
-      ...playlists.map((pl) => renderCard(
-        { thumb: "", title: pl.title, sub: `Playlist • ${pl.item_count} tracks` },
-        { active: state.selected_playlist_id === pl.id, attrs: `data-lib-pl-id="${esc(pl.id)}" data-lib-pl-title="${esc(pl.title)}"` }
-      ))
+      ...(!q || "liked music".includes(q) ? [
+        renderCard(
+          { thumb: state.liked_tracks?.[0]?.thumbnail_url || "", title: "Liked Music", sub: `Auto playlist • ${(state.liked_tracks || []).length} tracks` },
+          { attrs: `data-lib-liked="1"` }
+        )
+      ] : []),
+      ...filteredPlaylists.map((pl) => {
+        const cachedTracks = collectionCache[`pl:${pl.id}`];
+        const cover = cachedTracks?.[0]?.thumbnail_url || "";
+        return renderCard(
+          { thumb: cover, title: pl.title, sub: `Playlist • ${pl.item_count} tracks` },
+          { active: state.selected_playlist_id === pl.id, attrs: `data-lib-pl-id="${esc(pl.id)}" data-lib-pl-title="${esc(pl.title)}"` }
+        );
+      })
     ].join("");
 
     html += `
-      <section class="shelf">
+      <section class="shelf" id="lib-shelf-playlists">
         <div class="shelf-header">
           <div>
             <div class="shelf-kicker">FROM YOUR YOUTUBE ACCOUNT</div>
@@ -3358,55 +4962,55 @@
           </div>
           <span style="color:var(--text-muted);font-size:13px">${playlists.length + 1} collections</span>
         </div>
-        ${renderCarouselRow(plCards, "Your Playlists")}
+        ${plCards ? renderCarouselRow(plCards, "Your Playlists") : `<div class="panel-box" style="padding:18px;color:var(--text-muted);font-size:13px">No playlists match "${esc(q)}".</div>`}
       </section>
     `;
 
-    // 2. Subscribed Channels (moved from Home into Library)
-    if (allArtists.length) {
+    // 2. Artists Parsed from Your Playlists (clearly distinct from Subscribed YouTube Channels)
+    if (filteredPlaylistArtists.length || isScanningPlaylists) {
       html += `
-        <section class="shelf">
+        <section class="shelf" id="lib-shelf-artists">
           <div class="shelf-header">
             <div>
-              <div class="shelf-kicker">SUBSCRIBED CHANNELS</div>
-              <h2 class="shelf-title sm">Your Artists &amp; Channels</h2>
+              <div class="shelf-kicker">FROM YOUR PLAYLISTS</div>
+              <h2 class="shelf-title sm">Your Artists</h2>
             </div>
             <div class="explore-header-actions">
-              <span class="explore-count-meta">Showing ${visibleArtists.length} of ${allArtists.length}</span>
-              ${allArtists.length > 5 ? `<button type="button" class="more-btn" id="btn-lib-toggle-artists">${libraryShowAllArtists ? "Show top 5" : `Show all (${allArtists.length})`}</button>` : ""}
+              ${isScanningPlaylists
+                ? `<span class="explore-count-meta">Scanning playlists… (${filteredPlaylistArtists.length} found)</span>`
+                : `<span class="explore-count-meta">Showing ${visiblePlaylistArtists.length} of ${filteredPlaylistArtists.length}</span>`
+              }
+              ${filteredPlaylistArtists.length > 5 ? `<button type="button" class="more-btn" id="btn-lib-toggle-pl-artists">${libraryShowAllPlaylistArtists ? "Show top 5" : `Show all (${filteredPlaylistArtists.length})`}</button>` : ""}
             </div>
           </div>
-          <div class="explore-spotlight-grid">
-            ${visibleArtists.map((a) => renderArtistSpotCard(a)).join("")}
-          </div>
+          ${visiblePlaylistArtists.length
+            ? `<div class="explore-spotlight-grid">${visiblePlaylistArtists.map((a) => renderLibraryPlaylistArtistCard(a, false)).join("")}</div>`
+            : `<div class="panel-box" style="padding:18px;color:var(--text-muted);font-size:13px">Scanning your YouTube playlists for artists…</div>`
+          }
         </section>
       `;
     }
 
-    // 3. Active Queue
-    html += `
-      <section class="shelf">
-        <div class="shelf-header">
-          <div>
-            <div class="shelf-kicker">ACTIVE QUEUE</div>
-            <h2 class="shelf-title sm">Up Next &amp; Current Tracks</h2>
-          </div>
-          <span style="color:var(--text-muted);font-size:13px">${list.length} tracks</span>
-        </div>
-        <div class="track-list">
-          ${list.map(({ t, idx }) => `
-            <div class="track-row ${idx === state.current_idx ? "active" : ""}" data-idx="${idx}">
-              <div class="track-thumb">${artHtml(t.thumbnail_url, t.title, false)}</div>
-              <div class="track-info">
-                <div class="track-title">${esc(t.title)}</div>
-                <div class="track-sub">${esc(formatTrackSub(t))}</div>
-              </div>
-              <div class="track-dur">${fmtTime(t.duration_sec)}</div>
+    // 3. Subscribed YouTube Channels (distinct from Playlist Artists)
+    if (filteredChannels.length) {
+      html += `
+        <section class="shelf" id="lib-shelf-channels">
+          <div class="shelf-header">
+            <div>
+              <div class="shelf-kicker">YOUTUBE SUBSCRIPTIONS</div>
+              <h2 class="shelf-title sm">Subscribed Channels</h2>
             </div>
-          `).join("")}
-        </div>
-      </section>
-    `;
+            <div class="explore-header-actions">
+              <span class="explore-count-meta">Showing ${visibleChannels.length} of ${filteredChannels.length}</span>
+              ${filteredChannels.length > 5 ? `<button type="button" class="more-btn" id="btn-lib-toggle-artists">${libraryShowAllArtists ? "Show top 5" : `Show all (${filteredChannels.length})`}</button>` : ""}
+            </div>
+          </div>
+          <div class="explore-spotlight-grid">
+            ${visibleChannels.map((c) => renderLibraryChannelCard(c, playlistArtistKeys)).join("")}
+          </div>
+        </section>
+      `;
+    }
 
     main.innerHTML = html;
 
@@ -3418,9 +5022,19 @@
         openPlaylistView(el.dataset.libPlId, el.dataset.libPlTitle, "library");
       });
     });
+    $("btn-lib-toggle-pl-artists")?.addEventListener("click", () => {
+      libraryShowAllPlaylistArtists = !libraryShowAllPlaylistArtists;
+      renderLibrary();
+    });
     $("btn-lib-toggle-artists")?.addEventListener("click", () => {
       libraryShowAllArtists = !libraryShowAllArtists;
       renderLibrary();
+    });
+    main.querySelectorAll("[data-pl-artist-key]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const artist = playlistArtistByKey.get(el.dataset.plArtistKey);
+        if (artist) openPlaylistArtistView(artist, "library", false);
+      });
     });
     main.querySelectorAll("[data-ch-id]").forEach((el) => {
       el.addEventListener("click", () => {
@@ -3435,9 +5049,6 @@
         e.stopPropagation();
         openArtistInfo(el.dataset.artistInfo, { tab: "library", reopenStage: false });
       });
-    });
-    main.querySelectorAll("[data-idx]").forEach((row) => {
-      row.addEventListener("click", () => invoke("select_track", { idx: Number(row.dataset.idx) }));
     });
     bindCarousels(main);
   }
@@ -3592,7 +5203,7 @@
     }
 
     // Keep Liked Music / Spotify collections live-synced
-    const isSpCol = collectionView.kind === "sp_playlist" || collectionView.kind === "sp_liked" || collectionView.kind === "sp_genre";
+    const isSpCol = collectionView.kind === "sp_playlist" || collectionView.kind === "sp_liked" || collectionView.kind === "sp_genre" || collectionView.kind === "sp_playlist_artist";
     if (collectionView.kind === "liked") {
       collectionView.tracks = Array.isArray(state?.liked_tracks) ? [...state.liked_tracks] : [];
     } else if (collectionView.kind === "playlist") {
@@ -3625,8 +5236,8 @@
           ? "Back to Library"
           : "Back";
 
-    // Build cover mosaic (up to 4 unique artworks) or clean single cover (circular for Channels)
-    const isChannelCover = cv.kind === "channel";
+    // Build cover mosaic (up to 4 unique artworks) or clean single cover (circular for Channels & Playlist Artists)
+    const isChannelCover = cv.kind === "channel" || cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist";
     const uniqueThumbs = [...new Set([cv.cover_url, ...tracks.map((t) => t.thumbnail_url)].filter(Boolean))].slice(0, 4);
     let coverHtml = artHtml(uniqueThumbs[0] || "", cv.title, isChannelCover);
     if (!cv.cover_url && !isChannelCover && uniqueThumbs.length >= 4) {
@@ -3640,6 +5251,9 @@
     if (!cv.loading) {
       metaParts.push(`${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`);
       if (totalMins > 0) metaParts.push(`${totalMins} min`);
+    }
+    if ((cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist") && cv.subtitle) {
+      metaParts.push(cv.subtitle);
     }
     metaParts.push(isSpCol ? "Spotify space · playback stays untouched until you press Play" : "Browsing · playback stays untouched until you press Play");
 
@@ -3662,8 +5276,8 @@
             <div class="collection-hero-actions">
               <button type="button" class="${isSpCol ? "btn-spotify" : "btn-primary"}" id="btn-col-play" ${cv.loading || !tracks.length ? "disabled" : ""}>${cv.kind === "channel" ? "Play Channel" : "Play"}</button>
               <button type="button" class="btn-secondary" id="btn-col-shuffle" ${cv.loading || !tracks.length ? "disabled" : ""}>Shuffle</button>
-              ${cv.kind === "channel" ? `<button type="button" class="btn-secondary" id="btn-col-artist-info">Artist Info</button>` : ""}
-              ${cv.kind === "channel" && cv.id ? `<button type="button" class="btn-secondary" id="btn-col-open-yt">Open on YouTube ↗</button>` : ""}
+              ${cv.kind === "channel" || cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist" ? `<button type="button" class="btn-secondary" id="btn-col-artist-info">Artist Info</button>` : ""}
+              ${(cv.kind === "channel" || cv.kind === "playlist_artist") && cv.id ? `<button type="button" class="btn-secondary" id="btn-col-open-yt">Open on YouTube ↗</button>` : ""}
               ${cv.kind === "playlist" && (state.playlists || []).some((p) => p.id === cv.id) ? `<button type="button" class="btn-secondary" id="btn-col-rename">Rename</button>` : ""}
               ${cv.kind === "sp_playlist" ? `<button type="button" class="btn-secondary" id="btn-col-sp-delete">Remove Playlist</button>` : ""}
               ${cv.kind === "genre" || cv.kind === "suggested" ? `<button type="button" class="btn-secondary" id="btn-col-refresh" ${cv.loading ? "disabled" : ""}>Refresh Mix</button>` : ""}
@@ -3946,27 +5560,36 @@
       : rawReleases;
     const visibleReleases = exploreShowAllReleases ? allReleases : allReleases.slice(0, 5);
 
-    // Build Discovered for You track buffet (strictly genre-parsed when a lane is active)
+    // Build Discovered for You track buffet (strictly deduplicated by video_id + title/artist)
     let discTracks = [];
-    if (isFiltered) {
+    {
       const seenVids = new Set();
+      const seenTrackSig = new Set();
       const pushUnique = (t) => {
-        if (!t || !t.video_id || seenVids.has(t.video_id)) return;
-        seenVids.add(t.video_id);
+        if (!t) return;
+        const vid = String(t.video_id || "").trim().toLowerCase();
+        const sig = `${String(t.title || "").trim().toLowerCase()}::${cleanArtist(t.artist || "").toLowerCase()}`;
+        if ((vid && seenVids.has(vid)) || seenTrackSig.has(sig)) return;
+        if (vid) seenVids.add(vid);
+        seenTrackSig.add(sig);
         discTracks.push(t);
       };
-      for (const t of (exploreGenreTracksCache[genreKey] || [])) {
-        if (itemMatchesExploreGenre([t.genre, t.title, t.album], t.artist, exploreGenreFilter, activeFamily)) {
+      if (isFiltered) {
+        for (const t of (exploreGenreTracksCache[genreKey] || [])) {
+          if (itemMatchesExploreGenre([t.genre, t.title, t.album], t.artist, exploreGenreFilter, activeFamily)) {
+            pushUnique(t);
+          }
+        }
+        for (const t of (h.discovered_for_you || [])) {
+          if (itemMatchesExploreGenre([t.genre, t.title, t.album], t.artist, exploreGenreFilter, activeFamily)) {
+            pushUnique(t);
+          }
+        }
+      } else {
+        for (const t of (h.discovered_for_you || [])) {
           pushUnique(t);
         }
       }
-      for (const t of (h.discovered_for_you || [])) {
-        if (itemMatchesExploreGenre([t.genre, t.title, t.album], t.artist, exploreGenreFilter, activeFamily)) {
-          pushUnique(t);
-        }
-      }
-    } else {
-      discTracks = Array.isArray(h.discovered_for_you) ? [...h.discovered_for_you] : [];
     }
 
     const filterDynItems = (items) => {
@@ -3984,19 +5607,41 @@
         return items.length ? { ...grp, items } : null;
       })
       .filter(Boolean);
+
+    // Strictly deduplicate suggested artists across every Similar-to shelf
+    const seenSimilarCardKeys = new Set();
     const filteredSimilarShelves = (h.similar_to_shelves || [])
       .map((grp) => {
-        if (!isFiltered) return grp;
-        const headingMatches = itemMatchesExploreGenre([grp.kicker, grp.heading], "", exploreGenreFilter, activeFamily);
-        const items = headingMatches ? (grp.items || []) : filterDynItems(grp.items);
-        return items.length ? { ...grp, items } : null;
+        const baseItems = !isFiltered
+          ? (grp.items || [])
+          : (itemMatchesExploreGenre([grp.kicker, grp.heading], "", exploreGenreFilter, activeFamily)
+              ? (grp.items || [])
+              : filterDynItems(grp.items));
+        const deduped = baseItems.filter((c) => {
+          const k = cleanArtist(c?.title || "").toLowerCase();
+          if (!k || seenSimilarCardKeys.has(k)) return false;
+          seenSimilarCardKeys.add(k);
+          return true;
+        });
+        return deduped.length ? { ...grp, items: deduped } : null;
       })
       .filter(Boolean);
-    const filteredCommunityLive = isFiltered
-      ? (h.community_playlists_live || []).filter((pl) =>
-          itemMatchesExploreGenre([pl.title, pl.channel, pl.seed_label], "", exploreGenreFilter, activeFamily)
-        )
-      : (h.community_playlists_live || []);
+
+    // Strictly deduplicate Community Playlists by id + normalized (title, channel)
+    const seenCommunityIds = new Set();
+    const seenCommunitySigs = new Set();
+    const filteredCommunityLive = (h.community_playlists_live || []).filter((pl) => {
+      if (!pl) return false;
+      if (isFiltered && !itemMatchesExploreGenre([pl.title, pl.channel, pl.seed_label], "", exploreGenreFilter, activeFamily)) {
+        return false;
+      }
+      const pid = String(pl.id || "").trim();
+      const sig = `${String(pl.title || "").trim().toLowerCase()}::${String(pl.channel || "").trim().toLowerCase()}`;
+      if ((pid && seenCommunityIds.has(pid)) || seenCommunitySigs.has(sig)) return false;
+      if (pid) seenCommunityIds.add(pid);
+      seenCommunitySigs.add(sig);
+      return true;
+    });
     const filteredCurated = filterDynItems(h.curated_and_community);
     const filteredDaily = filterDynItems(h.daily_and_essentials);
     const showPodcasts = !isFiltered || activeFamily === "podcast";
@@ -4735,6 +6380,9 @@
                   <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
                     <span>More Info</span>
                   </button>
+                  <button type="button" class="np-mini-btn np-chip-btn np-ig-btn" id="np-share-instagram" aria-label="Share to Instagram Story" title="Share to Instagram Story">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+                  </button>
                 </div>
               </div>
             </div>
@@ -4772,6 +6420,7 @@
       $("np-open-fullscreen-lyrics")?.addEventListener("click", () => openLyricsStage());
       $("np-sp-like")?.addEventListener("click", () => spToggleLike(spCurrentTrack()));
       $("np-artist-info")?.addEventListener("click", () => openArtistInfo(disp.artist || t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || ""));
+      $("np-share-instagram")?.addEventListener("click", () => openInstagramQuickShareModal(t));
       if (npMediaTab === "lyrics") {
         bindNpInlineLyricsEvents($("np-inline-lyrics-list"));
         updateNpInlineLyrics(true);
@@ -4998,6 +6647,9 @@
                     </svg>
                     <span>More Info</span>
                   </button>
+                  <button type="button" class="np-mini-btn np-chip-btn np-ig-btn" id="np-share-instagram" aria-label="Share to Instagram Story" title="Share to Instagram Story">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+                  </button>
                 </div>
               ` : ""}
             </div>
@@ -5122,6 +6774,9 @@
       if (t) {
         openArtistInfo(disp.artist || t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || "");
       }
+    });
+    $("np-share-instagram")?.addEventListener("click", () => {
+      if (t) openInstagramQuickShareModal(t);
     });
     $("np-reauth-comments")?.addEventListener("click", () => {
       commentsCache = {};
@@ -5947,6 +7602,7 @@
               <button type="button" class="btn-secondary" id="settings-preview-launcher-theme" style="height:32px;font-size:12px;white-space:nowrap">Preview Launcher</button>
             </div>
 
+            ${(getExperienceLevel() !== "Beginner" || beginnerAppearanceExpanded) ? `
             <div class="settings-sublabel" id="settings-weather-section" style="margin-top:16px">
               <span>Regional Weather (Live Themes)</span>
               <span class="settings-subnote">Privacy-first · Off by default · No IP or exact location lookup</span>
@@ -6027,6 +7683,13 @@
               </div>
             </div>
           </div>
+            ` : `
+          </div>
+          <div class="exp-beginner-disclosure">
+            <span>Regional Weather &amp; 25-Font Studio are tucked away in Beginner mode.</span>
+            <button type="button" id="settings-toggle-beginner-appearance" class="btn-secondary" style="height:30px;font-size:12px;white-space:nowrap">Show Font &amp; Weather Options</button>
+          </div>
+            `}
 
           <div class="settings-divider"></div>
 
@@ -6129,6 +7792,7 @@
               </div>
             </div>
 
+            ${(getExperienceLevel() !== "Beginner" || beginnerSettingsExpanded) ? `
             <div class="panel-box">
               <div class="settings-section-head">
                 <h3>Playlist Import &amp; Transfer</h3>
@@ -6157,10 +7821,67 @@
                 </div>
               ` : ""}
             </div>
+            ` : ""}
             `}
           </div>
 
           <div class="settings-col">
+            ${(() => {
+              const curExp = getExperienceLevel();
+              const curExpMeta = getExperienceMeta(curExp);
+              const hasDismissedTips = getDismissedTipIds().size > 0;
+              return `
+                <div class="panel-box" id="settings-experience-panel">
+                  <div class="settings-section-head">
+                    <h3>Experience Preference</h3>
+                    <span class="settings-section-meta">${esc(curExpMeta.title)}</span>
+                  </div>
+                  <p class="settings-desc">
+                    Choose how much guidance and customization FREQ surfaces. Every mode stays safe and reliable—you can switch anytime.
+                  </p>
+                  <div class="exp-settings-grid" role="radiogroup" aria-label="Experience preference">
+                    ${EXPERIENCE_OPTIONS.map((opt) => {
+                      const active = curExp === opt.id;
+                      return `
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked="${active ? "true" : "false"}"
+                          class="exp-settings-card ${active ? "active" : ""}"
+                          data-settings-exp="${opt.id}"
+                        >
+                          <div class="exp-settings-card-head">
+                            <span class="exp-settings-card-title">${esc(opt.title)}</span>
+                            <span class="exp-settings-card-short">${esc(opt.short)}</span>
+                          </div>
+                          <span class="exp-settings-card-desc">${esc(opt.desc)}</span>
+                        </button>
+                      `;
+                    }).join("")}
+                  </div>
+                  ${(() => {
+                    const beginnerActions = [];
+                    if (curExp === "Beginner") {
+                      const guideDone = isBeginnerGuideCompleted();
+                      const learnedCount = GUIDE_TERMS_INDEX.filter((t) => getLearnedGuideTerms().has(t.id)).length;
+                      beginnerActions.push(
+                        `<button type="button" id="settings-open-guide-glossary" class="btn-secondary">${guideDone ? "Revisit Guide &amp; Checklist (Completed)" : `Open Guide &amp; Index of Terms (${learnedCount}/${GUIDE_TERMS_INDEX.length})`}</button>`
+                      );
+                    }
+                    if (curExp !== "Average" && hasDismissedTips && !(curExp === "Beginner" && isBeginnerGuideCompleted())) {
+                      beginnerActions.push(`<button type="button" id="settings-reset-exp-tips" class="btn-secondary">Restore Dismissed Tips</button>`);
+                    }
+                    if (curExp === "Beginner") {
+                      beginnerActions.push(`<button type="button" id="settings-toggle-beginner-tools" class="btn-secondary">${beginnerSettingsExpanded ? "Hide Advanced Tools" : "Show More Tools &amp; Diagnostics"}</button>`);
+                    }
+                    return beginnerActions.length
+                      ? `<div class="settings-actions" style="margin-top:12px">${beginnerActions.join("")}</div>`
+                      : "";
+                  })()}
+                </div>
+              `;
+            })()}
+
             <div class="panel-box">
               <div class="settings-section-head">
                 <h3>Startup &amp; Discovery</h3>
@@ -6178,9 +7899,57 @@
               </div>
             </div>
 
+            ${(getExperienceLevel() !== "Beginner" || beginnerSettingsExpanded) ? (() => {
+              const ref = state.artist_reference || {};
+              const localFallback = collectArtistReferencePayload(gatherActiveLibrarySources());
+              const artistCount = Number(ref.artist_count || localFallback.artists.length || 0);
+              const collabCount = Number(ref.collab_pair_count || localFallback.collabPairs.length || 0);
+              const mappedCount = Number(ref.mapped_artist_count || 0);
+              const isSyncingRef = Boolean(ref.syncing);
+              const refPath = String(ref.file_path || "artists.txt");
+              const lastSyncTxt = ref.last_synced_at
+                ? `Last resynced ${new Date(ref.last_synced_at * 1000).toLocaleString()}`
+                : "Auto-syncs in the background from your playlists";
+              return `
+                <div class="panel-box" id="settings-artist-ref-panel">
+                  <div class="settings-section-head">
+                    <h3>Artist Reference &amp; Discovery Sync</h3>
+                    <span class="settings-section-meta">Music-Map &amp; Collab Cloud</span>
+                  </div>
+                  <p class="settings-desc">
+                    FREQ maintains a strictly deduplicated local list of your playlist artists and bridges the genre clouds of artists who collaborate together. If suggested artists or Community Playlists ever drift, resync cleanly from your local artist file.
+                  </p>
+                  <div class="artist-ref-stats">
+                    <div class="artist-ref-stat">
+                      <span class="artist-ref-stat-val">${artistCount}</span>
+                      <span class="artist-ref-stat-lbl">Tracked Artists</span>
+                    </div>
+                    <div class="artist-ref-stat">
+                      <span class="artist-ref-stat-val">${collabCount}</span>
+                      <span class="artist-ref-stat-lbl">Collab Bridges</span>
+                    </div>
+                    <div class="artist-ref-stat">
+                      <span class="artist-ref-stat-val">${mappedCount}</span>
+                      <span class="artist-ref-stat-lbl">Mapped Profiles</span>
+                    </div>
+                  </div>
+                  <div class="artist-ref-meta-row">
+                    <span class="artist-ref-path" title="${esc(refPath)}">${esc(refPath)}</span>
+                    <span class="artist-ref-sync-note">${esc(isSyncingRef ? (ref.sync_progress || "Resyncing via Music-Map...") : lastSyncTxt)}</span>
+                  </div>
+                  <div class="settings-actions">
+                    <button id="settings-resync-artist-ref" class="btn-primary" ${isSyncingRef ? "disabled" : ""}>
+                      ${isSyncingRef ? "Resyncing Artist Map..." : "Resync Suggestions & Playlists"}
+                    </button>
+                    <button id="settings-open-artist-ref" class="btn-secondary">Open artists.txt</button>
+                  </div>
+                </div>
+              `;
+            })() : ""}
+
             <div class="panel-box">
               <div class="settings-section-head">
-                <h3>Updates &amp; Diagnostics</h3>
+                <h3>${getExperienceLevel() === "Beginner" && !beginnerSettingsExpanded ? "Updates" : "Updates &amp; Diagnostics"}</h3>
                 <span class="settings-section-meta" style="font-variant-numeric:tabular-nums">v${esc(state.version)}</span>
               </div>
               <p class="settings-desc">
@@ -6198,6 +7967,7 @@
                 ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary" ${state.update_in_progress ? "disabled" : ""}>${state.update_in_progress ? `Downloading (${state.update_progress_pct || 0}%)...` : `Update to v${esc(state.update_info.latest_version)} &amp; Relaunch`}</button>` : ""}
               </div>
 
+              ${(getExperienceLevel() !== "Beginner" || beginnerSettingsExpanded) ? `
               <div class="settings-divider"></div>
 
               <p class="settings-desc" style="margin-bottom:10px">
@@ -6209,6 +7979,7 @@
                 </button>
                 <button id="settings-open-logs" class="btn-secondary">Open Logs Folder</button>
               </div>
+              ` : ""}
             </div>
           </div>
         </div>
@@ -6355,7 +8126,6 @@
     $("settings-open-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
     $("settings-sp-import-url")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
     $("settings-sp-import-csv")?.addEventListener("click", () => openSpotifyPlaylistImportModal("csv"));
-    $("settings-sync-spotify")?.addEventListener("click", () => invoke("sync_spotify_library").catch((e) => showToast(String(e), true)));
     $("settings-import-csv")?.addEventListener("click", () => openPlaylistImportModal("Csv"));
     $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
     $("settings-import-apple")?.addEventListener("click", () => openPlaylistImportModal("AppleMusic"));
@@ -6377,6 +8147,48 @@
     $("settings-tune-buffet")?.addEventListener("click", () => {
       openTasteModal();
     });
+    $("settings-resync-artist-ref")?.addEventListener("click", async () => {
+      try {
+        const { artists, collabPairs } = collectArtistReferencePayload(gatherActiveLibrarySources());
+        if (artists.length) {
+          await invoke("sync_library_artists", { artists, collabPairs });
+        }
+        await invoke("resync_artist_reference", { forceClear: true });
+        showToast("Resyncing suggested artists & Community Playlists from artists.txt...", false);
+      } catch (err) {
+        showToast(String(err || "Could not resync artist reference."), true);
+      }
+    });
+    $("settings-open-artist-ref")?.addEventListener("click", () => {
+      invoke("open_artist_reference_file").catch((err) => {
+        showToast(String(err || "Could not open artists.txt"), true);
+      });
+    });
+    // Wire Experience Preference & Beginner Disclosure toggles
+    main.querySelectorAll("[data-settings-exp]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.dataset.settingsExp;
+        if (!chosen) return;
+        setExperienceLevel(chosen, { showFeedback: true });
+      });
+    });
+    $("settings-open-guide-glossary")?.addEventListener("click", () => {
+      openGuideGlossaryModal();
+    });
+    $("settings-reset-exp-tips")?.addEventListener("click", () => {
+      resetDismissedTips();
+      showToast("All tips restored for your current experience mode.", false);
+      renderMain();
+    });
+    $("settings-toggle-beginner-tools")?.addEventListener("click", () => {
+      beginnerSettingsExpanded = !beginnerSettingsExpanded;
+      renderMain();
+    });
+    $("settings-toggle-beginner-appearance")?.addEventListener("click", () => {
+      beginnerAppearanceExpanded = true;
+      renderMain();
+    });
+
     $("settings-view-changelog")?.addEventListener("click", () => openReleaseNotesModal(false));
     $("settings-check-updates")?.addEventListener("click", () => {
       updateDismissed = false;
@@ -6403,6 +8215,7 @@
   }
 
   function closeLyricsStage() {
+    clearGuideSpotlight();
     stageOpen = false;
     stageDrawer = null;
     document.body.classList.remove("stage-open");
@@ -6748,16 +8561,17 @@
         <button class="btn-primary" id="rn-got-it">Got It</button>
       </div>
     `;
+    closeActiveModal();
     const backdrop = $("modal-backdrop");
     backdrop.classList.remove("hidden");
 
     const onBackdropClick = (e) => {
-      if (e.target === backdrop) closeFn();
+      if (e.target === backdrop) closeActiveModal();
     };
     const onKeyDown = (e) => {
-      if (e.key === "Escape") closeFn();
+      if (e.key === "Escape") closeActiveModal();
     };
-    const closeFn = () => {
+    const cleanup = () => {
       backdrop.removeEventListener("click", onBackdropClick);
       document.removeEventListener("keydown", onKeyDown);
       card.style.maxWidth = "";
@@ -6766,10 +8580,11 @@
         Promise.resolve(invoke("dismiss_release_notes")).catch(() => {});
       }
     };
+    activeModalCleanup = cleanup;
     backdrop.addEventListener("click", onBackdropClick);
     document.addEventListener("keydown", onKeyDown);
-    $("rn-close-x").onclick = closeFn;
-    $("rn-got-it").onclick = closeFn;
+    $("rn-close-x").onclick = closeActiveModal;
+    $("rn-got-it").onclick = closeActiveModal;
   }
 
   function openPlaylistImportModal(initialSource = "Csv") {
@@ -7906,7 +9721,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.63")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.70")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -8058,7 +9873,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.63",
+            version: state.version || "0.4.70",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -8091,7 +9906,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.63"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.70"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -8144,6 +9959,1789 @@
     }
   }
 
+  /* ================= SOCIALS HUB (INSTAGRAM STORIES & DISCORD FREQ BOT) ================= */
+
+  function getSocialsState() {
+    const s = state?.socials || {};
+    return {
+      instagram_connected: !!s.instagram_connected,
+      instagram_app_id: s.instagram_app_id || "",
+      instagram_redirect_uri: s.instagram_redirect_uri || "http://127.0.0.1:43826/callback",
+      instagram_user_id: s.instagram_user_id || "",
+      instagram_handle: s.instagram_handle || "",
+      instagram_display_name: s.instagram_display_name || "",
+      instagram_avatar_url: s.instagram_avatar_url || "",
+      instagram_connection_mode: s.instagram_connection_mode || "",
+      instagram_story_style: s.instagram_story_style || "studio",
+      instagram_include_lyric: s.instagram_include_lyric !== false,
+      instagram_shares_count: Number(s.instagram_shares_count || 0),
+      stories_dir: s.stories_dir || "",
+      discord_connected: !!s.discord_connected,
+      discord_client_id: s.discord_client_id || "",
+      discord_redirect_uri: s.discord_redirect_uri || "http://127.0.0.1:43824/callback",
+      discord_user_id: s.discord_user_id || "",
+      discord_username: s.discord_username || "",
+      discord_global_name: s.discord_global_name || "",
+      discord_avatar_url: s.discord_avatar_url || "",
+      discord_has_bot_token: !!s.discord_has_bot_token,
+      discord_bot_bridge_url: s.discord_bot_bridge_url || "",
+      discord_guilds: Array.isArray(s.discord_guilds) ? s.discord_guilds : [],
+      discord_active_guild_id: s.discord_active_guild_id || "",
+      discord_active_channel_id: s.discord_active_channel_id || "",
+      discord_active_channel_name: s.discord_active_channel_name || "",
+      discord_bot_in_voice: !!s.discord_bot_in_voice,
+      discord_bot_paused: !!s.discord_bot_paused,
+      discord_sync_playback: !!s.discord_sync_playback,
+      discord_rich_presence: s.discord_rich_presence !== false,
+      discord_bot_queue: Array.isArray(s.discord_bot_queue) ? s.discord_bot_queue : []
+    };
+  }
+
+  function socialTrackLink(track) {
+    if (!track) return "https://music.youtube.com";
+    if (track.url && /^https?:\/\//i.test(track.url)) return track.url;
+    if (track.spotify_uri && String(track.spotify_uri).startsWith("spotify:track:")) {
+      const id = String(track.spotify_uri).split(":").pop();
+      return `https://open.spotify.com/track/${id}`;
+    }
+    const vid = String(track.video_id || "").trim();
+    if (vid && !vid.startsWith("demo-") && !vid.startsWith("rap-") && !vid.startsWith("met-") && !vid.startsWith("hs-") && !vid.startsWith("dnb-")) {
+      return `https://music.youtube.com/watch?v=${encodeURIComponent(vid)}`;
+    }
+    const q = encodeURIComponent(`${track.artist || ""} ${track.title || ""}`.trim());
+    return `https://music.youtube.com/search?q=${q}`;
+  }
+
+  function collectSocialStoryCandidates() {
+    const out = [];
+    const seen = new Set();
+    const pushCandidate = (key, badge, raw) => {
+      if (!raw || !raw.title) return;
+      const title = String(raw.title || "").trim();
+      const artist = String(raw.artist || "").trim() || "Unknown Artist";
+      const sig = `${title.toLowerCase()}::${artist.toLowerCase()}`;
+      if (key !== "current" && seen.has(sig)) return;
+      seen.add(sig);
+      out.push({
+        key,
+        badge,
+        track: {
+          video_id: raw.video_id || raw.id || "",
+          spotify_uri: raw.spotify_uri || "",
+          title,
+          artist,
+          album: String(raw.album || "").trim(),
+          genre: String(raw.genre || (Array.isArray(raw.genres) ? raw.genres[0] : "") || "").trim(),
+          duration_sec: Number(raw.duration_sec || 0),
+          thumbnail_url: String(raw.thumbnail_url || "").trim(),
+          url: raw.url || ""
+        }
+      });
+    };
+
+    const cur = currentTrack();
+    if (cur) pushCandidate("current", "Now Playing", cur);
+
+    const queueList = isSpotifyMode() ? spQueue : (state?.tracks || []);
+    queueList.slice(0, 12).forEach((t, i) => pushCandidate(`queue:${i}`, "Queue", t));
+
+    const likedList = isSpotifyMode() ? (state?.spotify_liked_tracks || []) : (state?.liked_tracks || []);
+    likedList.slice(0, 12).forEach((t, i) => pushCandidate(`liked:${i}`, "Liked", t));
+
+    const scrobbles = Array.isArray(state?.scrobbles) ? state.scrobbles : [];
+    scrobbles.slice(0, 10).forEach((s, i) => pushCandidate(`recent:${i}`, "Recent", s));
+
+    if (!out.length) {
+      pushCandidate("fallback", "FREQ", {
+        title: "Start a track to preview",
+        artist: "FREQ Studio Player",
+        album: "YouTube Music & Spotify",
+        genre: "Hi-Fi Desktop Audio",
+        duration_sec: 214,
+        thumbnail_url: ""
+      });
+    }
+    return out;
+  }
+
+  function resolveStoryLyricLine(track) {
+    const cur = currentTrack();
+    const isSameAsCurrent = cur && track &&
+      String(cur.title || "").toLowerCase() === String(track.title || "").toLowerCase();
+    const lines = Array.isArray(state?.lyrics?.lines) ? state.lyrics.lines : [];
+    if (isSameAsCurrent && lines.length) {
+      const pos = Number(isSpotifyMode() ? spPos : (state?.position_sec || 0));
+      let activeLine = "";
+      for (let i = 0; i < lines.length; i++) {
+        const ln = lines[i];
+        const tSec = Number(ln.time_sec ?? ln.time ?? 0);
+        if (tSec <= pos + 0.4 && String(ln.text || "").trim()) {
+          activeLine = String(ln.text).trim();
+        }
+      }
+      if (activeLine) return activeLine;
+      const firstNonEmpty = lines.find((l) => String(l.text || "").trim().length > 6);
+      if (firstNonEmpty) return String(firstNonEmpty.text).trim();
+    }
+    if (lines.length) {
+      const pick = lines.find((l) => String(l.text || "").trim().length > 10);
+      if (pick) return String(pick.text).trim();
+    }
+    return "";
+  }
+
+  function socialHashPalette(seed) {
+    const palettes = [
+      ["#0e1b33", "#1e3a5f", "#38bdf8"],
+      ["#24112b", "#581c87", "#e879f9"],
+      ["#1d111a", "#6b1d3a", "#fb7185"],
+      ["#0c2428", "#155e75", "#22d3ee"],
+      ["#1f170f", "#78350f", "#f59e0b"],
+      ["#111c19", "#14532d", "#4ade80"]
+    ];
+    let h = 2166136261;
+    const s = String(seed || "FREQ");
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return palettes[Math.abs(h) % palettes.length];
+  }
+
+  function loadCorsSafeImage(url) {
+    return new Promise((resolve) => {
+      if (!url || !String(url).trim()) {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      if (!String(url).startsWith("data:")) {
+        img.crossOrigin = "anonymous";
+      }
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        img.onload = null;
+        img.onerror = null;
+        if (!val) {
+          try { img.src = ""; } catch {}
+        }
+        resolve(val);
+      };
+      const timer = setTimeout(() => done(null), 2600);
+      img.onload = () => done(img);
+      img.onerror = () => done(null);
+      img.src = url;
+    });
+  }
+
+  function canvasRoundRect(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  function wrapCanvasLines(ctx, text, maxWidth, maxLines) {
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const lines = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${current} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = words[i];
+        if (lines.length >= maxLines - 1) break;
+      }
+    }
+    if (lines.length < maxLines) lines.push(current);
+    if (lines.length === maxLines && words.length > 1) {
+      let last = lines[maxLines - 1];
+      while (ctx.measureText(last + "…").width > maxWidth && last.length > 3) {
+        last = last.slice(0, -1);
+      }
+      const joined = lines.join(" ");
+      if (joined.length < String(text || "").trim().length) {
+        lines[maxLines - 1] = last.replace(/[.,;:\s]+$/, "") + "…";
+      }
+    }
+    return lines;
+  }
+
+  async function drawInstagramStoryCanvas(canvas, opts) {
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+    const S = W / 1080; // Scale factor so 540x960 preview and 1080x1920 export match pixel-for-pixel
+    const track = opts.track || { title: "Untitled", artist: "Unknown Artist", album: "", genre: "" };
+    const style = opts.style || "studio";
+    const handle = String(opts.handle || "").trim().replace(/^@+/, "");
+    const lyric = opts.includeLyric ? String(opts.lyric || "").trim() : "";
+    const [c1, c2, accent] = socialHashPalette(`${track.artist}::${track.title}`);
+    const artImg = await loadCorsSafeImage(track.thumbnail_url);
+
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+
+    // 1. Background per style
+    if (style === "minimal") {
+      const bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, "#090a0e");
+      bg.addColorStop(0.55, "#11131a");
+      bg.addColorStop(1, "#07080b");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      const glow = ctx.createRadialGradient(W * 0.5, H * 0.36, 40 * S, W * 0.5, H * 0.36, 620 * S);
+      glow.addColorStop(0, `${accent}36`);
+      glow.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle architectural vinyl grooves
+      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.lineWidth = 2 * S;
+      [340, 410, 480].forEach((r) => {
+        ctx.beginPath();
+        ctx.arc(W * 0.5, H * 0.38, r * S, 0, Math.PI * 2);
+        ctx.stroke();
+      });
+    } else if (style === "lyrics") {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, c1);
+      bg.addColorStop(0.5, "#0d0f17");
+      bg.addColorStop(1, "#06070b");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      const radial = ctx.createRadialGradient(W * 0.78, H * 0.22, 20 * S, W * 0.78, H * 0.22, 700 * S);
+      radial.addColorStop(0, `${accent}44`);
+      radial.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = radial;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      // Studio Blur
+      const bg = ctx.createLinearGradient(0, 0, W, H);
+      bg.addColorStop(0, c1);
+      bg.addColorStop(0.55, c2);
+      bg.addColorStop(1, "#090b10");
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, W, H);
+
+      if (artImg) {
+        ctx.save();
+        ctx.filter = `blur(${Math.round(52 * S)}px) saturate(1.35) brightness(0.62)`;
+        const scale = Math.max(W / artImg.width, H / artImg.height) * 1.15;
+        const dw = artImg.width * scale;
+        const dh = artImg.height * scale;
+        ctx.drawImage(artImg, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        ctx.restore();
+      }
+      const scrim = ctx.createLinearGradient(0, 0, 0, H);
+      scrim.addColorStop(0, "rgba(8,10,16,0.34)");
+      scrim.addColorStop(0.5, "rgba(8,10,16,0.44)");
+      scrim.addColorStop(1, "rgba(6,8,12,0.88)");
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Subtle hairline border inset
+    ctx.strokeStyle = "rgba(255,255,255,0.09)";
+    ctx.lineWidth = 2 * S;
+    canvasRoundRect(ctx, 44 * S, 44 * S, W - 88 * S, H - 88 * S, 36 * S);
+    ctx.stroke();
+
+    // Top studio header
+    ctx.fillStyle = "rgba(255,255,255,0.68)";
+    ctx.font = `700 ${Math.round(24 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.textBaseline = "middle";
+    ctx.fillText("NOW PLAYING", 92 * S, 118 * S);
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = accent;
+    ctx.font = `800 ${Math.round(28 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillText("FREQ", W - 92 * S, 118 * S);
+    ctx.textAlign = "left";
+
+    // Helper to draw album art square
+    const drawArtSquare = (x, y, size, radius) => {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.52)";
+      ctx.shadowBlur = 48 * S;
+      ctx.shadowOffsetY = 22 * S;
+      canvasRoundRect(ctx, x, y, size, size, radius);
+      ctx.fillStyle = c2;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      canvasRoundRect(ctx, x, y, size, size, radius);
+      ctx.clip();
+      if (artImg) {
+        const scale = Math.max(size / artImg.width, size / artImg.height);
+        const dw = artImg.width * scale;
+        const dh = artImg.height * scale;
+        ctx.drawImage(artImg, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
+      } else {
+        const ag = ctx.createLinearGradient(x, y, x + size, y + size);
+        ag.addColorStop(0, c1);
+        ag.addColorStop(1, c2);
+        ctx.fillStyle = ag;
+        ctx.fillRect(x, y, size, size);
+
+        const rg = ctx.createRadialGradient(x + size * 0.72, y + size * 0.28, 10 * S, x + size * 0.5, y + size * 0.5, size * 0.65);
+        rg.addColorStop(0, `${accent}70`);
+        rg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = rg;
+        ctx.fillRect(x, y, size, size);
+
+        ctx.strokeStyle = "rgba(255,255,255,0.2)";
+        ctx.lineWidth = 3 * S;
+        ctx.beginPath();
+        ctx.arc(x + size / 2, y + size / 2, size * 0.31, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const initials = String(track.artist || track.title || "FQ")
+          .split(/\s+/)
+          .map((w) => w[0] || "")
+          .join("")
+          .slice(0, 2)
+          .toUpperCase();
+        ctx.fillStyle = "rgba(255,255,255,0.92)";
+        ctx.font = `800 ${Math.round(size * 0.22)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(initials, x + size / 2, y + size / 2);
+        ctx.textAlign = "left";
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = "rgba(255,255,255,0.16)";
+      ctx.lineWidth = 2 * S;
+      canvasRoundRect(ctx, x, y, size, size, radius);
+      ctx.stroke();
+    };
+
+    if (style === "lyrics") {
+      // Compact track header + prominent lyric typography
+      drawArtSquare(92 * S, 210 * S, 210 * S, 26 * S);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `800 ${Math.round(44 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      const titleLines = wrapCanvasLines(ctx, track.title, W - 430 * S, 2);
+      titleLines.forEach((ln, idx) => {
+        ctx.fillText(ln, 336 * S, (268 + idx * 54) * S);
+      });
+
+      ctx.fillStyle = "rgba(255,255,255,0.74)";
+      ctx.font = `600 ${Math.round(32 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.fillText(wrapCanvasLines(ctx, track.artist, W - 430 * S, 1)[0] || track.artist, 336 * S, (386) * S);
+
+      // Quote mark accent
+      ctx.fillStyle = accent;
+      ctx.font = `800 ${Math.round(120 * S)}px Georgia, serif`;
+      ctx.fillText("“", 84 * S, 620 * S);
+
+      const quoteText = lyric || `${track.title} — ${track.artist}`;
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = `700 ${Math.round(64 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      const qLines = wrapCanvasLines(ctx, quoteText, W - 184 * S, 6);
+      qLines.forEach((ln, idx) => {
+        ctx.fillText(ln, 92 * S, (710 + idx * 84) * S);
+      });
+
+      // Subtle waveform accent bar
+      const waveY = 1490 * S;
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      canvasRoundRect(ctx, 92 * S, waveY, W - 184 * S, 8 * S, 4 * S);
+      ctx.fill();
+      ctx.fillStyle = accent;
+      canvasRoundRect(ctx, 92 * S, waveY, (W - 184 * S) * 0.42, 8 * S, 4 * S);
+      ctx.fill();
+    } else {
+      // Studio Blur & Vinyl Minimal
+      const artSize = style === "minimal" ? 680 * S : 740 * S;
+      const artX = (W - artSize) / 2;
+      const artY = style === "minimal" ? 260 * S : 230 * S;
+      drawArtSquare(artX, artY, artSize, 34 * S);
+
+      const metaY = artY + artSize + 88 * S;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `800 ${Math.round(56 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      const titleLines = wrapCanvasLines(ctx, track.title, W - 184 * S, 2);
+      titleLines.forEach((ln, idx) => {
+        ctx.fillText(ln, 92 * S, metaY + idx * 68 * S);
+      });
+
+      const artistY = metaY + titleLines.length * 68 * S + 18 * S;
+      ctx.fillStyle = "rgba(255,255,255,0.78)";
+      ctx.font = `600 ${Math.round(38 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.fillText(wrapCanvasLines(ctx, track.artist, W - 184 * S, 1)[0] || track.artist, 92 * S, artistY);
+
+      const subParts = [track.album, track.genre].filter(Boolean);
+      if (subParts.length) {
+        ctx.fillStyle = "rgba(255,255,255,0.52)";
+        ctx.font = `500 ${Math.round(28 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        ctx.fillText(wrapCanvasLines(ctx, subParts.join(" • "), W - 184 * S, 1)[0], 92 * S, artistY + 52 * S);
+      }
+
+      if (lyric) {
+        const boxY = artistY + 114 * S;
+        const boxH = 176 * S;
+        canvasRoundRect(ctx, 92 * S, boxY, W - 184 * S, boxH, 24 * S);
+        ctx.fillStyle = "rgba(255,255,255,0.07)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.12)";
+        ctx.lineWidth = 2 * S;
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(255,255,255,0.92)";
+        ctx.font = `600 ${Math.round(32 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        const lLines = wrapCanvasLines(ctx, `“${lyric}”`, W - 252 * S, 2);
+        lLines.forEach((ln, idx) => {
+          ctx.fillText(ln, 126 * S, boxY + (68 + idx * 46) * S);
+        });
+      } else {
+        // Minimal playback bar
+        const barY = artistY + 130 * S;
+        ctx.fillStyle = "rgba(255,255,255,0.16)";
+        canvasRoundRect(ctx, 92 * S, barY, W - 184 * S, 8 * S, 4 * S);
+        ctx.fill();
+        ctx.fillStyle = accent;
+        canvasRoundRect(ctx, 92 * S, barY, (W - 184 * S) * 0.38, 8 * S, 4 * S);
+        ctx.fill();
+      }
+    }
+
+    // Bottom footer bar
+    const footY = H - 128 * S;
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 2 * S;
+    ctx.beginPath();
+    ctx.moveTo(92 * S, footY - 46 * S);
+    ctx.lineTo(W - 92 * S, footY - 46 * S);
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(255,255,255,0.64)";
+    ctx.font = `600 ${Math.round(26 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.fillText("Listening on FREQ", 92 * S, footY);
+
+    if (handle) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 ${Math.round(28 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      ctx.fillText(`@${handle}`, W - 92 * S, footY);
+      ctx.textAlign = "left";
+    }
+
+    ctx.restore();
+  }
+
+  async function buildInstagramStoryExport(opts) {
+    const offscreen = document.createElement("canvas");
+    offscreen.width = 1080;
+    offscreen.height = 1920;
+    try {
+      await drawInstagramStoryCanvas(offscreen, opts);
+      const dataUrl = offscreen.toDataURL("image/png");
+      const base64 = dataUrl.replace(/^data:image\/png;base64,/, "");
+      const blob = await new Promise((resolve) => offscreen.toBlob(resolve, "image/png"));
+      const safeTitle = String(opts.track?.title || "freq-story")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 42);
+      const filename = `freq-story-${safeTitle || "now-playing"}.png`;
+      return { dataUrl, base64, blob, filename };
+    } finally {
+      // Immediately release the ~8.3 MB 1080x1920 RGBA GPU/RAM backing buffer
+      offscreen.width = 0;
+      offscreen.height = 0;
+    }
+  }
+
+  function openInstagramQuickShareModal(rawTrack) {
+    const t = rawTrack || currentTrack();
+    if (!t) {
+      showToast("Play a track first to share an Instagram Story.", true);
+      return;
+    }
+    const disp = typeof formatTrackDisplay === "function" ? formatTrackDisplay(t) : { title: t.title, artist: t.artist };
+    const storyTrack = {
+      video_id: t.video_id || t.id || "",
+      spotify_uri: t.spotify_uri || "",
+      title: String(disp.title || t.title || "Untitled").trim(),
+      artist: String(disp.artist || t.artist || "Unknown Artist").trim(),
+      album: String(t.album || "").trim(),
+      genre: String(t.genre || "").trim(),
+      duration_sec: Number(t.duration_sec || 0),
+      thumbnail_url: String(t.thumbnail_url || "").trim(),
+      url: t.url || ""
+    };
+
+    const socials = getSocialsState();
+    let modalStyle = socials.instagram_story_style || "studio";
+    let modalHandle = socials.instagram_handle || "";
+    let modalIncludeLyric = !!socials.instagram_include_lyric;
+    let posting = false;
+    const storyLyric = resolveStoryLyricLine(storyTrack);
+
+    closeActiveModal();
+    const card = $("modal-card");
+    const backdrop = $("modal-backdrop");
+    card.classList.remove("modal-card--connect", "modal-card--ig-auth");
+    card.classList.add("modal-card--ig");
+    card.style.maxWidth = "580px";
+    backdrop.classList.add("modal-backdrop--ig");
+
+    card.innerHTML = `
+      <div class="modal-header ig-modal-head">
+        <div class="socials-platform-id">
+          <span class="socials-icon socials-icon-ig" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+          </span>
+          <div>
+            <h2 style="margin:0;font-size:17px">Share to Instagram Story</h2>
+            <p class="socials-card-sub" style="margin-top:2px">${esc(storyTrack.title)} • ${esc(storyTrack.artist)}</p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="ig-modal-close" aria-label="Close">✕</button>
+      </div>
+
+      <div class="ig-modal-body">
+        <div class="ig-modal-preview">
+          <div class="ig-story-frame ig-story-frame--modal">
+            <canvas id="ig-modal-canvas" width="540" height="960" aria-label="Instagram Story preview"></canvas>
+          </div>
+        </div>
+
+        <div class="ig-modal-side">
+          <div class="socials-field">
+            <label>Story Style</label>
+            <div class="socials-seg" role="tablist" aria-label="Instagram Story style">
+              <button type="button" class="socials-seg-btn ${modalStyle === "studio" ? "active" : ""}" data-ig-modal-style="studio">Studio</button>
+              <button type="button" class="socials-seg-btn ${modalStyle === "minimal" ? "active" : ""}" data-ig-modal-style="minimal">Minimal</button>
+              <button type="button" class="socials-seg-btn ${modalStyle === "lyrics" ? "active" : ""}" data-ig-modal-style="lyrics">Lyrics</button>
+            </div>
+          </div>
+
+          <div class="socials-field">
+            <label for="ig-modal-handle">Instagram Handle</label>
+            <input id="ig-modal-handle" class="text-input" type="text" maxlength="32" placeholder="@yourhandle" value="${esc(modalHandle ? `@${modalHandle}` : "")}" />
+          </div>
+
+          <label class="socials-check-row">
+            <input id="ig-modal-lyric" type="checkbox" ${modalIncludeLyric ? "checked" : ""} />
+            <span>Include synced lyric line</span>
+          </label>
+
+          <p class="socials-footnote">
+            Exports a crisp 1080×1920 Story card, copies it to your clipboard, saves it locally, and opens Instagram ready to post.
+          </p>
+        </div>
+      </div>
+
+      <div class="modal-actions ig-modal-footer">
+        <button type="button" class="btn-secondary" id="ig-modal-copy">Copy Image</button>
+        <div class="ig-modal-footer-right">
+          <button type="button" class="btn-secondary" id="ig-modal-cancel">Cancel</button>
+          <button type="button" class="btn-instagram ig-modal-post-btn" id="ig-modal-post">Post to Story</button>
+        </div>
+      </div>
+    `;
+
+    backdrop.classList.remove("hidden");
+
+    const canvas = $("ig-modal-canvas");
+    const redraw = () => {
+      drawInstagramStoryCanvas(canvas, {
+        track: storyTrack,
+        style: modalStyle,
+        handle: modalHandle,
+        includeLyric: modalIncludeLyric,
+        lyric: storyLyric
+      });
+    };
+    redraw();
+
+    let handleTimer = null;
+    const onBackdropClick = (e) => {
+      if (e.target === backdrop) closeActiveModal();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") closeActiveModal();
+    };
+    const closeModal = () => {
+      closeActiveModal();
+    };
+    activeModalCleanup = () => {
+      clearTimeout(handleTimer);
+      backdrop.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onKeyDown);
+      backdrop.classList.remove("modal-backdrop--ig");
+      card.classList.remove("modal-card--ig");
+      card.style.maxWidth = "";
+      backdrop.classList.add("hidden");
+    };
+
+    backdrop.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onKeyDown);
+    $("ig-modal-close").onclick = closeModal;
+    $("ig-modal-cancel").onclick = closeModal;
+
+    card.querySelectorAll("[data-ig-modal-style]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        modalStyle = btn.dataset.igModalStyle || "studio";
+        card.querySelectorAll("[data-ig-modal-style]").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+        if (state?.socials) state.socials.instagram_story_style = modalStyle;
+        redraw();
+        invoke?.("update_social_preferences", { patch: { instagram_story_style: modalStyle } }).catch(() => {});
+      });
+    });
+
+    $("ig-modal-handle")?.addEventListener("input", (e) => {
+      modalHandle = String(e.target.value || "").trim().replace(/^@+/, "").slice(0, 32);
+      if (state?.socials) state.socials.instagram_handle = modalHandle;
+      redraw();
+      clearTimeout(handleTimer);
+      handleTimer = setTimeout(() => {
+        invoke?.("update_social_preferences", { patch: { instagram_handle: modalHandle } }).catch(() => {});
+      }, 450);
+    });
+
+    $("ig-modal-lyric")?.addEventListener("change", (e) => {
+      modalIncludeLyric = !!e.target.checked;
+      if (state?.socials) state.socials.instagram_include_lyric = modalIncludeLyric;
+      redraw();
+      invoke?.("update_social_preferences", { patch: { instagram_include_lyric: modalIncludeLyric } }).catch(() => {});
+    });
+
+    $("ig-modal-copy")?.addEventListener("click", async () => {
+      try {
+        const exp = await buildInstagramStoryExport({
+          track: storyTrack,
+          style: modalStyle,
+          handle: modalHandle,
+          includeLyric: modalIncludeLyric,
+          lyric: storyLyric
+        });
+        if (exp.blob && navigator.clipboard && typeof ClipboardItem !== "undefined") {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": exp.blob })]);
+          showToast("1080×1920 Story card copied to clipboard.", false);
+        } else {
+          await invoke?.("save_instagram_story_card", { filename: exp.filename, pngBase64: exp.base64, openInstagram: false });
+          showToast("Saved Story PNG to your Stories folder.", false);
+        }
+      } catch (err) {
+        showToast(`Could not copy Story image: ${String(err)}`, true);
+      }
+    });
+
+    $("ig-modal-post")?.addEventListener("click", async () => {
+      if (posting) return;
+      posting = true;
+      const postBtn = $("ig-modal-post");
+      if (postBtn) {
+        postBtn.disabled = true;
+        postBtn.textContent = "Posting...";
+      }
+      try {
+        const exp = await buildInstagramStoryExport({
+          track: storyTrack,
+          style: modalStyle,
+          handle: modalHandle,
+          includeLyric: modalIncludeLyric,
+          lyric: storyLyric
+        });
+        const link = socialTrackLink(storyTrack);
+        const shareText = `Listening to ${storyTrack.title} by ${storyTrack.artist} on FREQ — ${link}`;
+
+        if (exp.blob && navigator.canShare && typeof File !== "undefined") {
+          const file = new File([exp.blob], exp.filename, { type: "image/png" });
+          if (navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: `${storyTrack.title} — FREQ`, text: shareText });
+              await invoke?.("save_instagram_story_card", { filename: exp.filename, pngBase64: exp.base64, openInstagram: false });
+              closeModal();
+              showToast("Shared Story card via system share sheet.", false);
+              return;
+            } catch (err) {
+              if (err && err.name === "AbortError") {
+                posting = false;
+                if (postBtn) { postBtn.disabled = false; postBtn.textContent = "Post to Story"; }
+                return;
+              }
+            }
+          }
+        }
+
+        let copiedImg = false;
+        if (exp.blob && navigator.clipboard && typeof ClipboardItem !== "undefined") {
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": exp.blob })]);
+            copiedImg = true;
+          } catch {}
+        }
+        if (invoke) {
+          await invoke("save_instagram_story_card", {
+            filename: exp.filename,
+            pngBase64: exp.base64,
+            openInstagram: true
+          });
+        }
+        closeModal();
+        showToast(
+          copiedImg
+            ? "Story card copied & saved (1080×1920) — opening Instagram!"
+            : "Story card saved (1080×1920) — opening Instagram!",
+          false
+        );
+      } catch (err) {
+        posting = false;
+        if (postBtn) { postBtn.disabled = false; postBtn.textContent = "Post to Story"; }
+        showToast(`Could not post Story: ${String(err)}`, true);
+      }
+    });
+  }
+
+  function openInstagramConnectModal(initialMode = "quick") {
+    const socials = getSocialsState();
+    let authTab = initialMode === "oauth" ? "oauth" : "quick";
+    let busy = false;
+
+    closeActiveModal();
+    const card = $("modal-card");
+    const backdrop = $("modal-backdrop");
+    card.classList.remove("modal-card--connect", "modal-card--ig");
+    card.classList.add("modal-card--ig-auth");
+    card.style.maxWidth = "460px";
+    backdrop.classList.add("modal-backdrop--ig");
+
+    const onBackdropClick = (e) => {
+      if (e.target === backdrop) closeActiveModal();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") closeActiveModal();
+    };
+    const closeModal = () => {
+      closeActiveModal();
+    };
+    activeModalCleanup = () => {
+      backdrop.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onKeyDown);
+      backdrop.classList.remove("modal-backdrop--ig");
+      card.classList.remove("modal-card--ig-auth");
+      card.style.maxWidth = "";
+      backdrop.classList.add("hidden");
+    };
+
+    backdrop.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onKeyDown);
+
+    const renderModalBody = () => {
+      const s = getSocialsState();
+      const handleLabel = s.instagram_handle ? `@${s.instagram_handle}` : "@yourhandle";
+      const dispName = s.instagram_display_name || s.instagram_handle || "Instagram Account";
+      const initials = dispName.replace(/^@/, "").slice(0, 2).toUpperCase() || "IG";
+
+      if (s.instagram_connected) {
+        card.innerHTML = `
+          <div class="ig-auth-ribbon" aria-hidden="true"></div>
+          <div class="modal-header ig-modal-head" style="margin-top:4px">
+            <div class="socials-platform-id">
+              <span class="socials-icon socials-icon-ig" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+              </span>
+              <div>
+                <h2 style="margin:0;font-size:17px">Instagram Connected</h2>
+                <p class="socials-card-sub" style="margin-top:2px">${s.instagram_connection_mode === "oauth" ? "Authorized via Instagram OAuth2" : "Linked locally inside FREQ"}</p>
+              </div>
+            </div>
+            <button type="button" class="icon-btn" id="ig-auth-close" aria-label="Close">✕</button>
+          </div>
+
+          <div class="ig-auth-connected-card">
+            <div class="ig-avatar-ring">
+              <div class="ig-avatar-inner">
+                ${s.instagram_avatar_url
+                  ? `<img src="${esc(s.instagram_avatar_url)}" alt="${esc(dispName)}" onerror="this.style.display='none'" />`
+                  : `<span>${esc(initials)}</span>`}
+              </div>
+            </div>
+            <div class="ig-auth-connected-meta">
+              <div class="ig-auth-connected-name">${esc(dispName)}</div>
+              <div class="ig-auth-connected-handle">${esc(handleLabel)}</div>
+              <div class="ig-auth-connected-sub">${s.instagram_shares_count} ${s.instagram_shares_count === 1 ? "Story" : "Stories"} shared from FREQ</div>
+            </div>
+            <span class="ig-conn-status-tag">Connected</span>
+          </div>
+
+          <div class="socials-field" style="margin-top:14px">
+            <label for="ig-auth-edit-handle">Story Watermark Handle</label>
+            <div class="ig-auth-inline-edit">
+              <input id="ig-auth-edit-handle" class="text-input" type="text" maxlength="30" value="${esc(s.instagram_handle ? `@${s.instagram_handle}` : "")}" placeholder="@yourhandle" />
+              <button type="button" id="ig-auth-save-handle" class="btn-secondary">Update</button>
+            </div>
+          </div>
+
+          <div class="modal-actions ig-modal-footer">
+            <button type="button" class="btn-secondary ig-auth-disconnect-btn" id="ig-auth-disconnect">Disconnect</button>
+            <button type="button" class="btn-instagram ig-modal-post-btn" id="ig-auth-done">Done</button>
+          </div>
+        `;
+
+        $("ig-auth-close").onclick = closeModal;
+        $("ig-auth-done").onclick = closeModal;
+        $("ig-auth-save-handle")?.addEventListener("click", async () => {
+          const val = String($("ig-auth-edit-handle")?.value || "").trim().replace(/^@+/, "");
+          if (!val) {
+            showToast("Enter a valid Instagram @username.", true);
+            return;
+          }
+          try {
+            await invoke?.("connect_instagram_profile", { handle: val, displayName: s.instagram_display_name || val });
+            renderModalBody();
+            if (activeTab === "socials") renderSocials();
+          } catch (err) {
+            showToast(String(err), true);
+          }
+        });
+        $("ig-auth-disconnect")?.addEventListener("click", async () => {
+          try {
+            await invoke?.("disconnect_instagram");
+            closeModal();
+            if (activeTab === "socials") renderSocials();
+          } catch (err) {
+            showToast(String(err), true);
+          }
+        });
+        return;
+      }
+
+      card.innerHTML = `
+        <div class="ig-auth-ribbon" aria-hidden="true"></div>
+        <div class="modal-header ig-modal-head" style="margin-top:4px">
+          <div class="socials-platform-id">
+            <span class="socials-icon socials-icon-ig" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+            </span>
+            <div>
+              <h2 style="margin:0;font-size:17px">Connect Instagram</h2>
+              <p class="socials-card-sub" style="margin-top:2px">Link your Instagram profile right inside FREQ</p>
+            </div>
+          </div>
+          <button type="button" class="icon-btn" id="ig-auth-close" aria-label="Close">✕</button>
+        </div>
+
+        <div class="socials-seg ig-auth-tabs" role="tablist" aria-label="Instagram login method">
+          <button type="button" class="socials-seg-btn ${authTab === "quick" ? "active" : ""}" data-ig-auth-tab="quick">Instagram Profile</button>
+          <button type="button" class="socials-seg-btn ${authTab === "oauth" ? "active" : ""}" data-ig-auth-tab="oauth">Meta OAuth2 App</button>
+        </div>
+
+        ${authTab === "quick" ? `
+          <div class="ig-auth-form">
+            <p class="socials-footnote" style="margin:0">
+              Sign in with your Instagram handle to activate the connected indicator, stamp your @handle on every 9:16 Story card, and enable one-click Story posting from Now Playing.
+            </p>
+            <div class="socials-field">
+              <label for="ig-login-handle">Instagram Username</label>
+              <input id="ig-login-handle" class="text-input" type="text" maxlength="30" placeholder="@yourhandle" value="${esc(s.instagram_handle ? `@${s.instagram_handle}` : (state?.account_handle || ""))}" autocomplete="username" />
+            </div>
+            <div class="socials-field">
+              <label for="ig-login-name">Display Name (optional)</label>
+              <input id="ig-login-name" class="text-input" type="text" maxlength="48" placeholder="${esc(state?.display_name || "Your name")}" value="${esc(s.instagram_display_name || state?.display_name || "")}" />
+            </div>
+            <div class="ig-auth-actions">
+              <button type="button" id="btn-ig-auth-submit" class="btn-instagram" ${busy ? "disabled" : ""}>
+                ${busy ? "Connecting..." : "Log in to Instagram"}
+              </button>
+            </div>
+          </div>
+        ` : `
+          <div class="ig-auth-form">
+            <p class="socials-footnote" style="margin:0">
+              Use your Meta Developer App credentials for official Instagram OAuth2 authorization on desktop. FREQ never asks for or stores your Instagram password.
+            </p>
+            <div class="socials-field">
+              <label for="ig-oauth-app-id">Instagram / Meta App ID</label>
+              <input id="ig-oauth-app-id" class="text-input" type="text" placeholder="e.g., 123456789012345" value="${esc(s.instagram_app_id)}" />
+            </div>
+            <div class="socials-field">
+              <label for="ig-oauth-app-secret">Instagram App Secret</label>
+              <input id="ig-oauth-app-secret" class="text-input" type="password" placeholder="Paste App Secret from Meta Developer Portal" autocomplete="off" />
+            </div>
+            <div class="socials-field">
+              <label>OAuth Redirect URI</label>
+              <div class="sp-uri-box">
+                <span>${esc(s.instagram_redirect_uri)}</span>
+                <button type="button" id="btn-ig-copy-uri" class="btn-secondary" style="height:26px;padding:0 10px;font-size:11.5px">Copy</button>
+              </div>
+            </div>
+            <div class="ig-auth-actions">
+              <button type="button" id="btn-ig-oauth-submit" class="btn-instagram" ${busy ? "disabled" : ""}>
+                ${busy ? "Authorizing..." : "Authorize with Instagram"}
+              </button>
+            </div>
+          </div>
+        `}
+
+        <div class="modal-actions ig-modal-footer" style="justify-content:flex-end">
+          <button type="button" class="btn-secondary" id="ig-auth-cancel">Cancel</button>
+        </div>
+      `;
+
+      $("ig-auth-close").onclick = closeModal;
+      $("ig-auth-cancel").onclick = closeModal;
+
+      card.querySelectorAll("[data-ig-auth-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          authTab = btn.dataset.igAuthTab === "oauth" ? "oauth" : "quick";
+          renderModalBody();
+        });
+      });
+
+      $("btn-ig-copy-uri")?.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(s.instagram_redirect_uri);
+          showToast("Copied Instagram OAuth Redirect URI.", false);
+        } catch {
+          showToast(s.instagram_redirect_uri, false);
+        }
+      });
+
+      const submitQuick = async () => {
+        if (busy) return;
+        const handleVal = String($("ig-login-handle")?.value || "").trim().replace(/^@+/, "");
+        const nameVal = String($("ig-login-name")?.value || "").trim();
+        if (!handleVal) {
+          showToast("Enter your Instagram @username to continue.", true);
+          $("ig-login-handle")?.focus();
+          return;
+        }
+        busy = true;
+        renderModalBody();
+        try {
+          await invoke?.("connect_instagram_profile", { handle: handleVal, displayName: nameVal });
+          closeModal();
+          if (activeTab === "socials") renderSocials();
+        } catch (err) {
+          busy = false;
+          showToast(String(err), true);
+          renderModalBody();
+        }
+      };
+
+      $("btn-ig-auth-submit")?.addEventListener("click", submitQuick);
+      $("ig-login-handle")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); submitQuick(); }
+      });
+
+      $("btn-ig-oauth-submit")?.addEventListener("click", async () => {
+        if (busy) return;
+        const appId = String($("ig-oauth-app-id")?.value || "").trim();
+        const appSecret = String($("ig-oauth-app-secret")?.value || "").trim();
+        busy = true;
+        renderModalBody();
+        try {
+          await invoke?.("start_instagram_signin", { appId, appSecret });
+          closeModal();
+          if (activeTab === "socials") renderSocials();
+        } catch (err) {
+          busy = false;
+          showToast(String(err), true);
+          renderModalBody();
+        }
+      });
+    };
+
+    renderModalBody();
+    backdrop.classList.remove("hidden");
+    setTimeout(() => {
+      if (!socials.instagram_connected) {
+        $("ig-login-handle")?.focus();
+      }
+    }, 30);
+  }
+
+  function toDiscordQueuedTrack(raw) {
+    if (!raw) return null;
+    const vid = String(raw.video_id || raw.id || "").trim();
+    const title = String(raw.title || "").trim();
+    const artist = String(raw.artist || "").trim() || "Unknown Artist";
+    if (!title) return null;
+    return {
+      video_id: vid,
+      title,
+      artist,
+      duration_sec: Math.round(Number(raw.duration_sec || 0)),
+      thumbnail_url: String(raw.thumbnail_url || "").trim(),
+      url: socialTrackLink(raw)
+    };
+  }
+
+  async function resolveDiscordPlaythroughSelection(sourceKey) {
+    if (sourceKey === "current_track") {
+      const cur = currentTrack();
+      if (!cur) throw new Error("Nothing is currently playing. Start a track or pick a playlist below.");
+      return {
+        label: `${cur.title} — ${cur.artist}`,
+        tracks: [toDiscordQueuedTrack(cur)].filter(Boolean)
+      };
+    }
+    if (sourceKey === "current_queue") {
+      const list = isSpotifyMode() ? spQueue : (state?.tracks || []);
+      if (!list.length) throw new Error("Your active queue is empty. Play a song or pick a playlist.");
+      return {
+        label: "Current Queue",
+        tracks: list.slice(0, 30).map(toDiscordQueuedTrack).filter(Boolean)
+      };
+    }
+    if (sourceKey === "liked_music") {
+      const list = isSpotifyMode() ? (state?.spotify_liked_tracks || []) : (state?.liked_tracks || []);
+      if (!list.length) throw new Error("No liked tracks loaded yet.");
+      return {
+        label: "Liked Music",
+        tracks: list.slice(0, 30).map(toDiscordQueuedTrack).filter(Boolean)
+      };
+    }
+    if (sourceKey.startsWith("playlist:")) {
+      const pid = sourceKey.slice("playlist:".length);
+      if (isSpotifyMode()) {
+        const pl = (state?.spotify_playlists || []).find((p) => p.id === pid);
+        const list = Array.isArray(pl?.tracks) ? pl.tracks : [];
+        if (!list.length) throw new Error("That Spotify playlist has no tracks loaded yet.");
+        return {
+          label: pl?.title || "Spotify Playlist",
+          tracks: list.slice(0, 30).map(toDiscordQueuedTrack).filter(Boolean)
+        };
+      }
+      const pl = (state?.playlists || []).find((p) => p.id === pid);
+      const cacheKey = `playlist:${pid}`;
+      let list = collectionCache[cacheKey]?.tracks;
+      if (!Array.isArray(list) || !list.length) {
+        if (invoke) {
+          const fetched = await invoke("browse_playlist_tracks", { playlistId: pid });
+          if (Array.isArray(fetched) && fetched.length) {
+            list = fetched;
+            collectionCache[cacheKey] = { tracks: fetched, ts: Date.now() };
+            trimCacheObject(collectionCache, 36);
+          }
+        }
+      }
+      if (!Array.isArray(list) || !list.length) {
+        throw new Error(`Could not load tracks for "${pl?.title || "playlist"}".`);
+      }
+      return {
+        label: pl?.title || "Playlist",
+        tracks: list.slice(0, 30).map(toDiscordQueuedTrack).filter(Boolean)
+      };
+    }
+    throw new Error("Select a track or playlist to play through the FREQ Bot.");
+  }
+
+  function renderSocials() {
+    const main = $("main-view");
+    const socials = getSocialsState();
+    const candidates = collectSocialStoryCandidates();
+
+    if (!candidates.some((c) => c.key === socialStoryTrackKey)) {
+      socialStoryTrackKey = candidates[0].key;
+    }
+    const chosenCandidate = candidates.find((c) => c.key === socialStoryTrackKey) || candidates[0];
+    const storyTrack = chosenCandidate.track;
+    const storyLyric = resolveStoryLyricLine(storyTrack);
+    const storyStyle = socials.instagram_story_style || "studio";
+    const includeLyric = !!socials.instagram_include_lyric;
+
+    // Resolve Discord active guild & voice channel selection
+    const guilds = socials.discord_guilds;
+    if (socials.discord_connected) {
+      if (!socialSelectedGuildId || !guilds.some((g) => g.id === socialSelectedGuildId)) {
+        socialSelectedGuildId = socials.discord_active_guild_id || guilds[0]?.id || "";
+      }
+    }
+    const activeGuild = guilds.find((g) => g.id === socialSelectedGuildId) || guilds[0] || null;
+    const voiceChannels = Array.isArray(activeGuild?.voice_channels) ? activeGuild.voice_channels : [];
+    if (voiceChannels.length) {
+      if (!socialSelectedChannelId || !voiceChannels.some((c) => c.id === socialSelectedChannelId)) {
+        socialSelectedChannelId =
+          (socials.discord_active_channel_id && voiceChannels.some((c) => c.id === socials.discord_active_channel_id)
+            ? socials.discord_active_channel_id
+            : voiceChannels[0].id);
+      }
+    } else if (!socialSelectedChannelId && socials.discord_active_channel_id) {
+      socialSelectedChannelId = socials.discord_active_channel_id;
+    }
+
+    const cur = currentTrack();
+    const queueCount = isSpotifyMode() ? spQueue.length : (state?.tracks?.length || 0);
+    const likedCount = isSpotifyMode() ? (state?.spotify_liked_tracks?.length || 0) : (state?.liked_tracks?.length || 0);
+    const playlists = isSpotifyMode() ? (state?.spotify_playlists || []) : (state?.playlists || []);
+
+    const discordDisplayName = socials.discord_global_name || socials.discord_username || "Discord Account";
+    const discordInitials = discordDisplayName.slice(0, 2).toUpperCase();
+    const slashCommand = cur
+      ? `/freq play ${socialTrackLink(cur)}`
+      : "/freq join";
+
+    main.innerHTML = `
+      <div class="shelf-header">
+        <div>
+          <div class="shelf-kicker">SHARE &amp; COMMUNITY</div>
+          <h1 class="shelf-title">Socials</h1>
+        </div>
+        <div class="socials-header-note">Instagram Stories &amp; Discord FREQ Bot</div>
+      </div>
+
+      <div class="socials-grid">
+        <!-- LEFT: INSTAGRAM STORY STUDIO -->
+        <section class="panel-box socials-card" aria-label="Instagram Story Sharing">
+          <div class="socials-card-head">
+            <div class="socials-platform-id">
+              <span class="socials-icon socials-icon-ig" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+              </span>
+              <div>
+                <h3>Instagram Story</h3>
+                <p class="socials-card-sub">One-click 9:16 Story card export${socials.instagram_shares_count > 0 ? ` • ${socials.instagram_shares_count} shared` : ""}</p>
+              </div>
+            </div>
+            <button type="button" id="btn-ig-connection" class="ig-conn-indicator ${socials.instagram_connected ? "is-connected" : "is-disconnected"}" title="${socials.instagram_connected ? "Manage connected Instagram account" : "Click to log in to Instagram"}">
+              <span class="ig-conn-dot" aria-hidden="true"></span>
+              <span class="ig-conn-label">${socials.instagram_connected ? `Connected${socials.instagram_handle ? ` • @${esc(socials.instagram_handle)}` : ""}` : "Connect Instagram"}</span>
+            </button>
+          </div>
+
+          <div class="ig-studio-layout">
+            <div class="ig-story-stage">
+              <div class="ig-story-frame">
+                <canvas id="ig-story-canvas" width="540" height="960" aria-label="Instagram Story preview"></canvas>
+              </div>
+            </div>
+
+            <div class="ig-story-controls">
+              <div class="socials-field">
+                <label for="ig-track-select">Track to Share</label>
+                <select id="ig-track-select" class="select-input">
+                  ${candidates.map((c) => `
+                    <option value="${esc(c.key)}" ${c.key === socialStoryTrackKey ? "selected" : ""}>
+                      [${esc(c.badge)}] ${esc(c.track.title)} — ${esc(c.track.artist)}
+                    </option>
+                  `).join("")}
+                </select>
+              </div>
+
+              <div class="socials-field">
+                <label>Card Style</label>
+                <div class="socials-seg" role="tablist" aria-label="Instagram Story card style">
+                  <button type="button" class="socials-seg-btn ${storyStyle === "studio" ? "active" : ""}" data-ig-style="studio">Studio Blur</button>
+                  <button type="button" class="socials-seg-btn ${storyStyle === "minimal" ? "active" : ""}" data-ig-style="minimal">Vinyl Minimal</button>
+                  <button type="button" class="socials-seg-btn ${storyStyle === "lyrics" ? "active" : ""}" data-ig-style="lyrics">Midnight Lyrics</button>
+                </div>
+              </div>
+
+              <div class="socials-field">
+                <label for="ig-handle-input">Instagram Handle (optional watermark)</label>
+                <input id="ig-handle-input" class="text-input" type="text" maxlength="32" placeholder="@yourhandle" value="${esc(socials.instagram_handle ? `@${socials.instagram_handle}` : "")}" />
+              </div>
+
+              <label class="socials-check-row">
+                <input id="ig-include-lyric" type="checkbox" ${includeLyric ? "checked" : ""} />
+                <span>Include synced lyric quote on card</span>
+              </label>
+
+              <div class="ig-primary-actions">
+                <button type="button" id="btn-ig-share-story" class="btn-instagram" ${socialStoryBusy ? "disabled" : ""}>
+                  ${socialStoryBusy ? "Preparing Story..." : "Share to Instagram Story"}
+                </button>
+              </div>
+
+              <div class="ig-secondary-actions">
+                <button type="button" id="btn-ig-copy-img" class="btn-secondary">Copy Image</button>
+                <button type="button" id="btn-ig-save-png" class="btn-secondary">Save 1080×1920</button>
+                <button type="button" id="btn-ig-copy-link" class="btn-secondary">Copy Link</button>
+                <button type="button" id="btn-ig-open-folder" class="btn-secondary">Stories Folder</button>
+              </div>
+
+              <p class="socials-footnote">
+                One click generates a crisp 1080×1920 PNG, copies it to your clipboard, saves it to your local Stories folder, and opens Instagram ready to drop into your Story with a Link Sticker.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT: DISCORD ACCOUNT & FREQ BOT PLAYTHROUGH -->
+        <section class="panel-box socials-card" aria-label="Discord Account and FREQ Bot">
+          <div class="socials-card-head">
+            <div class="socials-platform-id">
+              <span class="socials-icon socials-icon-dc" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>
+              </span>
+              <div>
+                <h3>Discord &amp; FREQ Bot</h3>
+                <p class="socials-card-sub">${socials.discord_connected ? (socials.discord_bot_in_voice ? `Active in #${esc(socials.discord_active_channel_name || "Voice")}` : "Connected — ready to summon FREQ Bot") : "Connect your account to pull FREQ Bot into voice channels"}</p>
+              </div>
+            </div>
+            ${socials.discord_connected ? `
+              <button type="button" id="btn-dc-toggle-setup" class="btn-secondary">${socialDiscordSetupOpen ? "Hide Bot Setup" : "Bot Setup"}</button>
+            ` : ""}
+          </div>
+
+          ${!socials.discord_connected ? `
+            <div class="dc-connect-panel">
+              <p class="settings-desc" style="margin-bottom:14px">
+                Sign in with Discord (OAuth2 PKCE) to list your servers, invite the FREQ Bot, pull it into any voice channel, and stream your playlists or current track directly into Discord.
+              </p>
+
+              <div class="socials-field">
+                <label for="dc-client-id">Discord Application Client ID</label>
+                <input id="dc-client-id" class="text-input" type="text" placeholder="e.g., 1234567890123456789 (Discord Developer Portal)" value="${esc(socials.discord_client_id)}" />
+              </div>
+
+              <div class="socials-field">
+                <label for="dc-client-secret">Client Secret (optional — only if Public Client is disabled)</label>
+                <input id="dc-client-secret" class="text-input" type="password" placeholder="Leave blank for PKCE public client" autocomplete="off" />
+              </div>
+
+              <div class="socials-field">
+                <label>OAuth2 Redirect URI (add in Discord Developer Portal)</label>
+                <div class="sp-uri-box">
+                  <span>${esc(socials.discord_redirect_uri)}</span>
+                  <button type="button" id="btn-dc-copy-uri" class="btn-secondary" style="height:26px;padding:0 10px;font-size:11.5px">Copy</button>
+                </div>
+              </div>
+
+              <div class="dc-connect-actions">
+                <button type="button" id="btn-dc-connect" class="btn-discord" ${socialDiscordBusy ? "disabled" : ""}>
+                  ${socialDiscordBusy ? "Waiting for Discord..." : "Connect Discord Account"}
+                </button>
+              </div>
+            </div>
+          ` : `
+            <div class="dc-account-bar">
+              <div class="dc-account-meta">
+                <div class="dc-avatar">
+                  ${socials.discord_avatar_url
+                    ? `<img src="${esc(socials.discord_avatar_url)}" alt="${esc(discordDisplayName)}" onerror="this.style.display='none'" />`
+                    : `<span>${esc(discordInitials)}</span>`}
+                </div>
+                <div>
+                  <div class="dc-account-name">${esc(discordDisplayName)}</div>
+                  <div class="dc-account-handle">@${esc(socials.discord_username || "discord")} • ${guilds.length} server${guilds.length === 1 ? "" : "s"}</div>
+                </div>
+              </div>
+              <button type="button" id="btn-dc-disconnect" class="btn-secondary">Disconnect</button>
+            </div>
+
+            ${socialDiscordSetupOpen ? `
+              <div class="dc-setup-drawer">
+                <div class="socials-field">
+                  <label for="dc-bridge-url">FREQ Bot Voice Bridge URL (optional live audio relay)</label>
+                  <input id="dc-bridge-url" class="text-input" type="url" placeholder="http://127.0.0.1:43825" value="${esc(socials.discord_bot_bridge_url)}" />
+                </div>
+                <div class="socials-field">
+                  <label for="dc-bot-token">Discord Bot Token ${socials.discord_has_bot_token ? "(saved locally — enter new to replace)" : "(optional — lists server voice channels)"}</label>
+                  <input id="dc-bot-token" class="text-input" type="password" placeholder="${socials.discord_has_bot_token ? "••••••••••••••••" : "Paste FREQ Bot token from Developer Portal"}" autocomplete="off" />
+                </div>
+                <div class="settings-actions">
+                  <button type="button" id="btn-dc-save-bot-cfg" class="btn-primary">Save Bot Settings</button>
+                </div>
+              </div>
+            ` : ""}
+
+            <div class="dc-section">
+              <div class="dc-section-head">
+                <h4>1. Summon FREQ Bot to Voice Channel</h4>
+                <div class="dc-inline-actions">
+                  <button type="button" id="btn-dc-invite-bot" class="btn-secondary">Invite FREQ Bot</button>
+                  <button type="button" id="btn-dc-refresh-ch" class="btn-secondary">Refresh Channels</button>
+                </div>
+              </div>
+
+              <div class="dc-selector-grid">
+                <div class="socials-field">
+                  <label for="dc-guild-select">Discord Server</label>
+                  <select id="dc-guild-select" class="select-input">
+                    ${guilds.length
+                      ? guilds.map((g) => `<option value="${esc(g.id)}" ${g.id === socialSelectedGuildId ? "selected" : ""}>${esc(g.name)}${g.bot_present ? " (FREQ Bot ready)" : ""}</option>`).join("")
+                      : `<option value="">No servers found</option>`}
+                  </select>
+                </div>
+
+                <div class="socials-field">
+                  <label for="dc-channel-select">Voice Channel</label>
+                  ${voiceChannels.length ? `
+                    <select id="dc-channel-select" class="select-input">
+                      ${voiceChannels.map((ch) => `<option value="${esc(ch.id)}" data-ch-name="${esc(ch.name)}" ${ch.id === socialSelectedChannelId ? "selected" : ""}>${ch.kind === "stage" ? "Stage • " : "Voice • "}${esc(ch.name)}</option>`).join("")}
+                    </select>
+                  ` : `
+                    <input id="dc-channel-manual" class="text-input" type="text" placeholder="Enter voice channel name or ID (e.g., Lounge)" value="${esc(socialManualChannelName || socials.discord_active_channel_name)}" />
+                  `}
+                </div>
+              </div>
+
+              <div class="dc-summon-row">
+                <button type="button" id="btn-dc-summon" class="btn-discord" ${!activeGuild ? "disabled" : ""}>
+                  ${socials.discord_bot_in_voice ? `Move FREQ Bot to Channel` : `Pull FREQ Bot into Channel`}
+                </button>
+                ${socials.discord_bot_in_voice ? `
+                  <button type="button" id="btn-dc-leave" class="btn-secondary">Leave Voice</button>
+                ` : ""}
+              </div>
+            </div>
+
+            <div class="dc-section">
+              <div class="dc-section-head">
+                <h4>2. Play Playlist or Track in Discord</h4>
+              </div>
+
+              <div class="dc-play-row">
+                <select id="dc-source-select" class="select-input">
+                  <optgroup label="Live Playback">
+                    <option value="current_track" ${socialDiscordSourceKey === "current_track" ? "selected" : ""}>Current Track${cur ? `: ${esc(cur.title)}` : " (none playing)"}</option>
+                    <option value="current_queue" ${socialDiscordSourceKey === "current_queue" ? "selected" : ""}>Current Queue (${queueCount} tracks)</option>
+                    <option value="liked_music" ${socialDiscordSourceKey === "liked_music" ? "selected" : ""}>Liked Music (${likedCount} tracks)</option>
+                  </optgroup>
+                  ${playlists.length ? `
+                    <optgroup label="Your Playlists">
+                      ${playlists.map((pl) => `
+                        <option value="playlist:${esc(pl.id)}" ${socialDiscordSourceKey === `playlist:${pl.id}` ? "selected" : ""}>
+                          Playlist: ${esc(pl.title)}${pl.item_count ? ` (${pl.item_count})` : ""}
+                        </option>
+                      `).join("")}
+                    </optgroup>
+                  ` : ""}
+                </select>
+                <button type="button" id="btn-dc-play-source" class="btn-primary" ${socialDiscordBusy ? "disabled" : ""}>
+                  ${socialDiscordBusy ? "Sending..." : "Play in Channel"}
+                </button>
+              </div>
+
+              <div class="dc-cmd-box">
+                <span class="dc-cmd-text" title="${esc(slashCommand)}">${esc(slashCommand)}</span>
+                <button type="button" id="btn-dc-copy-cmd" class="btn-secondary" style="height:26px;padding:0 10px;font-size:11.5px">Copy /freq</button>
+              </div>
+            </div>
+
+            ${(socials.discord_bot_in_voice || socials.discord_bot_queue.length > 0) ? `
+              <div class="dc-queue-panel">
+                <div class="dc-queue-head">
+                  <div>
+                    <div class="dc-queue-title">
+                      ${socials.discord_bot_in_voice ? `FREQ Bot in #${esc(socials.discord_active_channel_name || "Voice")}` : "FREQ Bot Queue"}
+                    </div>
+                    <div class="dc-queue-sub">
+                      ${socials.discord_bot_queue.length
+                        ? `${socials.discord_bot_paused ? "Paused" : "Playing"} • ${socials.discord_bot_queue.length} track${socials.discord_bot_queue.length === 1 ? "" : "s"} queued`
+                        : "Connected in voice — choose a track or playlist above"}
+                    </div>
+                  </div>
+                  <div class="dc-bot-controls">
+                    <button type="button" class="btn-secondary" data-dc-ctl="pause_resume">${socials.discord_bot_paused ? "Resume" : "Pause"}</button>
+                    <button type="button" class="btn-secondary" data-dc-ctl="skip" ${socials.discord_bot_queue.length === 0 ? "disabled" : ""}>Skip</button>
+                    <button type="button" class="btn-secondary" data-dc-ctl="clear" ${socials.discord_bot_queue.length === 0 ? "disabled" : ""}>Clear</button>
+                  </div>
+                </div>
+
+                ${socials.discord_bot_queue.length ? `
+                  <div class="dc-queue-list">
+                    ${socials.discord_bot_queue.slice(0, 6).map((qt, idx) => `
+                      <div class="dc-queue-row ${idx === 0 ? "is-now" : ""}">
+                        <span class="dc-queue-idx">${idx === 0 ? "NOW" : idx + 1}</span>
+                        <div class="dc-queue-meta">
+                          <div class="dc-queue-track">${esc(qt.title)}</div>
+                          <div class="dc-queue-artist">${esc(qt.artist)}</div>
+                        </div>
+                        <span class="dc-queue-dur">${qt.duration_sec ? fmtTime(qt.duration_sec) : ""}</span>
+                      </div>
+                    `).join("")}
+                    ${socials.discord_bot_queue.length > 6 ? `<div class="dc-queue-more">+ ${socials.discord_bot_queue.length - 6} more tracks queued</div>` : ""}
+                  </div>
+                ` : ""}
+              </div>
+            ` : ""}
+
+            <div class="dc-toggles">
+              <label class="socials-check-row">
+                <input id="dc-sync-playback" type="checkbox" ${socials.discord_sync_playback ? "checked" : ""} />
+                <span>Mirror FREQ playback changes to the FREQ Bot</span>
+              </label>
+              <label class="socials-check-row">
+                <input id="dc-rich-presence" type="checkbox" ${socials.discord_rich_presence ? "checked" : ""} />
+                <span>Show current FREQ track on Discord Rich Presence</span>
+              </label>
+            </div>
+          `}
+        </section>
+      </div>
+    `;
+
+    // Render live Instagram Story canvas preview
+    const seq = ++socialCanvasRenderSeq;
+    const previewCanvas = $("ig-story-canvas");
+    const renderPreviewCanvas = () => {
+      if (seq !== socialCanvasRenderSeq) return;
+      const handleNow = String($("ig-handle-input")?.value || socials.instagram_handle || "").trim();
+      const incLyricNow = $("ig-include-lyric") ? !!$("ig-include-lyric").checked : includeLyric;
+      drawInstagramStoryCanvas(previewCanvas, {
+        track: storyTrack,
+        style: storyStyle,
+        handle: handleNow,
+        includeLyric: incLyricNow,
+        lyric: storyLyric
+      });
+    };
+    renderPreviewCanvas();
+
+    // Wire Instagram Story studio controls
+    $("btn-ig-connection")?.addEventListener("click", () => {
+      openInstagramConnectModal("quick");
+    });
+
+    $("ig-track-select")?.addEventListener("change", (e) => {
+      socialStoryTrackKey = e.target.value;
+      renderSocials();
+    });
+
+    main.querySelectorAll("[data-ig-style]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const nextStyle = btn.dataset.igStyle;
+        if (!nextStyle) return;
+        if (state?.socials) state.socials.instagram_story_style = nextStyle;
+        renderSocials();
+        try {
+          await invoke?.("update_social_preferences", { patch: { instagram_story_style: nextStyle } });
+        } catch {}
+      });
+    });
+
+    clearTimeout(socialIgHandleTimer);
+    $("ig-handle-input")?.addEventListener("input", (e) => {
+      const clean = String(e.target.value || "").trim().replace(/^@+/, "").slice(0, 32);
+      if (state?.socials) state.socials.instagram_handle = clean;
+      renderPreviewCanvas();
+      clearTimeout(socialIgHandleTimer);
+      socialIgHandleTimer = setTimeout(() => {
+        invoke?.("update_social_preferences", { patch: { instagram_handle: clean } }).catch(() => {});
+      }, 450);
+    });
+
+    $("ig-include-lyric")?.addEventListener("change", (e) => {
+      const val = !!e.target.checked;
+      if (state?.socials) state.socials.instagram_include_lyric = val;
+      renderPreviewCanvas();
+      invoke?.("update_social_preferences", { patch: { instagram_include_lyric: val } }).catch(() => {});
+    });
+
+    const getCurrentStoryOpts = () => ({
+      track: storyTrack,
+      style: storyStyle,
+      handle: String($("ig-handle-input")?.value || socials.instagram_handle || "").trim(),
+      includeLyric: $("ig-include-lyric") ? !!$("ig-include-lyric").checked : includeLyric,
+      lyric: storyLyric
+    });
+
+    $("btn-ig-share-story")?.addEventListener("click", async () => {
+      if (socialStoryBusy) return;
+      socialStoryBusy = true;
+      renderSocials();
+      try {
+        const exp = await buildInstagramStoryExport(getCurrentStoryOpts());
+        const link = socialTrackLink(storyTrack);
+        const shareText = `Listening to ${storyTrack.title} by ${storyTrack.artist} on FREQ — ${link}`;
+
+        // Try native OS / mobile share sheet with image file first
+        if (exp.blob && navigator.canShare && typeof File !== "undefined") {
+          const file = new File([exp.blob], exp.filename, { type: "image/png" });
+          if (navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: `${storyTrack.title} — FREQ`, text: shareText });
+              await invoke?.("save_instagram_story_card", { filename: exp.filename, pngBase64: exp.base64, openInstagram: false });
+              showToast("Shared Story card via system share sheet.", false);
+              return;
+            } catch (err) {
+              if (err && err.name === "AbortError") return;
+            }
+          }
+        }
+
+        // Desktop one-click flow: copy image to clipboard + save 1080x1920 PNG + launch Instagram
+        let copiedImage = false;
+        if (exp.blob && navigator.clipboard && typeof ClipboardItem !== "undefined") {
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": exp.blob })]);
+            copiedImage = true;
+          } catch {}
+        }
+        if (invoke) {
+          await invoke("save_instagram_story_card", {
+            filename: exp.filename,
+            pngBase64: exp.base64,
+            openInstagram: true
+          });
+        }
+        showToast(
+          copiedImage
+            ? "Story card copied & saved (1080×1920) — opening Instagram!"
+            : "Story card saved (1080×1920) — opening Instagram!",
+          false
+        );
+      } catch (err) {
+        showToast(`Could not prepare Instagram Story: ${String(err)}`, true);
+      } finally {
+        socialStoryBusy = false;
+        if (activeTab === "socials") renderSocials();
+      }
+    });
+
+    $("btn-ig-copy-img")?.addEventListener("click", async () => {
+      try {
+        const exp = await buildInstagramStoryExport(getCurrentStoryOpts());
+        if (exp.blob && navigator.clipboard && typeof ClipboardItem !== "undefined") {
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": exp.blob })]);
+          showToast("1080×1920 Story card copied to clipboard.", false);
+        } else {
+          await invoke?.("save_instagram_story_card", { filename: exp.filename, pngBase64: exp.base64, openInstagram: false });
+          showToast("Clipboard image blocked here — saved Story PNG instead.", false);
+        }
+      } catch (err) {
+        showToast(`Could not copy Story image: ${String(err)}`, true);
+      }
+    });
+
+    $("btn-ig-save-png")?.addEventListener("click", async () => {
+      try {
+        const exp = await buildInstagramStoryExport(getCurrentStoryOpts());
+        if (invoke) {
+          await invoke("save_instagram_story_card", { filename: exp.filename, pngBase64: exp.base64, openInstagram: false });
+          showToast(`Saved ${exp.filename} to your Stories folder.`, false);
+        } else {
+          const a = document.createElement("a");
+          a.href = exp.dataUrl;
+          a.download = exp.filename;
+          a.click();
+          showToast(`Downloaded ${exp.filename}.`, false);
+        }
+      } catch (err) {
+        showToast(`Could not save Story PNG: ${String(err)}`, true);
+      }
+    });
+
+    $("btn-ig-copy-link")?.addEventListener("click", async () => {
+      const link = socialTrackLink(storyTrack);
+      try {
+        await navigator.clipboard.writeText(link);
+        showToast("Track link copied for your Instagram Link Sticker.", false);
+      } catch {
+        showToast(link, false);
+      }
+    });
+
+    $("btn-ig-open-folder")?.addEventListener("click", async () => {
+      try {
+        await invoke?.("open_instagram_stories_folder");
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    // Wire Discord Account & FREQ Bot controls
+    $("btn-dc-copy-uri")?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(socials.discord_redirect_uri);
+        showToast("Copied Discord OAuth2 Redirect URI.", false);
+      } catch {
+        showToast(socials.discord_redirect_uri, false);
+      }
+    });
+
+    $("btn-dc-connect")?.addEventListener("click", async () => {
+      const cid = String($("dc-client-id")?.value || "").trim();
+      const secret = String($("dc-client-secret")?.value || "").trim();
+      socialDiscordBusy = true;
+      renderSocials();
+      try {
+        await invoke?.("start_discord_signin", { clientId: cid, clientSecret: secret });
+      } catch (err) {
+        showToast(String(err), true);
+      } finally {
+        socialDiscordBusy = false;
+        if (activeTab === "socials") renderSocials();
+      }
+    });
+
+    $("btn-dc-toggle-setup")?.addEventListener("click", () => {
+      socialDiscordSetupOpen = !socialDiscordSetupOpen;
+      renderSocials();
+    });
+
+    $("btn-dc-disconnect")?.addEventListener("click", async () => {
+      try {
+        await invoke?.("disconnect_discord");
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    $("btn-dc-save-bot-cfg")?.addEventListener("click", async () => {
+      const bridgeUrl = String($("dc-bridge-url")?.value || "").trim();
+      const botToken = String($("dc-bot-token")?.value || "").trim();
+      const patch = { discord_bot_bridge_url: bridgeUrl };
+      if (botToken) patch.discord_bot_token = botToken;
+      try {
+        await invoke?.("update_social_preferences", { patch });
+        socialDiscordSetupOpen = false;
+        showToast("Saved FREQ Bot settings.", false);
+        renderSocials();
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    $("dc-guild-select")?.addEventListener("change", async (e) => {
+      socialSelectedGuildId = e.target.value;
+      socialSelectedChannelId = "";
+      renderSocials();
+      if (socialSelectedGuildId) {
+        invoke?.("refresh_discord_voice_channels", { guildId: socialSelectedGuildId }).catch(() => {});
+      }
+    });
+
+    $("dc-channel-select")?.addEventListener("change", (e) => {
+      socialSelectedChannelId = e.target.value;
+    });
+
+    $("dc-channel-manual")?.addEventListener("input", (e) => {
+      socialManualChannelName = String(e.target.value || "");
+    });
+
+    $("btn-dc-invite-bot")?.addEventListener("click", async () => {
+      try {
+        await invoke?.("invite_discord_bot", { guildId: socialSelectedGuildId || null });
+        showToast("Opened FREQ Bot invite in your browser.", false);
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    $("btn-dc-refresh-ch")?.addEventListener("click", async () => {
+      if (!socialSelectedGuildId) return;
+      try {
+        await invoke?.("refresh_discord_voice_channels", { guildId: socialSelectedGuildId });
+        showToast("Refreshed server voice channels.", false);
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    const summonBotToSelectedChannel = async () => {
+      if (!socialSelectedGuildId) {
+        throw new Error("Choose a Discord server first.");
+      }
+      let chId = socialSelectedChannelId;
+      let chName = "";
+      const sel = $("dc-channel-select");
+      if (sel) {
+        chId = sel.value;
+        chName = sel.options[sel.selectedIndex]?.dataset?.chName || sel.options[sel.selectedIndex]?.textContent || "Voice";
+      } else {
+        const manual = String($("dc-channel-manual")?.value || socialManualChannelName || "").trim();
+        if (!manual) throw new Error("Enter a Discord voice channel name or ID first.");
+        chId = manual;
+        chName = manual;
+      }
+      await invoke?.("discord_bot_summon", {
+        guildId: socialSelectedGuildId,
+        channelId: chId,
+        channelName: chName.replace(/^(Voice|Stage)\s*•\s*/i, "")
+      });
+    };
+
+    $("btn-dc-summon")?.addEventListener("click", async () => {
+      try {
+        await summonBotToSelectedChannel();
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    $("btn-dc-leave")?.addEventListener("click", async () => {
+      try {
+        await invoke?.("discord_bot_control", { action: "leave" });
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
+
+    $("dc-source-select")?.addEventListener("change", (e) => {
+      socialDiscordSourceKey = e.target.value;
+    });
+
+    $("btn-dc-play-source")?.addEventListener("click", async () => {
+      if (socialDiscordBusy) return;
+      socialDiscordBusy = true;
+      renderSocials();
+      try {
+        if (!socials.discord_bot_in_voice && socialSelectedGuildId) {
+          await summonBotToSelectedChannel();
+        }
+        const resolved = await resolveDiscordPlaythroughSelection(socialDiscordSourceKey);
+        await invoke?.("discord_bot_play_selection", {
+          tracks: resolved.tracks,
+          label: resolved.label
+        });
+      } catch (err) {
+        showToast(String(err), true);
+      } finally {
+        socialDiscordBusy = false;
+        if (activeTab === "socials") renderSocials();
+      }
+    });
+
+    $("btn-dc-copy-cmd")?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(slashCommand);
+        showToast("Copied Discord /freq command to clipboard.", false);
+      } catch {
+        showToast(slashCommand, false);
+      }
+    });
+
+    main.querySelectorAll("[data-dc-ctl]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const action = btn.dataset.dcCtl;
+        if (!action) return;
+        try {
+          await invoke?.("discord_bot_control", { action });
+        } catch (err) {
+          showToast(String(err), true);
+        }
+      });
+    });
+
+    $("dc-sync-playback")?.addEventListener("change", (e) => {
+      invoke?.("update_social_preferences", { patch: { discord_sync_playback: !!e.target.checked } }).catch(() => {});
+    });
+
+    $("dc-rich-presence")?.addEventListener("change", (e) => {
+      invoke?.("update_social_preferences", { patch: { discord_rich_presence: !!e.target.checked } }).catch(() => {});
+    });
+  }
+
   function renderMain() {
     if (!state) return;
     cleanupCarouselObservers();
@@ -8153,9 +11751,11 @@
     else if (activeTab === "explore") renderExplore();
     else if (activeTab === "nowplaying") renderNowPlaying();
     else if (activeTab === "stats") renderStats();
+    else if (activeTab === "socials") renderSocials();
     else if (activeTab === "artist-info") renderArtistInfo();
     else if (activeTab === "settings") renderSettings();
     else if (activeTab === "help") renderHelp();
+    mountExperienceTip();
   }
 
   function renderAll() {
@@ -8180,7 +11780,7 @@
       requestAnimationFrame(() => window.FreqIslandLife?.rescan());
       setTimeout(() => window.FreqIslandLife?.rescan(), 240);
     };
-    $("btn-brand-home").onclick = () => { activeTab = "home"; renderAll(); };
+    $("btn-brand-home").onclick = () => { clearGuideSpotlight(); activeTab = "home"; renderAll(); };
     $("btn-refresh").onclick = async () => {
       $("btn-refresh").classList.add("spinning");
       if (isSpotifyMode()) {
@@ -8206,9 +11806,13 @@
       const seeds = [...new Set([...chosen, ...custom])];
       const displayName = String($("taste-display-name")?.value || "").trim().slice(0, 40);
       $("modal-taste").classList.add("hidden");
+      clearGuideSpotlight();
       invoke("save_taste_seeds", { seeds, displayName });
       showToast(displayName ? `Welcome, ${displayName}! Personalizing FREQ...` : "Personalizing your music buffet...", false);
     };
+    document.querySelectorAll('[data-close-modal="modal-taste"]').forEach((btn) => {
+      btn.addEventListener("click", () => clearGuideSpotlight());
+    });
 
     function hideSearchDropdown() {
       $("search-dropdown").classList.add("hidden");
@@ -8427,7 +12031,7 @@
     });
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
-      btn.onclick = () => { activeTab = btn.dataset.tab; renderAll(); };
+      btn.onclick = () => { clearGuideSpotlight(); activeTab = btn.dataset.tab; renderAll(); };
     });
 
     $("btn-prev").onclick = () => {
@@ -8900,7 +12504,7 @@
       else if (e.key === "Escape") {
         closeAllMenus();
         hidePlaylistContextMenu();
-        if (!$("modal-backdrop").classList.contains("hidden")) { $("modal-card")?.classList.remove("modal-card--connect"); $("modal-backdrop").classList.add("hidden"); }
+        if (!$("modal-backdrop").classList.contains("hidden")) { closeActiveModal(); }
         else if (stageOpen) closeLyricsStage();
         else if (activeTab === "artist-info") closeArtistInfo();
         else if (activeTab === "collection") closeCollectionView();

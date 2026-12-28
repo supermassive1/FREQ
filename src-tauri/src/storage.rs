@@ -79,6 +79,19 @@ impl Default for FpsCap {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExperienceLevel {
+    Beginner,
+    Average,
+    Power,
+}
+
+impl Default for ExperienceLevel {
+    fn default() -> Self {
+        Self::Average
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackItem {
     pub id: String,
@@ -322,6 +335,153 @@ pub struct PendingPlaylistBatch {
     pub next_run_after_unix: u64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DiscordVoiceChannel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DiscordGuildSummary {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub icon_url: String,
+    #[serde(default)]
+    pub owner: bool,
+    #[serde(default)]
+    pub bot_present: bool,
+    #[serde(default)]
+    pub voice_channels: Vec<DiscordVoiceChannel>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DiscordQueuedTrack {
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub video_id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub thumbnail_url: String,
+    #[serde(default)]
+    pub source_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SocialConnectionsState {
+    #[serde(default)]
+    pub instagram_connected: bool,
+    #[serde(default)]
+    pub instagram_app_id: String,
+    #[serde(default)]
+    pub instagram_user_id: String,
+    #[serde(default)]
+    pub instagram_handle: String,
+    #[serde(default)]
+    pub instagram_display_name: String,
+    #[serde(default)]
+    pub instagram_avatar_url: String,
+    #[serde(default)]
+    pub instagram_access_token: String,
+    #[serde(default)]
+    pub instagram_expires_at: u64,
+    #[serde(default)]
+    pub instagram_connection_mode: String,
+    #[serde(default = "default_ig_style")]
+    pub instagram_story_style: String,
+    #[serde(default = "default_true")]
+    pub instagram_include_lyric: bool,
+    #[serde(default)]
+    pub instagram_shares_count: u32,
+    #[serde(default)]
+    pub discord_connected: bool,
+    #[serde(default)]
+    pub discord_client_id: String,
+    #[serde(default)]
+    pub discord_user_id: String,
+    #[serde(default)]
+    pub discord_username: String,
+    #[serde(default)]
+    pub discord_global_name: String,
+    #[serde(default)]
+    pub discord_avatar_url: String,
+    #[serde(default)]
+    pub discord_access_token: String,
+    #[serde(default)]
+    pub discord_refresh_token: String,
+    #[serde(default)]
+    pub discord_expires_at: u64,
+    #[serde(default)]
+    pub discord_bot_token: String,
+    #[serde(default)]
+    pub discord_bot_bridge_url: String,
+    #[serde(default)]
+    pub discord_guilds: Vec<DiscordGuildSummary>,
+    #[serde(default)]
+    pub discord_active_guild_id: String,
+    #[serde(default)]
+    pub discord_active_channel_id: String,
+    #[serde(default)]
+    pub discord_active_channel_name: String,
+    #[serde(default)]
+    pub discord_bot_in_voice: bool,
+    #[serde(default)]
+    pub discord_bot_paused: bool,
+    #[serde(default = "default_true")]
+    pub discord_sync_playback: bool,
+    #[serde(default = "default_true")]
+    pub discord_rich_presence: bool,
+    #[serde(default)]
+    pub discord_bot_queue: Vec<DiscordQueuedTrack>,
+}
+
+fn default_ig_style() -> String {
+    "studio".to_string()
+}
+
+impl Default for SocialConnectionsState {
+    fn default() -> Self {
+        Self {
+            instagram_connected: false,
+            instagram_app_id: String::new(),
+            instagram_user_id: String::new(),
+            instagram_handle: String::new(),
+            instagram_display_name: String::new(),
+            instagram_avatar_url: String::new(),
+            instagram_access_token: String::new(),
+            instagram_expires_at: 0,
+            instagram_connection_mode: String::new(),
+            instagram_story_style: default_ig_style(),
+            instagram_include_lyric: true,
+            instagram_shares_count: 0,
+            discord_connected: false,
+            discord_client_id: String::new(),
+            discord_user_id: String::new(),
+            discord_username: String::new(),
+            discord_global_name: String::new(),
+            discord_avatar_url: String::new(),
+            discord_access_token: String::new(),
+            discord_refresh_token: String::new(),
+            discord_expires_at: 0,
+            discord_bot_token: String::new(),
+            discord_bot_bridge_url: String::new(),
+            discord_guilds: Vec::new(),
+            discord_active_guild_id: String::new(),
+            discord_active_channel_id: String::new(),
+            discord_active_channel_name: String::new(),
+            discord_bot_in_voice: false,
+            discord_bot_paused: false,
+            discord_sync_playback: true,
+            discord_rich_presence: true,
+            discord_bot_queue: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FreqProfileStore {
     pub default_platform: Option<Platform>,
@@ -402,6 +562,20 @@ pub struct FreqProfileStore {
     pub cabin_visits_triggered: u32,
     #[serde(default)]
     pub playlist_folders: Vec<PlaylistFolder>,
+    #[serde(default)]
+    pub library_artists: Vec<String>,
+    #[serde(default)]
+    pub artist_collaborations: HashMap<String, HashMap<String, u32>>,
+    #[serde(default)]
+    pub artist_reference_last_synced: u64,
+    #[serde(default)]
+    pub social_state: SocialConnectionsState,
+    #[serde(default)]
+    pub experience_level: ExperienceLevel,
+    #[serde(default)]
+    pub experience_onboarding_done: bool,
+    #[serde(default)]
+    pub learned_guide_terms: Vec<String>,
 }
 
 impl Default for FreqProfileStore {
@@ -451,6 +625,13 @@ impl Default for FreqProfileStore {
             lyrics_stage_opens: 0,
             cabin_visits_triggered: 0,
             playlist_folders: Vec::new(),
+            library_artists: Vec::new(),
+            artist_collaborations: HashMap::new(),
+            artist_reference_last_synced: 0,
+            social_state: SocialConnectionsState::default(),
+            experience_level: ExperienceLevel::Average,
+            experience_onboarding_done: false,
+            learned_guide_terms: Vec::new(),
         }
     }
 }
@@ -462,6 +643,210 @@ impl FreqProfileStore {
         let dir = proj.data_dir();
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         Ok(dir.join("freq-profile.json"))
+    }
+
+    pub fn artist_list_path() -> Result<PathBuf, String> {
+        let proj = ProjectDirs::from("io", "FREQ", "FREQ")
+            .ok_or_else(|| "Unable to locate application data directory".to_string())?;
+        let dir = proj.data_dir();
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        Ok(dir.join("artists.txt"))
+    }
+
+    pub fn stories_dir_path() -> Result<PathBuf, String> {
+        let proj = ProjectDirs::from("io", "FREQ", "FREQ")
+            .ok_or_else(|| "Unable to locate application data directory".to_string())?;
+        let dir = proj.data_dir().join("stories");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(dir)
+    }
+
+    pub fn install_experience_seed_path() -> Result<PathBuf, String> {
+        let proj = ProjectDirs::from("io", "FREQ", "FREQ")
+            .ok_or_else(|| "Unable to locate application data directory".to_string())?;
+        let dir = proj.data_dir();
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        Ok(dir.join("install-experience.txt"))
+    }
+
+    pub fn normalize_artist_ref_name(raw: &str) -> String {
+        let mut s = raw
+            .replace('\u{2019}', "'")
+            .replace('\u{2018}', "'")
+            .replace('\u{2013}', "-")
+            .replace('\u{2014}', "-")
+            .trim()
+            .to_string();
+        for suffix in [
+            " - Topic",
+            " – Topic",
+            " - topic",
+            " (Topic)",
+            " Official",
+            "VEVO",
+        ] {
+            if let Some(stripped) = s.strip_suffix(suffix) {
+                s = stripped.trim().to_string();
+            }
+        }
+        // Collapse repeated internal whitespace
+        let collapsed: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        collapsed
+            .trim_matches(|c: char| matches!(c, '-' | '–' | '—' | ',' | ';' | '|'))
+            .trim()
+            .to_string()
+    }
+
+    pub fn artist_canonical_key(raw: &str) -> String {
+        let clean = Self::normalize_artist_ref_name(raw);
+        let low = clean.to_lowercase();
+        if low.len() < 2
+            || matches!(
+                low.as_str(),
+                "youtube music"
+                    | "youtube"
+                    | "yt music"
+                    | "spotify"
+                    | "unknown"
+                    | "unknown artist"
+                    | "various"
+                    | "various artists"
+                    | "topic"
+                    | "official"
+                    | "music"
+            )
+        {
+            return String::new();
+        }
+        low
+    }
+
+    pub fn merge_library_artists(&mut self, incoming: &[String]) -> bool {
+        let mut by_key: HashMap<String, String> = HashMap::new();
+        for existing in &self.library_artists {
+            let clean = Self::normalize_artist_ref_name(existing);
+            let key = Self::artist_canonical_key(&clean);
+            if !key.is_empty() {
+                by_key.entry(key).or_insert(clean);
+            }
+        }
+        let prev_len = by_key.len();
+        let mut changed = by_key.len() != self.library_artists.len();
+        for raw in incoming {
+            let clean = Self::normalize_artist_ref_name(raw);
+            let key = Self::artist_canonical_key(&clean);
+            if key.is_empty() {
+                continue;
+            }
+            if !by_key.contains_key(&key) {
+                by_key.insert(key, clean);
+                changed = true;
+            }
+        }
+        if changed || by_key.len() != prev_len {
+            let mut next: Vec<String> = by_key.into_values().collect();
+            next.sort_by(|a, b| {
+                let ak = a
+                    .to_lowercase()
+                    .strip_prefix("the ")
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| a.to_lowercase());
+                let bk = b
+                    .to_lowercase()
+                    .strip_prefix("the ")
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| b.to_lowercase());
+                ak.cmp(&bk).then_with(|| a.cmp(b))
+            });
+            self.library_artists = next;
+            return true;
+        }
+        false
+    }
+
+    pub fn record_artist_collaboration(&mut self, artist_a: &str, artist_b: &str) -> bool {
+        let ka = Self::artist_canonical_key(artist_a);
+        let kb = Self::artist_canonical_key(artist_b);
+        if ka.is_empty() || kb.is_empty() || ka == kb {
+            return false;
+        }
+        let ca = self
+            .artist_collaborations
+            .entry(ka.clone())
+            .or_default()
+            .entry(kb.clone())
+            .or_insert(0);
+        *ca = ca.saturating_add(1);
+        let cb = self
+            .artist_collaborations
+            .entry(kb)
+            .or_default()
+            .entry(ka)
+            .or_insert(0);
+        *cb = cb.saturating_add(1);
+        true
+    }
+
+    pub fn collab_pair_count(&self) -> usize {
+        let mut pairs: std::collections::HashSet<(String, String)> =
+            std::collections::HashSet::new();
+        for (a, mates) in &self.artist_collaborations {
+            for b in mates.keys() {
+                if a == b {
+                    continue;
+                }
+                let pair = if a < b {
+                    (a.clone(), b.clone())
+                } else {
+                    (b.clone(), a.clone())
+                };
+                pairs.insert(pair);
+            }
+        }
+        pairs.len()
+    }
+
+    pub fn write_artist_reference_file(&self) -> Result<PathBuf, String> {
+        let path = Self::artist_list_path()?;
+        let mut lines: Vec<String> = Vec::with_capacity(self.library_artists.len() + 6);
+        lines.push("# FREQ Local Artist Reference List".to_string());
+        lines.push("# Auto-maintained and strictly deduplicated from your playlists and liked tracks.".to_string());
+        lines.push("# Used to cross-reference Music-Map, ListenBrainz, Deezer, and MusicBrainz for Explore & Community Playlists.".to_string());
+        lines.push("# You can resync from this file anytime in Settings -> Artist Reference & Discovery Sync.".to_string());
+        lines.push(String::new());
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for name in &self.library_artists {
+            let clean = Self::normalize_artist_ref_name(name);
+            let key = Self::artist_canonical_key(&clean);
+            if !key.is_empty() && seen.insert(key) {
+                lines.push(clean);
+            }
+        }
+        let body = format!("{}\n", lines.join("\n"));
+        fs::write(&path, body).map_err(|e| format!("Failed writing artists.txt: {e}"))?;
+        Ok(path)
+    }
+
+    pub fn read_artist_reference_file() -> Result<Vec<String>, String> {
+        let path = Self::artist_list_path()?;
+        if !path.exists() {
+            return Ok(Vec::new());
+        }
+        let raw = fs::read_to_string(&path).map_err(|e| format!("Failed reading artists.txt: {e}"))?;
+        let mut out: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let clean = Self::normalize_artist_ref_name(trimmed);
+            let key = Self::artist_canonical_key(&clean);
+            if !key.is_empty() && seen.insert(key) {
+                out.push(clean);
+            }
+        }
+        Ok(out)
     }
 
     pub fn is_garbage_genre(raw: &str) -> bool {
@@ -582,8 +967,27 @@ impl FreqProfileStore {
             store.taste_seeds = cleaned_seeds;
             cleaned_any = true;
         }
+        // Consume one-time experience preference seed written by the Windows Setup installer
+        let mut experience_seeded = false;
+        if let Ok(seed_path) = Self::install_experience_seed_path() {
+            if let Ok(raw) = fs::read_to_string(&seed_path) {
+                let parsed = match raw.trim().to_ascii_lowercase().as_str() {
+                    "beginner" => Some(ExperienceLevel::Beginner),
+                    "average" => Some(ExperienceLevel::Average),
+                    "power" | "advanced" => Some(ExperienceLevel::Power),
+                    _ => None,
+                };
+                if let Some(level) = parsed {
+                    store.experience_level = level;
+                    store.experience_onboarding_done = true;
+                    experience_seeded = true;
+                }
+                let _ = fs::remove_file(&seed_path);
+            }
+        }
+
         store.rebuild_genre_counts();
-        if cleaned_any || oauth_migrated {
+        if cleaned_any || oauth_migrated || experience_seeded {
             let _ = store.save();
         }
 
@@ -651,7 +1055,7 @@ impl FreqProfileStore {
             self.scrobbles.drain(0..excess);
         }
 
-        const MAX_ARTIST_GRAPHS: usize = 120;
+        const MAX_ARTIST_GRAPHS: usize = 240;
         if self.artist_graphs.len() > MAX_ARTIST_GRAPHS {
             let mut by_age: Vec<(String, u64)> = self
                 .artist_graphs

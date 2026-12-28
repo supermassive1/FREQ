@@ -4,6 +4,18 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.70] — 2026-12-27
+### Socials Hub, Guided Experience Levels, Beginner Walkthroughs & Deep Reliability Audit
+* **Three-Tier Experience Preference (`installer/src/main.rs`, `storage.rs`, `main.rs`, `app.js`, `styles.css`):**
+  * Choose between **Beginner** (light & guided), **Average User** (clean, tip-free default), and **Advanced Power User** (capability reminders) directly in the Windows Installer, Launcher Hub, or Settings—without ever risking system stability.
+  * **Beginner Interactive Guide & Index of Terms:** Clickable glowing **Guide** banner with a searchable checklist of FREQ concepts. Clicking any action (`Open Launcher`, `Open Lyrics`, `View Stats`, `Tune Buffet`, `Open Library`, etc.) opens a frosted walkthrough explaining what's behind that screen, then navigates there and highlights key areas of interest with a pulsing soft glow. Once every term is learned, the checklist hides automatically and can be revisited anytime in Settings. Average and Power modes stay completely free of Beginner guide artifacts.
+* **Socials Hub — Instagram Story Studio & FREQ Discord Bot (`main.rs`, `storage.rs`, `app.js`, `styles.css`):**
+  * Added a dedicated **Socials** page under **Stats**, a one-click **Instagram** button on **Now Playing** with a frosted 9:16 Story preview modal, an Instagram-gradient connection indicator with nested in-app sign-in, and **FREQ Discord Bot** channel management.
+* **Header Polish, Dead-Code Pruning & Memory/CPU Hardening (`app.js`, `styles.css`, `main.rs`, `api.rs`, `lyrics.rs`, `platform.rs`, `provider.rs`):**
+  * Tucked the persistent version badge (`v0.4.70`) snugly beside the top-left **FREQ** logo across all app pages (leaving the Launcher Hub unchanged).
+  * Audited and pruned dead legacy CSS selectors, unused Rust commands/helpers, and orphan listeners while preserving every curated Music Buffet discovery, genre-coherence, and `artists.txt` fallback path intact.
+  * Verified 1-to-1 cleanup on all global keyboard listeners, minimized-window timer gating, lazy canvas/audio loading, and reduced-motion support for spotlight highlights.
+
 ## [v0.4.63] — 2026-12-27
 ### Launcher Hub Theme Sync & Island Life Visual Overhaul
 * **Apply Active Theme to Launcher Hub (`storage.rs`, `main.rs`, `app.js`, `styles.css`):**
