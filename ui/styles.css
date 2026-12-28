@@ -10481,3 +10481,28 @@ body[data-theme="AppleMusic"] .disco-skeleton-line {
   font-size: 10.5px;
   margin-top: 3px;
 }
+/* === Interactive Artist & Album Discography Links (v0.4.88) === */
+.freq-nav-link {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: inherit;
+  display: inline;
+  border-radius: 3px;
+  transition: color 0.14s ease, text-decoration-color 0.14s ease;
+}
+.freq-nav-link:hover,
+.freq-nav-link:focus-visible {
+  color: var(--accent, #f97316);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  outline: none;
+}
+.np-queue-header h3 .freq-nav-link {
+  font-weight: inherit;
+}

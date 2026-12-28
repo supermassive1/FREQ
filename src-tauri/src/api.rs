@@ -2373,6 +2373,597 @@ pub fn fetch_local_weather(region_code: &str) -> Result<LocalWeather, String> {
     })
 }
 
+fn parse_iso8601_duration_secs(iso: &str) -> u32 {
+    let s = iso.trim();
+    if !s.starts_with("PT") {
+        return 0;
+    }
+    let mut total: u32 = 0;
+    let mut num: u32 = 0;
+    for ch in s[2..].chars() {
+        if let Some(d) = ch.to_digit(10) {
+            num = num.saturating_mul(10).saturating_add(d);
+        } else {
+            match ch {
+                'H' => total = total.saturating_add(num.saturating_mul(3600)),
+                'M' => total = total.saturating_add(num.saturating_mul(60)),
+                'S' => total = total.saturating_add(num),
+                _ => {}
+            }
+            num = 0;
+        }
+    }
+    total
+}
+
+fn norm_match_text(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn padded_norm_phrase(s: &str) -> String {
+    let n = norm_match_text(s);
+    if n.is_empty() {
+        String::new()
+    } else {
+        format!(" {n} ")
+    }
+}
+
+fn contains_norm_phrase(haystack_padded: &str, phrase: &str) -> bool {
+    let p = norm_match_text(phrase);
+    !p.is_empty() && haystack_padded.contains(&format!(" {p} "))
+}
+
+/// Cross-checks Apple Music / iTunes and Deezer for the official studio recording length
+/// whenever a track is resolved without a pre-supplied Discography duration.
+pub fn lookup_official_catalog_duration(artist: &str, title: &str, album: &str) -> Option<u32> {
+    let clean_art = clean_artist_name(artist);
+    let clean_tit = title.trim();
+    if clean_art.is_empty() || clean_tit.is_empty() {
+        return None;
+    }
+    let n_art = norm_match_text(&clean_art);
+    let n_tit = norm_match_text(clean_tit);
+    let n_alb = norm_match_text(album.trim());
+    if n_art.is_empty() || n_tit.is_empty() {
+        return None;
+    }
+
+    let agent = metadata_agent();
+
+    // 1. Apple Music / iTunes Song Lookup
+    let itunes_q = if !album.trim().is_empty() {
+        format!("{clean_art} {clean_tit} {}", album.trim())
+    } else {
+        format!("{clean_art} {clean_tit}")
+    };
+    let itunes_url = format!(
+        "https://itunes.apple.com/search?term={}&entity=song&limit=8",
+        urlencoding::encode(itunes_q.trim())
+    );
+    let mut best_itunes: Option<(i32, u32)> = None;
+    if let Ok(resp) = agent.get(&itunes_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let i_art = norm_match_text(item.get("artistName").and_then(|v| v.as_str()).unwrap_or(""));
+                    let i_tit = norm_match_text(item.get("trackName").and_then(|v| v.as_str()).unwrap_or(""));
+                    let i_alb = norm_match_text(item.get("collectionName").and_then(|v| v.as_str()).unwrap_or(""));
+                    let dur_ms = item.get("trackTimeMillis").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let dur_sec = (dur_ms / 1000) as u32;
+                    if dur_sec < 20 || i_art.is_empty() || i_tit.is_empty() {
+                        continue;
+                    }
+                    if !(i_art == n_art || i_art.contains(&n_art) || n_art.contains(&i_art)) {
+                        continue;
+                    }
+                    if !(i_tit == n_tit || i_tit.starts_with(&n_tit) || n_tit.starts_with(&i_tit)) {
+                        continue;
+                    }
+                    // Skip live/remix/commentary editions if studio track wasn't asking for them
+                    let i_pad = format!(" {i_tit} ");
+                    let e_pad = format!(" {n_tit} ");
+                    if ["live", "remix", "commentary", "demo", "instrumental"]
+                        .iter()
+                        .any(|k| i_pad.contains(&format!(" {k} ")) && !e_pad.contains(&format!(" {k} ")))
+                    {
+                        continue;
+                    }
+                    let mut sc = 50;
+                    if i_tit == n_tit { sc += 40; }
+                    if i_art == n_art { sc += 30; }
+                    if !n_alb.is_empty() && (i_alb == n_alb || i_alb.contains(&n_alb)) {
+                        sc += 45;
+                    }
+                    if best_itunes.map(|b| sc > b.0).unwrap_or(true) {
+                        best_itunes = Some((sc, dur_sec));
+                    }
+                }
+            }
+        }
+    }
+    if let Some((sc, dur)) = best_itunes {
+        if sc >= 95 {
+            return Some(dur);
+        }
+    }
+
+    // 2. Deezer Track Lookup
+    let dz_q = format!("artist:\"{clean_art}\" track:\"{clean_tit}\"");
+    let dz_url = format!(
+        "https://api.deezer.com/search/track?q={}&limit=8",
+        urlencoding::encode(&dz_q)
+    );
+    let mut best_dz: Option<(i32, u32)> = None;
+    if let Ok(resp) = agent.get(&dz_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let d_art = norm_match_text(item.pointer("/artist/name").and_then(|v| v.as_str()).unwrap_or(""));
+                    let d_tit = norm_match_text(item.get("title").and_then(|v| v.as_str()).unwrap_or(""));
+                    let d_alb = norm_match_text(item.pointer("/album/title").and_then(|v| v.as_str()).unwrap_or(""));
+                    let dur_sec = item.get("duration").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    if dur_sec < 20 || d_art.is_empty() || d_tit.is_empty() {
+                        continue;
+                    }
+                    if !(d_art == n_art || d_art.contains(&n_art) || n_art.contains(&d_art)) {
+                        continue;
+                    }
+                    if !(d_tit == n_tit || d_tit.starts_with(&n_tit) || n_tit.starts_with(&d_tit)) {
+                        continue;
+                    }
+                    let d_pad = format!(" {d_tit} ");
+                    let e_pad = format!(" {n_tit} ");
+                    if ["live", "remix", "commentary", "demo", "instrumental"]
+                        .iter()
+                        .any(|k| d_pad.contains(&format!(" {k} ")) && !e_pad.contains(&format!(" {k} ")))
+                    {
+                        continue;
+                    }
+                    let mut sc = 50;
+                    if d_tit == n_tit { sc += 40; }
+                    if d_art == n_art { sc += 30; }
+                    if !n_alb.is_empty() && (d_alb == n_alb || d_alb.contains(&n_alb)) {
+                        sc += 45;
+                    }
+                    if best_dz.map(|b| sc > b.0).unwrap_or(true) {
+                        best_dz = Some((sc, dur_sec));
+                    }
+                }
+            }
+        }
+    }
+
+    match (best_itunes, best_dz) {
+        (Some((si, di)), Some((sd, dd))) => {
+            if si >= sd { Some(di) } else { Some(dd) }
+        }
+        (Some((_, di)), None) => Some(di),
+        (None, Some((_, dd))) => Some(dd),
+        (None, None) => None,
+    }
+}
+
+struct RawYtVideoCandidate {
+    video_id: String,
+    title: String,
+    raw_channel: String,
+    duration_sec: u32,
+}
+
+fn collect_raw_yt_video_candidates(
+    val: &serde_json::Value,
+    out: &mut Vec<RawYtVideoCandidate>,
+    seen: &mut HashSet<String>,
+) {
+    if out.len() >= 20 {
+        return;
+    }
+    match val {
+        serde_json::Value::Object(map) => {
+            if let Some(vr) = map.get("videoRenderer") {
+                let vid = vr
+                    .get("videoId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim();
+                if vid.len() == 11 && seen.insert(vid.to_string()) {
+                    let title = vr.get("title").map(yt_text_field).unwrap_or_default();
+                    let raw_channel = vr
+                        .get("ownerText")
+                        .or_else(|| vr.get("longBylineText"))
+                        .or_else(|| vr.get("shortBylineText"))
+                        .map(yt_text_field)
+                        .unwrap_or_default();
+                    let dur_str = vr.get("lengthText").map(yt_text_field).unwrap_or_default();
+                    let duration_sec = yt_parse_duration_str(&dur_str);
+                    if !title.is_empty() {
+                        out.push(RawYtVideoCandidate {
+                            video_id: vid.to_string(),
+                            title,
+                            raw_channel,
+                            duration_sec,
+                        });
+                    }
+                }
+            }
+            for v in map.values() {
+                collect_raw_yt_video_candidates(v, out, seen);
+                if out.len() >= 20 {
+                    break;
+                }
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for v in arr {
+                collect_raw_yt_video_candidates(v, out, seen);
+                if out.len() >= 20 {
+                    break;
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn search_raw_yt_candidates_zero_quota(query: &str) -> Vec<RawYtVideoCandidate> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let url = format!(
+        "https://www.youtube.com/results?search_query={}",
+        urlencoding::encode(trimmed)
+    );
+    let Ok(resp) = browser_agent()
+        .get(&url)
+        .set("Accept-Language", "en-US,en;q=0.9")
+        .call()
+    else {
+        return Vec::new();
+    };
+    let Ok(html) = resp.into_string() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(data) = extract_yt_initial_data(&html) {
+        collect_raw_yt_video_candidates(&data, &mut out, &mut seen);
+    }
+    out
+}
+
+fn is_junk_track_candidate(cand_title: &str, cand_channel: &str, expected_title: &str) -> bool {
+    if is_ai_generated_music(cand_title, cand_channel, "") {
+        return true;
+    }
+    let ct_pad = padded_norm_phrase(cand_title);
+    let cc_pad = padded_norm_phrase(cand_channel);
+    let et_pad = padded_norm_phrase(expected_title);
+
+    // Hard word-bounded disqualifiers (unless genuinely part of the official song title)
+    const DISQUALIFIERS: &[&str] = &[
+        "reaction", "reactions", "reacts", "reacting", "first time hearing", "first listen",
+        "review", "reviews", "album review", "track review", "song review",
+        "breakdown", "analysis", "explained", "commentary", "track by track",
+        "teaser", "trailer", "preview", "snippet", "sampler", "promo",
+        "patreon", "vocal coach", "charismatic voice", "lost in vegas",
+        "playthrough", "guitar playthrough", "drum playthrough", "bass playthrough", "vocal playthrough",
+        "guitar cover", "drum cover", "bass cover", "vocal cover", "piano cover", "violin cover", "cello cover",
+        "one take", "vocal one take", "studio diary", "making of", "behind the scenes", "documentary",
+        "interview", "podcast", "unboxing", "vinyl rip", "cassette rip",
+        "karaoke", "backing track", "guitar tab", "drum tab", "tabs", "tutorial", "lesson", "how to play",
+        "slowed", "reverb", "nightcore", "daycore", "8d audio", "sped up", "chopped and screwed",
+        "full album", "full ep", "album stream", "complete album", "discography",
+        "tier list", "ranking", "worst to best", "shorts",
+        "demo", "cover", "live", "live at", "live in", "live from", "concert", "festival",
+        "remix", "instrumental", "acoustic", "orchestral", "8 bit", "chiptune", "lullaby", "mashup",
+    ];
+
+    for kw in DISQUALIFIERS {
+        let in_cand = contains_norm_phrase(&ct_pad, kw) || contains_norm_phrase(&cc_pad, kw);
+        if in_cand && !contains_norm_phrase(&et_pad, kw) {
+            return true;
+        }
+    }
+    false
+}
+
+fn score_track_candidate(
+    cand_title: &str,
+    cand_raw_channel: &str,
+    cand_dur: u32,
+    clean_artist: &str,
+    clean_title: &str,
+    clean_album: &str,
+    expected_dur: u32,
+) -> Option<i32> {
+    if is_junk_track_candidate(cand_title, cand_raw_channel, clean_title) {
+        return None;
+    }
+
+    let ch_low = cand_raw_channel.trim().to_lowercase();
+    let is_topic = ch_low.ends_with("- topic")
+        || ch_low.ends_with(" topic")
+        || ch_low == "various artists - topic";
+
+    let mut score: i32 = 0;
+
+    // Strict third-party duration verification: when official catalog duration is known,
+    // require an actual parsed candidate duration within a tight tolerance window.
+    if expected_dur > 0 {
+        if cand_dur == 0 {
+            return None;
+        }
+        let diff = cand_dur.abs_diff(expected_dur);
+        // Tight window: ±18s for standard tracks, up to ±30s max for very long epics (10m+)
+        let hard_cap = (expected_dur / 12).clamp(18, 30);
+        if diff > hard_cap {
+            return None;
+        }
+        if diff <= 2 {
+            score += 140;
+        } else if diff <= 5 {
+            score += 115;
+        } else if diff <= 10 {
+            score += 80;
+        } else if diff <= 18 {
+            score += 40;
+        } else {
+            score += 10;
+        }
+    } else if cand_dur > 0 && cand_dur < 35 {
+        // Without expected duration, reject obvious micro-teasers/shorts (<35s)
+        return None;
+    }
+
+    let n_ct = norm_match_text(cand_title);
+    let n_cc = norm_match_text(cand_raw_channel);
+    let n_title = norm_match_text(clean_title);
+    let n_artist = norm_match_text(&clean_artist_name(clean_artist));
+    let n_album = norm_match_text(clean_album);
+
+    if is_topic {
+        score += 130;
+    } else if ch_low.ends_with("vevo") || ch_low.contains("official") || is_record_label_channel(cand_raw_channel) {
+        score += 45;
+    }
+
+    // Require strong title alignment
+    if !n_title.is_empty() {
+        let ct_pad = format!(" {n_ct} ");
+        let tit_pad = format!(" {n_title} ");
+        if n_ct == n_title {
+            score += 90;
+        } else if ct_pad.contains(&tit_pad) {
+            score += 60;
+        } else {
+            let sig_words: Vec<&str> = n_title.split_whitespace().filter(|w| w.len() >= 3).collect();
+            if !sig_words.is_empty() {
+                let hits = sig_words
+                    .iter()
+                    .filter(|w| ct_pad.contains(&format!(" {} ", *w)))
+                    .count();
+                if hits < sig_words.len() {
+                    return None;
+                }
+                score += 35;
+            }
+        }
+    }
+
+    // Require artist alignment (either channel matches artist/Topic/label, or title includes artist)
+    let artist_in_ch = !n_artist.is_empty() && n_cc.contains(&n_artist);
+    let artist_in_tit = !n_artist.is_empty() && n_ct.contains(&n_artist);
+    if artist_in_ch {
+        score += 65;
+    } else if artist_in_tit {
+        score += 45;
+    } else if is_record_label_channel(cand_raw_channel) {
+        score += 20;
+    } else if !n_artist.is_empty() {
+        // Neither channel nor title mentions the artist (and not a known label) -> reject
+        return None;
+    }
+
+    if !n_album.is_empty() && n_ct.contains(&n_album) {
+        score += 20;
+    }
+    if contains_norm_phrase(&padded_norm_phrase(cand_title), "official audio") {
+        score += 35;
+    } else if contains_norm_phrase(&padded_norm_phrase(cand_title), "official music video")
+        || contains_norm_phrase(&padded_norm_phrase(cand_title), "official video")
+    {
+        // Slight penalty vs pure studio audio since music videos often have long intros/outros
+        score -= 10;
+    }
+
+    Some(score)
+}
+
+pub fn resolve_video_id_for_track(
+    token: Option<&str>,
+    artist: &str,
+    title: &str,
+    album: &str,
+    expected_dur: u32,
+) -> Result<(String, String), String> {
+    let clean_artist = clean_artist_name(artist);
+    let clean_artist = if clean_artist.is_empty() { artist.trim() } else { clean_artist.as_str() };
+    let clean_title = title.trim();
+    let clean_album = album.trim();
+    if clean_title.is_empty() && clean_artist.is_empty() {
+        return Err("Track has no title or artist to search on YouTube.".to_string());
+    }
+
+    // Anchor to third-party official catalog duration (Apple Music / Deezer) if not already supplied
+    let verified_dur = if expected_dur > 0 {
+        expected_dur
+    } else {
+        lookup_official_catalog_duration(clean_artist, clean_title, clean_album).unwrap_or(0)
+    };
+
+    // Stage 1: Raw Zero-Quota YouTube search (preserves "- Topic" channel names & exact durations)
+    let mut zq_queries = vec![format!("\"{clean_artist}\" \"{clean_title}\" topic")];
+    if !clean_album.is_empty() && !clean_album.eq_ignore_ascii_case("YouTube Music") {
+        zq_queries.push(format!("{clean_artist} {clean_title} {clean_album} official audio"));
+    }
+    zq_queries.push(format!("{clean_artist} {clean_title} official audio"));
+    zq_queries.push(format!("{clean_artist} {clean_title}"));
+
+    let mut best_zq: Option<(i32, u32, String, String)> = None;
+    let mut seen = HashSet::new();
+
+    for q in &zq_queries {
+        for cand in search_raw_yt_candidates_zero_quota(q) {
+            if !seen.insert(cand.video_id.clone()) {
+                continue;
+            }
+            if let Some(sc) = score_track_candidate(
+                &cand.title,
+                &cand.raw_channel,
+                cand.duration_sec,
+                clean_artist,
+                clean_title,
+                clean_album,
+                verified_dur,
+            ) {
+                let thumb = upgrade_artwork_url("", &cand.video_id);
+                if best_zq.as_ref().map(|b| sc > b.0).unwrap_or(true) {
+                    best_zq = Some((sc, cand.duration_sec, cand.video_id, thumb));
+                }
+            }
+        }
+        // Early return if we already locked onto a Topic/Official master within ±5s
+        if let Some((sc, dur, ref vid, ref thumb)) = best_zq {
+            let tight_dur = verified_dur == 0 || (dur > 0 && dur.abs_diff(verified_dur) <= 5);
+            if tight_dur && sc >= 260 {
+                return Ok((vid.clone(), thumb.clone()));
+            }
+        }
+    }
+
+    if let Some((sc, _dur, ref vid, ref thumb)) = best_zq {
+        if sc >= 170 {
+            return Ok((vid.clone(), thumb.clone()));
+        }
+    }
+
+    // Stage 2: YouTube Data API v3 (maxResults=12 + contentDetails ISO-8601 duration verification)
+    if let Some(tok) = token.filter(|t| !t.trim().is_empty()) {
+        let mut api_queries = vec![
+            format!("{clean_artist} {clean_title} topic"),
+            format!("{clean_artist} {clean_title} official audio"),
+        ];
+        if !clean_album.is_empty() && !clean_album.eq_ignore_ascii_case("YouTube Music") {
+            api_queries.push(format!("{clean_artist} {clean_title} {clean_album}"));
+        }
+        api_queries.push(format!("{clean_artist} {clean_title}"));
+
+        let mut best_api: Option<(i32, String, String)> = None;
+        for q in &api_queries {
+            let search_url = format!(
+                "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&videoEmbeddable=true&maxResults=12&q={}",
+                urlencoding::encode(q.trim())
+            );
+            let Ok(resp) = http_agent()
+                .get(&search_url)
+                .set("Authorization", &format!("Bearer {tok}"))
+                .call()
+            else {
+                continue;
+            };
+            let Ok(data) = resp.into_json::<SearchListResponse>() else {
+                continue;
+            };
+            let items = data.items.unwrap_or_default();
+            let ids: Vec<String> = items
+                .iter()
+                .filter_map(|it| it.id.video_id.clone().filter(|s| s.len() == 11))
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+
+            let mut dur_map: HashMap<String, u32> = HashMap::new();
+            let det_url = format!(
+                "https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id={}",
+                ids.join(",")
+            );
+            if let Ok(dresp) = http_agent()
+                .get(&det_url)
+                .set("Authorization", &format!("Bearer {tok}"))
+                .call()
+            {
+                if let Ok(dval) = dresp.into_json::<serde_json::Value>() {
+                    if let Some(arr) = dval.get("items").and_then(|v| v.as_array()) {
+                        for v in arr {
+                            let id = v.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                            let iso = v
+                                .get("contentDetails")
+                                .and_then(|c| c.get("duration"))
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("");
+                            if !id.is_empty() {
+                                dur_map.insert(id.to_string(), parse_iso8601_duration_secs(iso));
+                            }
+                        }
+                    }
+                }
+            }
+
+            for it in items {
+                let Some(vid) = it.id.video_id.filter(|s| s.len() == 11) else {
+                    continue;
+                };
+                let cand_title = it.snippet.title.unwrap_or_default();
+                let cand_ch = it.snippet.channel_title.unwrap_or_default();
+                let cand_dur = dur_map.get(&vid).copied().unwrap_or(0);
+                if let Some(sc) = score_track_candidate(
+                    &cand_title,
+                    &cand_ch,
+                    cand_dur,
+                    clean_artist,
+                    clean_title,
+                    clean_album,
+                    verified_dur,
+                ) {
+                    let raw_thumb = it
+                        .snippet
+                        .thumbnails
+                        .map(|t| t.best_url())
+                        .unwrap_or_default();
+                    let thumb = upgrade_artwork_url(&raw_thumb, &vid);
+                    if best_api.as_ref().map(|b| sc > b.0).unwrap_or(true) {
+                        best_api = Some((sc, vid, thumb));
+                    }
+                }
+            }
+            if let Some((sc, ref vid, ref thumb)) = best_api {
+                if sc >= 200 {
+                    return Ok((vid.clone(), thumb.clone()));
+                }
+            }
+        }
+        if let Some((_sc, vid, thumb)) = best_api {
+            return Ok((vid, thumb));
+        }
+    }
+
+    if let Some((_sc, _dur, vid, thumb)) = best_zq {
+        return Ok((vid, thumb));
+    }
+
+    Err(format!(
+        "No official duration-verified release found on YouTube for '{clean_artist} — {clean_title}'."
+    ))
+}
 pub fn resolve_video_id_recursive(
     token: &str,
     artist: &str,

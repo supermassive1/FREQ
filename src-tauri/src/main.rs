@@ -2513,7 +2513,7 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
         if !valid_yt_id {
             guard.is_playing = false;
             guard.status = format!("Resolving YouTube ID for '{} — {}'...", t.artist, t.title);
-            Some((t.artist, t.title, guard.store.yt_auth.clone(), guard.is_signed_in()))
+            Some((t.artist, t.title, t.album, t.duration_sec, guard.store.yt_auth.clone(), guard.is_signed_in()))
         } else if guard.video_audio_active {
             // Single audio layer: YouTube Video Audio owns playback; keep native engine silent
             guard.is_playing = false;
@@ -2558,14 +2558,20 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
         spawn_vibe_radio_fill(app.clone(), state.clone(), ra, rt, rm);
     }
 
-    if let Some((artist, title, mut auth, signed_in)) = need_resolve {
+    if let Some((artist, title, album, expected_dur, mut auth, signed_in)) = need_resolve {
         if !signed_in {
             emit_toast(&app, "Connect your Google account to stream YouTube Music tracks.".to_string(), true);
             return;
         }
         thread::spawn(move || {
-            let res = ensure_valid_access_token(&mut auth)
-                .and_then(|token| resolve_video_id_recursive(&token, &artist, &title, 0));
+            let tok_opt = ensure_valid_access_token(&mut auth).ok();
+            let res = api::resolve_video_id_for_track(
+                tok_opt.as_deref(),
+                &artist,
+                &title,
+                &album,
+                expected_dur,
+            );
             match res {
                 Ok((video_id, thumb)) => {
                     if let Ok(mut guard) = state.lock() {
@@ -3883,9 +3889,18 @@ fn play_or_inject_track(
     let seed_title = track.title.trim().to_string();
 
     if track.video_id.trim().is_empty() {
-        let query = format!("{} {} official audio", track.artist, track.title);
         let label = format!("{} — {}", track.artist, track.title);
-        search_and_play(app, state, query, label)?;
+        {
+            let mut guard = state.lock().map_err(|e| e.to_string())?;
+            guard.tracks = vec![track];
+            guard.selected_playlist_id = None;
+            guard.radio_mode = true;
+            guard.radio_fetching = false;
+            guard.radio_seed_label = format!("Radio • {label}");
+            guard.radio_mood_context = raw_mood_ctx;
+            guard.status = format!("Verifying official audio for '{label}'...");
+        }
+        select_track_internal(app, state.inner().clone(), 0);
         return Ok(());
     }
 
@@ -6188,7 +6203,12 @@ fn main() {
                                 if duration > 1.0 && !guard.tracks.is_empty() {
                                     let idx = guard.current_idx % guard.tracks.len();
                                     let real_dur = duration.round() as u32;
-                                    guard.tracks[idx].duration_sec = real_dur;
+                                    let cur_dur = guard.tracks[idx].duration_sec;
+                                    let is_catalog_locked = guard.tracks[idx].id.starts_with("disco::");
+                                    // Never overwrite third-party verified album tracklist durations with mismatched video lengths
+                                    if cur_dur == 0 || (!is_catalog_locked && real_dur.abs_diff(cur_dur) <= 8) {
+                                        guard.tracks[idx].duration_sec = real_dur;
+                                    }
                                     let cur_key = guard.current_lyrics_key();
                                     if !cur_key.is_empty()
                                         && guard.lyrics_fetched_key == cur_key
