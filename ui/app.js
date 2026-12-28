@@ -3559,7 +3559,12 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.76";
+    const curVer = state.version || "0.4.89";
+    const appVerEl = document.getElementById("app-version");
+    if (appVerEl) appVerEl.textContent = "v" + curVer;
+    const launcherVerEl = document.getElementById("launcher-version");
+    if (launcherVerEl) launcherVerEl.textContent = "v" + curVer;
+    if (document.title && /^FREQ\s+v0\.4\.\d+/i.test(document.title)) document.title = "FREQ v" + curVer;
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -6081,7 +6086,7 @@
       if (!rel) return;
       let list = Array.isArray(tracks) ? tracks : [];
       const artistName = rel.artist_credit || cv.title || "";
-      const label = `${artistName} ·${rel.title}`;
+      const label = `${artistName} · ${rel.title}`;
       const cover = rel.artwork_verified ? (rel.cover_url || "") : "";
       if (!list.length && invoke) {
         try {
@@ -6104,7 +6109,7 @@
       if (isSpCol) {
         spPlayQueue(
           list.map((item, i) => ({
-            id: `disco::${rel.id \vert{}\vert{} rel.title}::${i}`,
+            id: `disco::${rel.id || rel.title}::${i}`,
             title: item.title,
             artist: item.artist || artistName,
             album: rel.title,
@@ -6119,7 +6124,7 @@
         return;
       }
       const ytTracks = list.map((item, i) => ({
-        id: `disco::${rel.id \vert{}\vert{} rel.title}::${i}`,
+        id: `disco::${rel.id || rel.title}::${i}`,
         video_id: "",
         title: item.title,
         artist: item.artist || artistName,
@@ -11898,7 +11903,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.76")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.89")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -12050,7 +12055,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.76",
+            version: state.version || "0.4.89",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -12083,7 +12088,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.76"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.89"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };

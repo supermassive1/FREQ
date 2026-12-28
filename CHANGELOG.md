@@ -1,3 +1,7 @@
+## [v0.4.89] — 2026-12-28
+### Startup Hotfix & Launcher Version Sync
+- **Startup & Launcher Fix:** Resolved a JavaScript template syntax error in ui/app.js that prevented the Launcher Hub and UI controls from initializing in v0.4.88.
+- **Unified Launcher & App Version Badges:** Synchronized the Platform Launcher Hub (#launcher-version), top-left app logo bar (#app-version), window title bar, and runtime version sync to v0.4.89.
 # FREQ Release Notes
 
 All notable feature updates, visual improvements, and bug fixes for **FREQ**.
