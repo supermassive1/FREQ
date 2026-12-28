@@ -7359,8 +7359,9 @@ fn discord_bot_summon(
         };
         s.discord_bot_in_voice = true;
         s.discord_bot_paused = false;
+        let out = (s.discord_bot_bridge_url.clone(), s.discord_bot_token.clone());
         let _ = guard.store.save();
-        (s.discord_bot_bridge_url.clone(), s.discord_bot_token.clone())
+        out
     };
     emit_snapshot(&app, state.inner());
 
@@ -7420,7 +7421,7 @@ fn discord_bot_play_selection(
         let s = &mut guard.store.social_state;
         s.discord_bot_queue = deduped.clone();
         s.discord_bot_paused = false;
-        let _ = guard.store.save();
+        let out = (
         (
             s.discord_bot_bridge_url.clone(),
             s.discord_bot_token.clone(),
@@ -7428,6 +7429,8 @@ fn discord_bot_play_selection(
             s.discord_active_channel_id.clone(),
             s.discord_active_channel_name.clone(),
         )
+        let _ = guard.store.save();
+        out
     };
     emit_snapshot(&app, state.inner());
 
@@ -7490,13 +7493,15 @@ fn discord_bot_control(
             }
             _ => return Err("Unknown Discord bot control action.".to_string()),
         }
-        let _ = guard.store.save();
+        let out = (
         (
             s.discord_bot_bridge_url.clone(),
             s.discord_bot_token.clone(),
             s.discord_active_guild_id.clone(),
             s.discord_active_channel_id.clone(),
         )
+        let _ = guard.store.save();
+        out
     };
     emit_snapshot(&app, state.inner());
 
