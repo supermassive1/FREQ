@@ -90,7 +90,7 @@ fn web_agent() -> ureq::Agent {
 fn primary_artist_names(raw_artist: &str) -> Vec<String> {
     let cleaned = decode_html_entities(raw_artist.trim());
     let mut out = Vec::new();
-    for part in cleaned.split(|c| c == ';' || c == ',') {
+    for part in cleaned.split([';', ',']) {
         let p = part
             .split(" feat.")
             .next()

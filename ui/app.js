@@ -5963,7 +5963,7 @@
     const allPlaylistArtists = extractPlaylistArtists(spSources, [])
       .filter((a) => !q || a.name.toLowerCase().includes(q));
 
-    const visiblePlaylistArtists = libraryShowAllPlaylistArtists ? allPlaylistArtists : allPlaylistArtists.slice(0, 5);
+    const visiblePlaylistArtists = libraryShowAllPlaylistArtists ? allPlaylistArtists : allPlaylistArtists.slice(0, 50);
     const artistByKey = new Map(allPlaylistArtists.map((a) => [a.key, a]));
 
     const likedArt = buildPlaylistArtwork(spLiked);
@@ -6010,10 +6010,10 @@
             </div>
             <div class="explore-header-actions">
               <span class="explore-count-meta">Showing ${visiblePlaylistArtists.length} of ${allPlaylistArtists.length}</span>
-              ${allPlaylistArtists.length > 5 ? `<button type="button" class="more-btn" id="btn-lib-toggle-pl-artists">${libraryShowAllPlaylistArtists ? "Show top 5" : `Show all (${allPlaylistArtists.length})`}</button>` : ""}
+              ${allPlaylistArtists.length > 50 ? `<button type="button" class="more-btn" id="btn-lib-toggle-pl-artists">${libraryShowAllPlaylistArtists ? "Show top 50" : `Show all (${allPlaylistArtists.length})`}</button>` : ""}
             </div>
           </div>
-          <div class="explore-spotlight-grid">
+          <div class="explore-spotlight-grid lib-artists-compact-grid">
             ${visiblePlaylistArtists.map((a) => renderLibraryPlaylistArtistCard(a, true)).join("")}
           </div>
         </section>
@@ -6093,7 +6093,7 @@
 
     const visiblePlaylistArtists = libraryShowAllPlaylistArtists
       ? filteredPlaylistArtists
-      : filteredPlaylistArtists.slice(0, 5);
+      : filteredPlaylistArtists.slice(0, 50);
     const visibleChannels = libraryShowAllArtists
       ? filteredChannels
       : filteredChannels.slice(0, 5);
@@ -6123,11 +6123,11 @@
                 ? `<span class="explore-count-meta">Scanning playlists… (${filteredPlaylistArtists.length} found)</span>`
                 : `<span class="explore-count-meta">Showing ${visiblePlaylistArtists.length} of ${filteredPlaylistArtists.length}</span>`
               }
-              ${filteredPlaylistArtists.length > 5 ? `<button type="button" class="more-btn" id="btn-lib-toggle-pl-artists">${libraryShowAllPlaylistArtists ? "Show top 5" : `Show all (${filteredPlaylistArtists.length})`}</button>` : ""}
+              ${filteredPlaylistArtists.length > 50 ? `<button type="button" class="more-btn" id="btn-lib-toggle-pl-artists">${libraryShowAllPlaylistArtists ? "Show top 50" : `Show all (${filteredPlaylistArtists.length})`}</button>` : ""}
             </div>
           </div>
           ${visiblePlaylistArtists.length
-            ? `<div class="explore-spotlight-grid">${visiblePlaylistArtists.map((a) => renderLibraryPlaylistArtistCard(a, false)).join("")}</div>`
+            ? `<div class="explore-spotlight-grid lib-artists-compact-grid">${visiblePlaylistArtists.map((a) => renderLibraryPlaylistArtistCard(a, false)).join("")}</div>`
             : `<div class="panel-box" style="padding:18px;color:var(--text-muted);font-size:13px">Scanning your YouTube playlists for artists…</div>`
           }
         </section>
@@ -7970,8 +7970,9 @@
       <div class="np-shell" data-np-platform="yt" data-np-vid="${esc(vid)}" data-np-mode="${esc(npMediaTab)}">
         <div class="shelf-header">
           <div>
-            <div class="shelf-kicker">CURRENTLY STREAMING</div>
+            <div class="shelf-kicker">NOW PLAYING</div>
             <h1 class="shelf-title">Now Playing</h1>
+            ${t ? `<div class="disco-sub" style="margin-top:2px">${esc([t.album, disp.artist || t.artist].filter(Boolean).join(" \u00B7 "))}</div>` : ""}
           </div>
         </div>
         <div class="np-grid">
@@ -8118,22 +8119,35 @@
 
           <div class="panel-box np-queue-card">
             <div class="np-queue-header">
-              <h3>Up Next</h3>
-              <span class="np-queue-count">${upNext.length} queued</span>
+              <div style="min-width:0">
+                <div class="disco-drawer-kicker" style="margin-bottom:2px">${t?.album ? "ALBUM TRACKLIST" : "PLAYBACK QUEUE"}</div>
+                <h3 style="margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t?.album || "Up Next")}</h3>
+              </div>
+              <span class="np-queue-count">${len} ${len === 1 ? "track" : "tracks"}</span>
             </div>
-            <div class="track-list np-queue-list">
-              ${upNext.length ? upNext.map(({ idx, t: item }) => {
-                const itemDisp = formatTrackDisplay(item);
-                return `
-                <div class="track-row" data-idx="${idx}">
-                  <div class="track-thumb">${artHtml(item.thumbnail_url, itemDisp.title, false)}</div>
-                  <div class="track-info">
-                    <div class="track-title">${esc(itemDisp.title)}</div>
-                    <div class="track-sub">${esc(itemDisp.artist)}</div>
-                  </div>
-                </div>
-              `;
-              }).join("") : `<p style="color:var(--text-muted);font-size:13px">Queue is empty.</p>`}
+            <div class="disco-track-list np-queue-list">
+              ${len ? (() => {
+                const winStart = len > 60 ? Math.max(0, state.current_idx - 10) : 0;
+                const winEnd = Math.min(len, winStart + 60);
+                const rows = [];
+                for (let idx = winStart; idx < winEnd; idx++) {
+                  const item = state.tracks[idx];
+                  const itemDisp = formatTrackDisplay(item);
+                  const isCur = idx === state.current_idx;
+                  const showArtist = itemDisp.artist && itemDisp.artist.toLowerCase() !== (disp.artist || "").toLowerCase();
+                  rows.push(`
+                    <div class="disco-track-row np-track-row ${isCur ? "is-playing" : ""}" data-idx="${idx}" role="button" tabindex="0">
+                      <span class="disco-track-num">${isCur ? "&#9654;" : (idx + 1)}</span>
+                      <div class="disco-track-main">
+                        <div class="disco-track-title">${esc(itemDisp.title)}</div>
+                        ${showArtist ? `<div class="disco-track-artist">${esc(itemDisp.artist)}</div>` : ""}
+                      </div>
+                      <span class="disco-track-dur">${item.duration_sec > 0 ? fmtTime(item.duration_sec) : ""}</span>
+                    </div>
+                  `);
+                }
+                return rows.join("");
+              })() : `<p style="color:var(--text-muted);font-size:13px">Queue is empty.</p>`}
             </div>
           </div>
         </div>
@@ -9681,23 +9695,38 @@
     const bindSettingsPanelEvents = (host) => {
       if (!host) return;
 
+      const applyThemeImmediate = (chosen) => {
+        if (!chosen) return;
+        document.body.dataset.theme = chosen;
+        if (state) state.theme_mode = chosen;
+        syncLauncherThemeClass();
+        syncLiveThemesLazy(chosen, state?.weather_region || "");
+        host.querySelectorAll("[data-set-theme]").forEach((btn) => {
+          const isCur = btn.dataset.setTheme === chosen;
+          btn.classList.toggle("active", isCur);
+          btn.classList.toggle("is-active", isCur);
+          btn.setAttribute("aria-pressed", isCur ? "true" : "false");
+        });
+        invoke("update_settings", { patch: { theme_mode: chosen } });
+      };
+
       host.querySelectorAll("[data-set-theme]").forEach((b) => {
         b.addEventListener("click", () => {
           const chosen = b.dataset.setTheme;
           if (!chosen) return;
           const liveObj = LIVE_THEMES.find((t) => t.id === chosen);
           if (liveObj) {
-            if (activeTheme === chosen) return;
+            if ((state?.theme_mode || activeTheme) === chosen) return;
             openLiveThemeConfirmModal(liveObj);
             return;
           }
           recordRetroThemeVisit(chosen, true);
-          invoke("update_settings", { patch: { theme_mode: chosen } });
+          applyThemeImmediate(chosen);
         });
       });
 
       $("btn-live-return-standard")?.addEventListener("click", () => {
-        invoke("update_settings", { patch: { theme_mode: "Ambient" } });
+        applyThemeImmediate("Ambient");
       });
 
       $("settings-apply-theme-launcher")?.addEventListener("change", (e) => {

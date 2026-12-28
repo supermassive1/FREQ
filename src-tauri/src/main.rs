@@ -118,7 +118,7 @@ pub struct ReleaseNotesPayload {
 }
 
 fn parse_semver_tuple(raw: &str) -> Option<(u32, u32, u32)> {
-    let cleaned = raw.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
+    let cleaned = raw.trim().trim_start_matches(['v', 'V']);
     let first_part = cleaned.split(|c: char| c.is_whitespace() || c == '–' || c == '-' || c == ']').next()?;
     let mut nums = first_part.split('.').filter_map(|p| p.parse::<u32>().ok());
     let major = nums.next()?;
@@ -150,7 +150,7 @@ fn parse_changelog_sections(md: &str) -> Vec<ReleaseNoteSection> {
                 .and_then(|rest| rest.split(']').next())
                 .unwrap_or("")
                 .trim()
-                .trim_start_matches(|c: char| c == 'v' || c == 'V')
+                .trim_start_matches(['v', 'V'])
                 .to_string();
             continue;
         }
@@ -175,8 +175,8 @@ fn cached_changelog_sections() -> &'static [ReleaseNoteSection] {
 
 fn build_release_notes_payload(last_seen: &str, current: &str) -> ReleaseNotesPayload {
     let all_sections = cached_changelog_sections();
-    let prev_trimmed = last_seen.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
-    let cur_trimmed = current.trim().trim_start_matches(|c: char| c == 'v' || c == 'V');
+    let prev_trimmed = last_seen.trim().trim_start_matches(['v', 'V']);
+    let cur_trimmed = current.trim().trim_start_matches(['v', 'V']);
     let should_prompt = prev_trimmed != cur_trimmed;
 
     let mut chosen: Vec<ReleaseNoteSection> = Vec::new();
@@ -4425,11 +4425,10 @@ fn dispatch_media_action_internal(app: AppHandle, state: SharedState, action: &s
                 seek_relative_internal(app, state, 10.0);
             }
         }
-        "seek_back" => {
-            if should_fire_media_action(&state, "seek_back", 120) {
+        "seek_back"
+            if should_fire_media_action(&state, "seek_back", 120) => {
                 seek_relative_internal(app, state, -10.0);
             }
-        }
         _ => {}
     }
 }
@@ -6948,11 +6947,10 @@ fn create_playlist_empty(
             }
         };
         let mut added_count = 0u32;
-        if add_cur && !track.video_id.trim().is_empty() {
-            if add_video_to_youtube_playlist(&token, &new_id, track.video_id.trim()).is_ok() {
+        if add_cur && !track.video_id.trim().is_empty()
+            && add_video_to_youtube_playlist(&token, &new_id, track.video_id.trim()).is_ok() {
                 added_count = 1;
             }
-        }
         let mut next_playlists = fetch_user_playlists(&token).unwrap_or_default();
         if !next_playlists.iter().any(|p| p.id == new_id) {
             next_playlists.insert(
@@ -8140,7 +8138,7 @@ fn ensure_local_discord_bot() -> Result<String, String> {
             .map_err(|e| format!("Could not launch local FREQ Bot ({}): {e}", python_exe.display()))?;
 
         *slot = Some(child);
-        return Ok("spawned".to_string());
+        Ok("spawned".to_string())
     }
 
     #[cfg(not(windows))]

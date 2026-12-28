@@ -1374,7 +1374,7 @@ impl YouTubePlayerBridge {
             let tx = self.event_tx.clone();
             thread::spawn(move || {
                 let reader = BufReader::new(stdout);
-                for line in reader.lines().flatten() {
+                for line in reader.lines().map_while(Result::ok) {
                     if let Ok(ev) = serde_json::from_str::<PlayerEvent>(line.trim()) {
                         let _ = tx.send(ev);
                     }

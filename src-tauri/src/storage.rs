@@ -7,8 +7,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ThemeMode {
     #[serde(alias = "StudioDark")]
+    #[default]
     Ambient,
     FreqStudio,
     WinterSnow,
@@ -22,75 +24,55 @@ pub enum ThemeMode {
     Napster,
 }
 
-impl Default for ThemeMode {
-    fn default() -> Self {
-        Self::Ambient
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum StageEffect {
+    #[default]
     Blur,
     Pulse,
     Minimal,
 }
 
-impl Default for StageEffect {
-    fn default() -> Self {
-        Self::Blur
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum UiSkin {
+    #[default]
     Glass,
     Minimal,
     HighContrast,
 }
 
-impl Default for UiSkin {
-    fn default() -> Self {
-        Self::Glass
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum LyricFont {
+    #[default]
     Sans,
     Mono,
 }
 
-impl Default for LyricFont {
-    fn default() -> Self {
-        Self::Sans
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum FpsCap {
     Auto,
     Fps30,
+    #[default]
     Fps60,
 }
 
-impl Default for FpsCap {
-    fn default() -> Self {
-        Self::Fps60
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Default)]
 pub enum ExperienceLevel {
     Beginner,
+    #[default]
     Average,
     Power,
 }
 
-impl Default for ExperienceLevel {
-    fn default() -> Self {
-        Self::Average
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackItem {
@@ -671,10 +653,8 @@ impl FreqProfileStore {
 
     pub fn normalize_artist_ref_name(raw: &str) -> String {
         let mut s = raw
-            .replace('\u{2019}', "'")
-            .replace('\u{2018}', "'")
-            .replace('\u{2013}', "-")
-            .replace('\u{2014}', "-")
+            .replace(['\u{2019}', '\u{2018}'], "'")
+            .replace(['\u{2013}', '\u{2014}'], "-")
             .trim()
             .to_string();
         for suffix in [
@@ -738,8 +718,8 @@ impl FreqProfileStore {
             if key.is_empty() {
                 continue;
             }
-            if !by_key.contains_key(&key) {
-                by_key.insert(key, clean);
+            if let std::collections::hash_map::Entry::Vacant(e) = by_key.entry(key) {
+                e.insert(clean);
                 changed = true;
             }
         }
@@ -912,7 +892,7 @@ impl FreqProfileStore {
 
     fn dpapi_encode_b64(bytes: &[u8]) -> String {
         const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
         let mut i = 0;
         while i < bytes.len() {
             let b0 = bytes[i];
@@ -1105,7 +1085,7 @@ impl FreqProfileStore {
                 }
                 return (String::from_utf8(plain).unwrap_or_default(), false);
             }
-            return (String::new(), false);
+            (String::new(), false)
         }
         #[cfg(not(target_os = "windows"))]
         {

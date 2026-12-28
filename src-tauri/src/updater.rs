@@ -409,7 +409,7 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
         has_sha256sums,
         status_note: if available {
             format!("FREQ v{latest_clean} is ready to download (SHA-256 verified).")
-        } else if parse_semver(&latest_clean) > parse_semver(&env!("CARGO_PKG_VERSION")) && !has_sha256sums {
+        } else if parse_semver(&latest_clean) > parse_semver(env!("CARGO_PKG_VERSION")) && !has_sha256sums {
             format!("FREQ v{latest_clean} is missing SHA256SUMS.txt — blocked for safety.")
         } else {
             format!("You are on the latest version (v{latest_clean}).")
@@ -673,7 +673,7 @@ where
             "Download ended early ({downloaded} of {total_bytes} bytes). Please try again."
         ));
     }
-    if have_header < 2 || first_two != [b'M', b'Z'] {
+    if have_header < 2 || first_two != *b"MZ" {
         let _ = fs::remove_file(&staged_exe);
         return Err(
             "Downloaded file is not a valid Windows executable (GitHub may have returned an error page)."

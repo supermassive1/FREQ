@@ -214,7 +214,7 @@ pub fn extract_artist_from_title(raw_title: &str) -> Option<String> {
     }
     let candidate = candidate.trim_matches(|c: char| c == '[' || c == ']' || c == '(' || c == ')' || c == ' ');
     let len = candidate.chars().count();
-    if len < 2 || len > 58 {
+    if !(2..=58).contains(&len) {
         return None;
     }
     let check_low = candidate.to_lowercase();
@@ -477,7 +477,7 @@ pub fn open_folder_in_file_manager(path: &std::path::Path) -> Result<(), String>
             .arg(path)
             .spawn()
             .map_err(|e| format!("Failed to open Explorer: {e}"))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -2039,11 +2039,10 @@ pub fn track_coherence_score(
     if is_junk_discovery_title(&track.title, allow_podcast) {
         return None;
     }
-    if !allow_podcast {
-        if track.duration_sec > 780 || (track.duration_sec > 0 && track.duration_sec < 45) {
+    if !allow_podcast
+        && (track.duration_sec > 780 || (track.duration_sec > 0 && track.duration_sec < 45)) {
             return None;
         }
-    }
     let clean_art = clean_artist_name(&track.artist);
     let mut detected = detect_track_genre_families(&clean_art, &track.title, "", &track.genre);
     if let Some(graph_genres) = known_artist_genres {
@@ -3195,14 +3194,13 @@ pub fn infer_genres_from_metadata(artist: &str, title: &str, album: &str) -> Vec
     ];
 
     for (keywords, genre_label) in rules {
-        if keywords.iter().any(|kw| hay.contains(kw)) {
-            if !out.iter().any(|x| x.eq_ignore_ascii_case(genre_label)) {
+        if keywords.iter().any(|kw| hay.contains(kw))
+            && !out.iter().any(|x| x.eq_ignore_ascii_case(genre_label)) {
                 out.push((*genre_label).to_string());
                 if out.len() >= 3 {
                     break;
                 }
             }
-        }
     }
     out
 }
@@ -3900,7 +3898,7 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
 
     let mut related_artists: Vec<String> = Vec::new();
     let mut seen_rel: HashSet<String> = HashSet::new();
-    for p in verified_peers.into_iter().chain(unverified_peers.into_iter()) {
+    for p in verified_peers.into_iter().chain(unverified_peers) {
         let pk = clean_artist_name(&p).to_lowercase();
         if pk.is_empty() || pk == seed_low || !seen_rel.insert(pk) {
             continue;
@@ -4201,11 +4199,10 @@ fn fetch_artist_info_core(
                     if let Some(t) = item.get("title").and_then(|v| v.as_str()) {
                         let t_low = t.to_lowercase();
                         let n_low = display_name.to_lowercase();
-                        if t_low == n_low || t_low.starts_with(&format!("{n_low} (")) {
-                            if !candidate_titles.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                        if (t_low == n_low || t_low.starts_with(&format!("{n_low} (")))
+                            && !candidate_titles.iter().any(|x| x.eq_ignore_ascii_case(t)) {
                                 candidate_titles.insert(0, t.to_string());
                             }
-                        }
                     }
                 }
             }
@@ -4536,7 +4533,7 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     }
     msg.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([
@@ -4597,7 +4594,7 @@ fn sha256_bytes(data: &[u8]) -> [u8; 32] {
 
 fn base64url_no_pad(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity((bytes.len() * 4 + 2) / 3);
+    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
     let mut i = 0;
     while i < bytes.len() {
         let b0 = bytes[i];
@@ -4995,7 +4992,7 @@ pub fn fetch_discord_guild_voice_channels(
             },
         })
         .collect();
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     Ok(out)
 }
 
@@ -5625,13 +5622,8 @@ fn is_allowed_verified_cover_url(url: &str) -> bool {
     }
     // Reject Deezer empty-hash / blank default placeholder covers
     let low = u.to_lowercase();
-    if low.contains("/images/cover//")
-        || low.contains("d41d8cd98f00b204e9800998ecf8427e")
-        || low.ends_with("/cover/")
-    {
-        return false;
-    }
-    true
+    !(low.contains("/images/cover//")
+        || low.contains("d41d8cd98f00b204e9800998ecf8427e") || low.ends_with("/cover/"))
 }
 
 fn upgrade_itunes_cover(raw: &str) -> String {

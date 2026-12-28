@@ -10446,3 +10446,38 @@ body[data-theme="AppleMusic"] .disco-skeleton-line {
     height: 160px;
   }
 }
+/* Now Playing discography-style tracklist active state */
+.np-track-row.is-playing {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+.np-track-row.is-playing .disco-track-num,
+.np-track-row.is-playing .disco-track-title {
+  color: var(--accent, #38bdf8);
+  font-weight: 700;
+}
+/* Compact Library Your Artists grid (fits 7-8+ cards per row) */
+.explore-spotlight-grid.lib-artists-compact-grid {
+  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+  gap: 10px;
+}
+.lib-artists-compact-grid .explore-spot-card {
+  padding: 10px 8px 9px;
+  border-radius: 10px;
+}
+.lib-artists-compact-grid .explore-spot-art.is-circle {
+  width: 66px;
+  height: 66px;
+}
+.lib-artists-compact-grid .explore-spot-title {
+  font-size: 12.5px;
+  margin-top: 7px;
+}
+.lib-artists-compact-grid .explore-spot-source,
+.lib-artists-compact-grid .explore-spot-context {
+  font-size: 10.5px;
+}
+.lib-artists-compact-grid .inline-more-info-link {
+  font-size: 10.5px;
+  margin-top: 3px;
+}
