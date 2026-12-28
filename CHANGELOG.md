@@ -4,6 +4,17 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.76] — 2026-12-28
+### Artist Page Discography with Verified Artwork & Cleaner Artist Header
+* **On-Demand Artist Discography (`api.rs`, `main.rs`, `app.js`, `styles.css`):**
+  * Added an ephemeral **Discography** section directly beneath your saved playlist tracks on every artist page, aggregated from **MusicBrainz**, **Deezer**, **Apple Music**, and **Wikipedia** (fallback) and organized into **Albums**, **Singles & EPs**, and **Collaborations** with filter tabs.
+  * Discography data loads only when an artist page is opened and is released from memory immediately when you navigate away—zero persistent disk or local storage bloat.
+  * Clicking any release opens an inline tracklist drawer highlighting songs already in your library, with one-click track playback or **Play Release** without disrupting your current playback until you press Play.
+* **Verified Release-Matched Album Artwork (`api.rs`, `app.js`, `styles.css`):**
+  * Strict artist and normalized title matching across sources, allowlisted HTTPS artwork hosts, live image verification for Cover Art Archive lookups, blank-placeholder rejection, and a clean vinyl monogram fallback whenever verified artwork is unavailable.
+* **Cleaner Artist Page Header (`app.js`):**
+  * Removed redundant **"PLAYLIST ARTIST"** labels on artist pages so opening an artist from Library highlights their name cleanly.
+
 ## [v0.4.75] — 2026-12-28
 ### Single-Layer Audio Lock, Full-Frame Album Art, Tabbed Settings, Island Life Upgrades & Guide Contrast Overhaul
 * **Strict Single-Layer Audio Routing & Default Official Track Playback (`app.js`, `styles.css`):**

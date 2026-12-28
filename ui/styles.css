@@ -9767,6 +9767,631 @@ body[data-theme="AppleMusic"] .btn-secondary.btn-danger-subtle:hover {
   background: rgba(225, 29, 72, 0.1);
 }
 
+/* ===== ARTIST PAGE: SAVED TRACKS SUBHEADER & DISCOGRAPHY ===== */
+.artist-saved-tracks-head {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding: 2px 12px 10px;
+}
+
+.disco-section {
+  margin-top: 20px;
+  padding: 20px 22px 24px;
+}
+
+.disco-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 18px;
+  margin-bottom: 20px;
+}
+
+.disco-heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.disco-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.disco-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.disco-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.disco-tab span {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+
+.disco-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.disco-tab.active {
+  color: #ffffff;
+  background: var(--accent, #0ea5e9);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+}
+
+.disco-tab.active span {
+  opacity: 0.92;
+}
+
+.disco-group {
+  margin-top: 22px;
+}
+
+.disco-group:first-of-type {
+  margin-top: 4px;
+}
+
+.disco-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.disco-group-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.disco-group-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.disco-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  gap: 14px;
+}
+
+.disco-card {
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+  min-width: 0;
+  outline: none;
+}
+
+.disco-card:hover,
+.disco-card:focus-visible {
+  transform: translateY(-2px);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.24);
+}
+
+.disco-card.is-expanded {
+  border-color: var(--accent, #38bdf8);
+  background: rgba(56, 189, 248, 0.11);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35), 0 10px 24px rgba(0, 0, 0, 0.24);
+}
+
+.disco-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 9px;
+  overflow: hidden;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.08) 0%, rgba(0, 0, 0, 0.34) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 10px;
+}
+
+.disco-art-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.22s ease;
+}
+
+.disco-card:hover .disco-art-img {
+  transform: scale(1.03);
+}
+
+.disco-art-fallback {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.12), rgba(15, 23, 42, 0.85));
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  user-select: none;
+}
+
+.disco-vinyl-ring {
+  position: absolute;
+  inset: 14%;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 10px rgba(255, 255, 255, 0.03), inset 0 0 0 22px rgba(255, 255, 255, 0.04);
+  pointer-events: none;
+}
+
+.disco-art-fallback span {
+  position: relative;
+  z-index: 1;
+}
+
+.disco-art-play {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent, #0ea5e9);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(5px) scale(0.94);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  transition: opacity 0.16s ease, transform 0.16s ease, filter 0.14s ease;
+}
+
+.disco-card:hover .disco-art-play,
+.disco-card:focus-within .disco-art-play,
+.disco-card.is-expanded .disco-art-play {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.disco-art-play:hover {
+  filter: brightness(1.1);
+  transform: scale(1.06);
+}
+
+.disco-card-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.disco-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.28;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.disco-card-credit {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent, #38bdf8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.disco-card-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Inline expanded release tracklist drawer */
+.disco-drawer {
+  margin-top: 14px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background: rgba(10, 14, 24, 0.56);
+  border: 1px solid rgba(125, 211, 252, 0.24);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+}
+
+.disco-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.disco-drawer-art {
+  width: 68px;
+  height: 68px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.disco-drawer-art .disco-art-fallback {
+  font-size: 22px;
+}
+
+.disco-drawer-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.disco-drawer-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent, #38bdf8);
+}
+
+.disco-drawer-title {
+  margin: 3px 0 3px;
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.disco-drawer-sub {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.disco-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.disco-drawer-play-btn,
+.disco-drawer-close-btn {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 12.5px;
+}
+
+.disco-drawer-body {
+  padding-top: 10px;
+}
+
+.disco-drawer-status {
+  padding: 14px 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.disco-drawer-status.is-error {
+  color: #fda4af;
+}
+
+.disco-track-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.disco-track-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.disco-track-row:hover,
+.disco-track-row:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
+}
+
+.disco-track-num {
+  width: 22px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.disco-track-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.disco-track-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.disco-in-lib-tag {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  color: #bae6fd;
+}
+
+.disco-track-artist {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.disco-track-dur {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.disco-empty {
+  padding: 18px 14px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(255, 255, 255, 0.12);
+  font-size: 13px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* Loading skeletons */
+.disco-skeleton-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  gap: 14px;
+}
+
+.disco-skeleton-card {
+  padding: 10px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.disco-skeleton-art {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 9px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.05) 25%, rgba(255, 255, 255, 0.11) 50%, rgba(255, 255, 255, 0.05) 75%);
+  background-size: 200% 100%;
+  animation: discoShimmer 1.35s ease-in-out infinite;
+  margin-bottom: 10px;
+}
+
+.disco-skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  margin-bottom: 7px;
+  width: 82%;
+}
+
+.disco-skeleton-line.short {
+  width: 52%;
+  height: 10px;
+  margin-bottom: 0;
+}
+
+@keyframes discoShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Theme-specific contrast & surface polish */
+body[data-theme="IslandLife"] .disco-section {
+  background: linear-gradient(180deg, rgba(11, 33, 56, 0.78) 0%, rgba(8, 24, 42, 0.72) 100%);
+  border-color: rgba(186, 230, 253, 0.22);
+}
+body[data-theme="IslandLife"] .disco-tabs {
+  background: rgba(8, 25, 44, 0.62);
+  border-color: rgba(186, 230, 253, 0.18);
+}
+body[data-theme="IslandLife"] .disco-tab {
+  color: rgba(224, 242, 254, 0.8);
+}
+body[data-theme="IslandLife"] .disco-card {
+  background: rgba(13, 38, 64, 0.64);
+  border-color: rgba(186, 230, 253, 0.16);
+}
+body[data-theme="IslandLife"] .disco-card:hover {
+  background: rgba(20, 52, 84, 0.82);
+  border-color: rgba(125, 211, 252, 0.42);
+}
+body[data-theme="IslandLife"] .disco-drawer {
+  background: rgba(7, 22, 39, 0.86);
+  border-color: rgba(125, 211, 252, 0.34);
+}
+body[data-theme="IslandLife"] .artist-saved-tracks-head {
+  color: rgba(186, 230, 253, 0.82);
+}
+
+body[data-theme="WinterSnow"] .disco-section {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(226, 232, 240, 0.18);
+}
+body[data-theme="WinterSnow"] .disco-card {
+  background: rgba(15, 23, 42, 0.56);
+  border-color: rgba(226, 232, 240, 0.14);
+}
+body[data-theme="WinterSnow"] .disco-drawer {
+  background: rgba(10, 17, 32, 0.84);
+}
+
+body[data-theme="Light"] .disco-tabs,
+body[data-theme="AppleMusic"] .disco-tabs {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+body[data-theme="Light"] .disco-tab:hover,
+body[data-theme="AppleMusic"] .disco-tab:hover {
+  background: rgba(15, 23, 42, 0.07);
+}
+body[data-theme="Light"] .disco-group-count,
+body[data-theme="AppleMusic"] .disco-group-count {
+  background: rgba(15, 23, 42, 0.07);
+}
+body[data-theme="Light"] .disco-card,
+body[data-theme="AppleMusic"] .disco-card {
+  background: rgba(255, 255, 255, 0.86);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+body[data-theme="Light"] .disco-card:hover,
+body[data-theme="AppleMusic"] .disco-card:hover {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.2);
+  box-shadow: 0 10px 22px rgba(15, 23, 42, 0.09);
+}
+body[data-theme="Light"] .disco-card.is-expanded,
+body[data-theme="AppleMusic"] .disco-card.is-expanded {
+  background: rgba(14, 165, 233, 0.08);
+  border-color: var(--accent, #0284c7);
+}
+body[data-theme="Light"] .disco-art-fallback,
+body[data-theme="AppleMusic"] .disco-art-fallback {
+  background: radial-gradient(circle at 30% 25%, #e2e8f0, #cbd5e1);
+  color: #334155;
+}
+body[data-theme="Light"] .disco-vinyl-ring,
+body[data-theme="AppleMusic"] .disco-vinyl-ring {
+  border-color: rgba(15, 23, 42, 0.14);
+}
+body[data-theme="Light"] .disco-drawer,
+body[data-theme="AppleMusic"] .disco-drawer {
+  background: rgba(248, 250, 252, 0.96);
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+}
+body[data-theme="Light"] .disco-drawer-head,
+body[data-theme="AppleMusic"] .disco-drawer-head {
+  border-bottom-color: rgba(15, 23, 42, 0.1);
+}
+body[data-theme="Light"] .disco-track-row:hover,
+body[data-theme="AppleMusic"] .disco-track-row:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+body[data-theme="Light"] .disco-in-lib-tag,
+body[data-theme="AppleMusic"] .disco-in-lib-tag {
+  background: rgba(2, 132, 199, 0.12);
+  border-color: rgba(2, 132, 199, 0.3);
+  color: #0369a1;
+}
+body[data-theme="Light"] .disco-empty,
+body[data-theme="AppleMusic"] .disco-empty {
+  background: rgba(15, 23, 42, 0.03);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+body[data-theme="Light"] .disco-skeleton-card,
+body[data-theme="AppleMusic"] .disco-skeleton-card {
+  background: rgba(15, 23, 42, 0.04);
+  border-color: rgba(15, 23, 42, 0.08);
+}
+body[data-theme="Light"] .disco-skeleton-art,
+body[data-theme="AppleMusic"] .disco-skeleton-art {
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.06) 25%, rgba(15, 23, 42, 0.12) 50%, rgba(15, 23, 42, 0.06) 75%);
+  background-size: 200% 100%;
+}
+body[data-theme="Light"] .disco-skeleton-line,
+body[data-theme="AppleMusic"] .disco-skeleton-line {
+  background: rgba(15, 23, 42, 0.09);
+}
+
+@media (max-width: 720px) {
+  .disco-grid,
+  .disco-skeleton-grid {
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+    gap: 10px;
+  }
+  .disco-drawer-head {
+    flex-wrap: wrap;
+  }
+  .disco-drawer-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+
 
 
 

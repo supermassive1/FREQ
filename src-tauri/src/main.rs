@@ -32,6 +32,7 @@ use api::{
     run_instagram_oauth_flow, DISCORD_LOOPBACK_REDIRECT_URI, INSTAGRAM_LOOPBACK_REDIRECT_URI,
     search_music_ranked_zero_quota, split_artist_collaborators, upgrade_artwork_url, FreshRelease,
     LocalWeather, SubscribedArtist, YouTubePlaylistSummary,
+    ArtistDiscography, DiscographyTrack, fetch_artist_discography, fetch_release_tracks,
 };
 use lyrics::fetch_lrclib_lyrics;
 use platform::Platform;
@@ -6486,6 +6487,8 @@ fn main() {
             record_achievement_unlock,
             record_ui_milestone,
             get_artist_info,
+            get_artist_discography,
+            get_release_tracks,
             browse_playlist_tracks,
             browse_channel_tracks,
             open_youtube_channel,
@@ -6593,6 +6596,37 @@ async fn get_artist_info(
     })
         .await
         .map_err(|e| format!("Artist info lookup failed: {e}"))
+}
+
+#[tauri::command]
+async fn get_artist_discography(artist_name: String) -> Result<ArtistDiscography, String> {
+    let clean = artist_name.trim().to_string();
+    if clean.is_empty() {
+        return Err("No artist specified.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || fetch_artist_discography(&clean))
+        .await
+        .map_err(|e| format!("Discography lookup failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_release_tracks(
+    artist_name: String,
+    release_title: String,
+    itunes_collection_id: Option<u64>,
+    deezer_album_id: Option<u64>,
+    mb_release_group_id: Option<String>,
+) -> Result<Vec<DiscographyTrack>, String> {
+    let artist = artist_name.trim().to_string();
+    let title = release_title.trim().to_string();
+    let it_id = itunes_collection_id.unwrap_or(0);
+    let dz_id = deezer_album_id.unwrap_or(0);
+    let mb_id = mb_release_group_id.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        fetch_release_tracks(&artist, &title, it_id, dz_id, &mb_id)
+    })
+    .await
+    .map_err(|e| format!("Tracklist lookup failed: {e}"))?
 }
 
 #[tauri::command]

@@ -5409,3 +5409,1297 @@ pub fn run_instagram_oauth_flow(
         avatar_url: profile.profile_picture_url,
     })
 }
+
+// =====================================================================
+// ON-DEMAND EPHEMERAL ARTIST DISCOGRAPHY (MusicBrainz + Deezer + iTunes + Wikipedia)
+// Verified, release-matched album artwork only — never persisted to disk
+// =====================================================================
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DiscographyRelease {
+    pub id: String,
+    pub title: String,
+    pub artist_credit: String,
+    pub release_type: String,
+    pub category: String,
+    pub release_year: String,
+    pub release_date: String,
+    pub track_count: u32,
+    pub cover_url: String,
+    pub artwork_verified: bool,
+    pub source: String,
+    pub mb_release_group_id: String,
+    pub deezer_album_id: u64,
+    pub itunes_collection_id: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtistDiscography {
+    pub artist_name: String,
+    pub albums: Vec<DiscographyRelease>,
+    pub singles: Vec<DiscographyRelease>,
+    pub collaborations: Vec<DiscographyRelease>,
+    pub sources_used: Vec<String>,
+    pub wikipedia_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DiscographyTrack {
+    pub track_number: u32,
+    pub title: String,
+    pub artist: String,
+    pub duration_sec: u64,
+}
+
+fn normalize_disco_artist(raw: &str) -> String {
+    let cleaned = clean_artist_name(raw).to_lowercase();
+    let replaced = cleaned.replace('&', " and ").replace('’', "'");
+    let mut out = String::with_capacity(replaced.len());
+    let mut prev_space = true;
+    for ch in replaced.chars() {
+        if ch.is_alphanumeric() {
+            out.push(ch);
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    let trimmed = out.trim();
+    trimmed.strip_prefix("the ").unwrap_or(trimmed).trim().to_string()
+}
+
+fn artist_matches_strict(candidate: &str, target_norm: &str) -> bool {
+    if target_norm.is_empty() {
+        return false;
+    }
+    let cand_norm = normalize_disco_artist(candidate);
+    if cand_norm.is_empty() || cand_norm == "various artists" || cand_norm == "various" {
+        return false;
+    }
+    cand_norm == target_norm
+}
+
+fn artist_is_collaborator_credit(credit: &str, target_norm: &str) -> bool {
+    if target_norm.is_empty() {
+        return false;
+    }
+    let low = credit.to_lowercase();
+    if low.contains("various artists") || low.contains("karaoke") || low.contains("tribute") {
+        return false;
+    }
+    let parts = split_artist_collaborators(credit);
+    if parts.len() < 2 {
+        return false;
+    }
+    parts.iter().any(|p| normalize_disco_artist(p) == target_norm)
+}
+
+fn title_indicates_collab(title: &str) -> bool {
+    let low = format!(" {} ", title.to_lowercase());
+    low.contains(" feat.")
+        || low.contains(" feat ")
+        || low.contains("(feat.")
+        || low.contains("(feat ")
+        || low.contains("[feat.")
+        || low.contains(" ft.")
+        || low.contains(" ft ")
+        || low.contains("(ft.")
+        || low.contains(" featuring ")
+        || low.contains(" split")
+        || low.contains(" with ")
+}
+
+fn normalize_release_title_key(raw: &str) -> String {
+    let mut s = decode_html_entities(raw).trim().to_string();
+    // Strip common trailing edition / format labels for clean cross-source deduplication
+    for suffix in [
+        " - Single",
+        " - single",
+        " - EP",
+        " - ep",
+        " (Single)",
+        " (EP)",
+        " [Single]",
+        " [EP]",
+    ] {
+        if let Some(stripped) = s.strip_suffix(suffix) {
+            s = stripped.trim().to_string();
+        }
+    }
+    // Strip trailing parenthetical/bracketed edition qualifiers like (Deluxe Edition), (Remastered), (Explicit)
+    loop {
+        let trimmed = s.trim();
+        let maybe_inner = if trimmed.ends_with(')') {
+            trimmed.rfind('(').map(|idx| (idx, &trimmed[idx + 1..trimmed.len() - 1]))
+        } else if trimmed.ends_with(']') {
+            trimmed.rfind('[').map(|idx| (idx, &trimmed[idx + 1..trimmed.len() - 1]))
+        } else {
+            None
+        };
+        if let Some((idx, inner)) = maybe_inner {
+            let il = inner.to_lowercase();
+            let is_edition = il.contains("deluxe")
+                || il.contains("remaster")
+                || il.contains("explicit")
+                || il.contains("clean")
+                || il.contains("bonus")
+                || il.contains("edition")
+                || il.contains("anniversary")
+                || il.contains("expanded")
+                || il.contains("reissue")
+                || il.contains("version")
+                || il.contains("single")
+                || il.contains("ep");
+            if is_edition && idx > 0 {
+                s = trimmed[..idx].trim().to_string();
+                continue;
+            }
+        }
+        break;
+    }
+
+    let low = s.to_lowercase().replace('&', " and ").replace('’', "'");
+    let mut out = String::with_capacity(low.len());
+    let mut prev_space = true;
+    for ch in low.chars() {
+        if ch.is_alphanumeric() {
+            out.push(ch);
+            prev_space = false;
+        } else if !prev_space {
+            out.push(' ');
+            prev_space = true;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn is_garbage_release_title(title: &str) -> bool {
+    let low = title.to_lowercase();
+    low.is_empty()
+        || low.contains("karaoke")
+        || low.contains("made famous by")
+        || low.contains("tribute to")
+        || low.contains("in the style of")
+        || low.contains("ringtone")
+}
+
+fn clean_release_display_title(raw: &str) -> String {
+    let mut s = decode_html_entities(raw).trim().to_string();
+    for suffix in [" - Single", " - EP"] {
+        if let Some(stripped) = s.strip_suffix(suffix) {
+            if !stripped.trim().is_empty() {
+                s = stripped.trim().to_string();
+            }
+        }
+    }
+    s
+}
+
+fn extract_year_str(date_str: &str) -> String {
+    let trimmed = date_str.trim();
+    if trimmed.len() >= 4 && trimmed.chars().take(4).all(|c| c.is_ascii_digit()) {
+        trimmed[..4].to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn is_allowed_verified_cover_url(url: &str) -> bool {
+    let u = url.trim();
+    if !u.starts_with("https://") {
+        return false;
+    }
+    let after = &u["https://".len()..];
+    let host = after.split('/').next().unwrap_or("").to_lowercase();
+    let host_ok = host.ends_with(".mzstatic.com")
+        || host == "mzstatic.com"
+        || host.ends_with(".dzcdn.net")
+        || host == "dzcdn.net"
+        || host == "api.deezer.com"
+        || host == "coverartarchive.org"
+        || host.ends_with(".archive.org")
+        || host == "upload.wikimedia.org";
+    if !host_ok {
+        return false;
+    }
+    // Reject Deezer empty-hash / blank default placeholder covers
+    let low = u.to_lowercase();
+    if low.contains("/images/cover//")
+        || low.contains("d41d8cd98f00b204e9800998ecf8427e")
+        || low.ends_with("/cover/")
+    {
+        return false;
+    }
+    true
+}
+
+fn upgrade_itunes_cover(raw: &str) -> String {
+    let u = raw.trim().replace("http://", "https://");
+    let upgraded = u
+        .replace("100x100bb.jpg", "600x600bb.jpg")
+        .replace("100x100bb.png", "600x600bb.png")
+        .replace("60x60bb.jpg", "600x600bb.jpg")
+        .replace("30x30bb.jpg", "600x600bb.jpg");
+    if is_allowed_verified_cover_url(&upgraded) {
+        upgraded
+    } else {
+        String::new()
+    }
+}
+
+fn verify_image_url_live(agent: &ureq::Agent, url: &str) -> bool {
+    if !is_allowed_verified_cover_url(url) {
+        return false;
+    }
+    if let Ok(resp) = agent.head(url).call() {
+        let status = resp.status();
+        let ct = resp.header("content-type").unwrap_or("").to_lowercase();
+        if status == 200 && (ct.starts_with("image/") || ct.is_empty()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_valid_mbid(raw: &str) -> bool {
+    let s = raw.trim();
+    s.len() == 36
+        && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        && s.chars().filter(|&c| c == '-').count() == 4
+}
+
+fn fetch_deezer_discography(
+    agent: &ureq::Agent,
+    clean_artist: &str,
+    target_norm: &str,
+) -> Vec<DiscographyRelease> {
+    let search_url = format!(
+        "https://api.deezer.com/search/artist?q={}&limit=6",
+        urlencoding::encode(clean_artist)
+    );
+    let mut deezer_id: Option<u64> = None;
+    if let Ok(resp) = agent.get(&search_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    if artist_matches_strict(name, target_norm) {
+                        deezer_id = item.get("id").and_then(|v| v.as_u64());
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    let Some(artist_id) = deezer_id else {
+        return Vec::new();
+    };
+
+    let mut out: Vec<DiscographyRelease> = Vec::new();
+    let albums_url = format!("https://api.deezer.com/artist/{artist_id}/albums?limit=80");
+    if let Ok(resp) = agent.get(&albums_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let raw_title = item.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if is_garbage_release_title(raw_title) {
+                        continue;
+                    }
+                    let rec_type = item
+                        .get("record_type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("album")
+                        .to_lowercase();
+                    // Skip generic compilations unless title clearly marks a split/collab
+                    if rec_type == "compile" && !title_indicates_collab(raw_title) {
+                        continue;
+                    }
+                    let album_id = item.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let raw_cover = item
+                        .get("cover_big")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| item.get("cover_medium").and_then(|v| v.as_str()))
+                        .unwrap_or("")
+                        .replace("http://", "https://");
+                    let cover_url = if is_allowed_verified_cover_url(&raw_cover) {
+                        raw_cover
+                    } else {
+                        String::new()
+                    };
+                    let release_date = item
+                        .get("release_date")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let release_year = extract_year_str(&release_date);
+                    let is_collab = title_indicates_collab(raw_title);
+                    let (category, release_type) = if is_collab {
+                        ("collaboration".to_string(), "Collaboration".to_string())
+                    } else if rec_type == "single" {
+                        ("single".to_string(), "Single".to_string())
+                    } else if rec_type == "ep" {
+                        ("single".to_string(), "EP".to_string())
+                    } else {
+                        ("album".to_string(), "Album".to_string())
+                    };
+                    let title = clean_release_display_title(raw_title);
+                    let key = normalize_release_title_key(&title);
+                    if key.is_empty() {
+                        continue;
+                    }
+                    out.push(DiscographyRelease {
+                        id: format!("dz:{album_id}"),
+                        title,
+                        artist_credit: clean_artist.to_string(),
+                        release_type,
+                        category,
+                        release_year,
+                        release_date,
+                        track_count: 0,
+                        artwork_verified: !cover_url.is_empty(),
+                        cover_url,
+                        source: "Deezer".to_string(),
+                        mb_release_group_id: String::new(),
+                        deezer_album_id: album_id,
+                        itunes_collection_id: 0,
+                    });
+                }
+            }
+        }
+    }
+
+    // Also inspect Deezer top tracks for featured / collaborative releases
+    let top_url = format!("https://api.deezer.com/artist/{artist_id}/top?limit=25");
+    if let Ok(resp) = agent.get(&top_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                for tr in arr {
+                    let tr_title = tr.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if is_garbage_release_title(tr_title) {
+                        continue;
+                    }
+                    let contributors: Vec<String> = tr
+                        .get("contributors")
+                        .and_then(|v| v.as_array())
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|c| c.get("name").and_then(|n| n.as_str()))
+                                .map(clean_artist_name)
+                                .filter(|n| !n.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let is_collab = contributors.len() >= 2 || title_indicates_collab(tr_title);
+                    if !is_collab {
+                        continue;
+                    }
+                    let credit = if contributors.len() >= 2 {
+                        contributors.join(" & ")
+                    } else {
+                        clean_artist.to_string()
+                    };
+                    let album_id = tr.pointer("/album/id").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let raw_cover = tr
+                        .pointer("/album/cover_big")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| tr.pointer("/album/cover_medium").and_then(|v| v.as_str()))
+                        .unwrap_or("")
+                        .replace("http://", "https://");
+                    let cover_url = if is_allowed_verified_cover_url(&raw_cover) {
+                        raw_cover
+                    } else {
+                        String::new()
+                    };
+                    let title = clean_release_display_title(tr_title);
+                    if normalize_release_title_key(&title).is_empty() {
+                        continue;
+                    }
+                    out.push(DiscographyRelease {
+                        id: format!("dz-collab:{album_id}:{}", normalize_release_title_key(&title)),
+                        title,
+                        artist_credit: credit,
+                        release_type: "Collaboration".to_string(),
+                        category: "collaboration".to_string(),
+                        release_year: String::new(),
+                        release_date: String::new(),
+                        track_count: 1,
+                        artwork_verified: !cover_url.is_empty(),
+                        cover_url,
+                        source: "Deezer".to_string(),
+                        mb_release_group_id: String::new(),
+                        deezer_album_id: album_id,
+                        itunes_collection_id: 0,
+                    });
+                }
+            }
+        }
+    }
+
+    out
+}
+
+fn fetch_itunes_discography(
+    agent: &ureq::Agent,
+    clean_artist: &str,
+    target_norm: &str,
+) -> Vec<DiscographyRelease> {
+    let mut out: Vec<DiscographyRelease> = Vec::new();
+    let url = format!(
+        "https://itunes.apple.com/search?term={}&entity=album&limit=65",
+        urlencoding::encode(clean_artist)
+    );
+    if let Ok(resp) = agent.get(&url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let artist_name = item.get("artistName").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let raw_title = item.get("collectionName").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if is_garbage_release_title(raw_title) {
+                        continue;
+                    }
+                    let strict_match = artist_matches_strict(artist_name, target_norm);
+                    let collab_credit = !strict_match && artist_is_collaborator_credit(artist_name, target_norm);
+                    if !strict_match && !collab_credit {
+                        continue;
+                    }
+                    let cid = item.get("collectionId").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let track_count = item.get("trackCount").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                    let release_date_raw = item.get("releaseDate").and_then(|v| v.as_str()).unwrap_or("");
+                    let release_date = release_date_raw.split('T').next().unwrap_or("").trim().to_string();
+                    let release_year = extract_year_str(&release_date);
+                    let raw_art = item.get("artworkUrl100").and_then(|v| v.as_str()).unwrap_or("");
+                    let cover_url = upgrade_itunes_cover(raw_art);
+
+                    let low_raw = raw_title.to_lowercase();
+                    let is_single_suffix = low_raw.ends_with("- single") || low_raw.ends_with("(single)");
+                    let is_ep_suffix = low_raw.ends_with("- ep") || low_raw.ends_with("(ep)");
+                    let is_collab = collab_credit || title_indicates_collab(raw_title);
+
+                    let (category, release_type) = if is_collab {
+                        ("collaboration".to_string(), "Collaboration".to_string())
+                    } else if is_single_suffix || (track_count > 0 && track_count <= 3) {
+                        ("single".to_string(), "Single".to_string())
+                    } else if is_ep_suffix || (track_count > 3 && track_count <= 6) {
+                        ("single".to_string(), "EP".to_string())
+                    } else {
+                        ("album".to_string(), "Album".to_string())
+                    };
+
+                    let title = clean_release_display_title(raw_title);
+                    if normalize_release_title_key(&title).is_empty() {
+                        continue;
+                    }
+                    out.push(DiscographyRelease {
+                        id: format!("it:{cid}"),
+                        title,
+                        artist_credit: decode_html_entities(artist_name),
+                        release_type,
+                        category,
+                        release_year,
+                        release_date,
+                        track_count,
+                        artwork_verified: !cover_url.is_empty(),
+                        cover_url,
+                        source: "Apple".to_string(),
+                        mb_release_group_id: String::new(),
+                        deezer_album_id: 0,
+                        itunes_collection_id: cid,
+                    });
+                }
+            }
+        }
+    }
+
+    // Secondary lightweight check for collaborative singles/features via iTunes songs
+    let song_url = format!(
+        "https://itunes.apple.com/search?term={}&entity=song&limit=30",
+        urlencoding::encode(clean_artist)
+    );
+    if let Ok(resp) = agent.get(&song_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let artist_name = item.get("artistName").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let track_name = item.get("trackName").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if is_garbage_release_title(track_name) {
+                        continue;
+                    }
+                    let strict_artist = artist_matches_strict(artist_name, target_norm);
+                    let collab_artist = !strict_artist && artist_is_collaborator_credit(artist_name, target_norm);
+                    let is_collab = collab_artist || (strict_artist && title_indicates_collab(track_name));
+                    if !is_collab {
+                        continue;
+                    }
+                    let cid = item.get("collectionId").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let release_date_raw = item.get("releaseDate").and_then(|v| v.as_str()).unwrap_or("");
+                    let release_date = release_date_raw.split('T').next().unwrap_or("").trim().to_string();
+                    let release_year = extract_year_str(&release_date);
+                    let raw_art = item.get("artworkUrl100").and_then(|v| v.as_str()).unwrap_or("");
+                    let cover_url = upgrade_itunes_cover(raw_art);
+                    let title = clean_release_display_title(track_name);
+                    if normalize_release_title_key(&title).is_empty() {
+                        continue;
+                    }
+                    out.push(DiscographyRelease {
+                        id: format!("it-collab:{cid}:{}", normalize_release_title_key(&title)),
+                        title,
+                        artist_credit: decode_html_entities(artist_name),
+                        release_type: "Collaboration".to_string(),
+                        category: "collaboration".to_string(),
+                        release_year,
+                        release_date,
+                        track_count: 1,
+                        artwork_verified: !cover_url.is_empty(),
+                        cover_url,
+                        source: "Apple".to_string(),
+                        mb_release_group_id: String::new(),
+                        deezer_album_id: 0,
+                        itunes_collection_id: cid,
+                    });
+                }
+            }
+        }
+    }
+
+    out
+}
+
+fn fetch_musicbrainz_discography(
+    agent: &ureq::Agent,
+    clean_artist: &str,
+    target_norm: &str,
+) -> Vec<DiscographyRelease> {
+    let query = format!("artist:\"{}\"", clean_artist.replace('"', ""));
+    let search_url = format!(
+        "https://musicbrainz.org/ws/2/artist/?query={}&fmt=json&limit=5",
+        urlencoding::encode(&query)
+    );
+    let mut mbid = String::new();
+    if let Ok(resp) = agent.get(&search_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("artists").and_then(|v| v.as_array()) {
+                for a in arr {
+                    let name = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    if artist_matches_strict(name, target_norm) {
+                        if let Some(id) = a.get("id").and_then(|v| v.as_str()) {
+                            if is_valid_mbid(id) {
+                                mbid = id.trim().to_string();
+                                break;
+                            }
+                        }
+                    }
+                }
+                if mbid.is_empty() {
+                    if let Some(first) = arr.first() {
+                        let score = first.get("score").and_then(|v| v.as_i64()).unwrap_or(0);
+                        let name = first.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        if score >= 95 && normalize_disco_artist(name) == target_norm {
+                            if let Some(id) = first.get("id").and_then(|v| v.as_str()) {
+                                if is_valid_mbid(id) {
+                                    mbid = id.trim().to_string();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if mbid.is_empty() {
+        return Vec::new();
+    }
+
+    // Respect MusicBrainz 1 req/sec public API etiquette
+    std::thread::sleep(std::time::Duration::from_millis(1050));
+    let rg_url = format!(
+        "https://musicbrainz.org/ws/2/release-group?artist={}&inc=artist-credits&fmt=json&limit=100",
+        urlencoding::encode(&mbid)
+    );
+    let mut out: Vec<DiscographyRelease> = Vec::new();
+    if let Ok(resp) = agent.get(&rg_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(arr) = val.get("release-groups").and_then(|v| v.as_array()) {
+                for rg in arr {
+                    let rg_id = rg.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let raw_title = rg.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if !is_valid_mbid(rg_id) || is_garbage_release_title(raw_title) {
+                        continue;
+                    }
+                    let primary = rg
+                        .get("primary-type")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let secondary: Vec<String> = rg
+                        .get("secondary-types")
+                        .and_then(|v| v.as_array())
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|v| v.as_str())
+                                .map(|s| s.to_lowercase())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+
+                    // Filter out non-music/bootleg/interview clutter
+                    if secondary.iter().any(|s| {
+                        s == "interview"
+                            || s == "spokenword"
+                            || s == "audiobook"
+                            || s == "audio drama"
+                            || s == "dj-mix"
+                            || s == "mixtape/street"
+                    }) {
+                        continue;
+                    }
+
+                    // Build full artist credit string & detect multi-artist collaborations/splits
+                    let credits = rg.get("artist-credit").and_then(|v| v.as_array());
+                    let mut credit_str = String::new();
+                    let mut distinct_artists: HashSet<String> = HashSet::new();
+                    let mut has_various = false;
+                    if let Some(list) = credits {
+                        for item in list {
+                            let cname = item
+                                .get("name")
+                                .and_then(|v| v.as_str())
+                                .or_else(|| item.pointer("/artist/name").and_then(|v| v.as_str()))
+                                .unwrap_or("");
+                            let joinphrase = item.get("joinphrase").and_then(|v| v.as_str()).unwrap_or("");
+                            let norm = normalize_disco_artist(cname);
+                            if norm == "various artists" {
+                                has_various = true;
+                            } else if !norm.is_empty() {
+                                distinct_artists.insert(norm);
+                            }
+                            credit_str.push_str(cname);
+                            credit_str.push_str(joinphrase);
+                        }
+                    }
+                    if has_various {
+                        continue;
+                    }
+                    let credit_clean = if credit_str.trim().is_empty() {
+                        clean_artist.to_string()
+                    } else {
+                        credit_str.trim().to_string()
+                    };
+
+                    // Skip generic compilations unless it's a true multi-artist collaboration/split
+                    let is_compilation = secondary.iter().any(|s| s == "compilation");
+                    let is_live = secondary.iter().any(|s| s == "live");
+                    let is_collab = distinct_artists.len() >= 2 || title_indicates_collab(raw_title);
+                    if (is_compilation || is_live) && !is_collab {
+                        continue;
+                    }
+
+                    let (category, release_type) = if is_collab {
+                        ("collaboration".to_string(), "Collaboration".to_string())
+                    } else if primary.eq_ignore_ascii_case("Album") {
+                        ("album".to_string(), "Album".to_string())
+                    } else if primary.eq_ignore_ascii_case("EP") {
+                        ("single".to_string(), "EP".to_string())
+                    } else if primary.eq_ignore_ascii_case("Single") {
+                        ("single".to_string(), "Single".to_string())
+                    } else {
+                        continue;
+                    };
+
+                    let release_date = rg
+                        .get("first-release-date")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let release_year = extract_year_str(&release_date);
+                    let title = clean_release_display_title(raw_title);
+                    if normalize_release_title_key(&title).is_empty() {
+                        continue;
+                    }
+
+                    out.push(DiscographyRelease {
+                        id: format!("mb:{rg_id}"),
+                        title,
+                        artist_credit: credit_clean,
+                        release_type,
+                        category,
+                        release_year,
+                        release_date,
+                        track_count: 0,
+                        cover_url: String::new(),
+                        artwork_verified: false,
+                        source: "MusicBrainz".to_string(),
+                        mb_release_group_id: rg_id.to_string(),
+                        deezer_album_id: 0,
+                        itunes_collection_id: 0,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+fn verify_single_release_artwork(
+    agent: &ureq::Agent,
+    release: &mut DiscographyRelease,
+    clean_artist: &str,
+    target_norm: &str,
+) {
+    if release.artwork_verified && !release.cover_url.is_empty() {
+        return;
+    }
+    let rel_key = normalize_release_title_key(&release.title);
+    if !rel_key.is_empty() {
+        let term = format!("{} {}", clean_artist, release.title);
+        let url = format!(
+            "https://itunes.apple.com/search?term={}&entity=album&limit=5",
+            urlencoding::encode(&term)
+        );
+        if let Ok(resp) = agent.get(&url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        let cand_artist = item.get("artistName").and_then(|v| v.as_str()).unwrap_or("");
+                        let cand_title = item.get("collectionName").and_then(|v| v.as_str()).unwrap_or("");
+                        let artist_ok = artist_matches_strict(cand_artist, target_norm)
+                            || artist_is_collaborator_credit(cand_artist, target_norm);
+                        let cand_key = normalize_release_title_key(cand_title);
+                        let title_ok = !cand_key.is_empty() && cand_key == rel_key;
+                        if artist_ok && title_ok {
+                            let raw_art = item.get("artworkUrl100").and_then(|v| v.as_str()).unwrap_or("");
+                            let upgraded = upgrade_itunes_cover(raw_art);
+                            if !upgraded.is_empty() {
+                                release.cover_url = upgraded;
+                                release.artwork_verified = true;
+                                if release.itunes_collection_id == 0 {
+                                    release.itunes_collection_id = item
+                                        .get("collectionId")
+                                        .and_then(|v| v.as_u64())
+                                        .unwrap_or(0);
+                                }
+                                if release.track_count == 0 {
+                                    release.track_count = item
+                                        .get("trackCount")
+                                        .and_then(|v| v.as_u64())
+                                        .unwrap_or(0)
+                                        as u32;
+                                }
+                                if !release.source.contains("Apple") {
+                                    release.source = format!("{} + Apple", release.source);
+                                }
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback: verify Cover Art Archive returns an actual HTTP 200 image before trusting it
+    if is_valid_mbid(&release.mb_release_group_id) {
+        let caa_url = format!(
+            "https://coverartarchive.org/release-group/{}/front-250",
+            release.mb_release_group_id
+        );
+        if verify_image_url_live(agent, &caa_url) {
+            release.cover_url = caa_url;
+            release.artwork_verified = true;
+        }
+    }
+}
+
+fn fetch_wikipedia_discography_fallback(
+    agent: &ureq::Agent,
+    clean_artist: &str,
+    target_norm: &str,
+) -> (Vec<DiscographyRelease>, String) {
+    let mut wiki_url = String::new();
+    let mut out: Vec<DiscographyRelease> = Vec::new();
+    let candidates = [
+        format!("{clean_artist} discography"),
+        format!("{clean_artist} (band)"),
+        clean_artist.to_string(),
+    ];
+    let mut resolved_title = String::new();
+    for title in &candidates {
+        let url = format!(
+            "https://en.wikipedia.org/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&redirects=1&titles={}&format=json",
+            urlencoding::encode(title)
+        );
+        if let Ok(resp) = agent.get(&url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(pages) = val.pointer("/query/pages").and_then(|v| v.as_object()) {
+                    for (_pid, page) in pages {
+                        if page.get("missing").is_some() {
+                            continue;
+                        }
+                        let fullurl = page.get("fullurl").and_then(|v| v.as_str()).unwrap_or("");
+                        let extract = page.get("extract").and_then(|v| v.as_str()).unwrap_or("");
+                        if !fullurl.is_empty() && wiki_url.is_empty() {
+                            wiki_url = fullurl.to_string();
+                        }
+                        if extract.to_lowercase().contains("discography")
+                            || extract.to_lowercase().contains("studio albums")
+                        {
+                            resolved_title = page
+                                .get("title")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            // Parse simple bulleted album/EP lines under Discography heading: "Title (YYYY)"
+                            let mut in_disco = false;
+                            let mut cur_cat = ("album", "Album");
+                            for line in extract.lines() {
+                                let t = line.trim();
+                                let tl = t.to_lowercase();
+                                if t.starts_with("==") && t.ends_with("==") {
+                                    if tl.contains("discography") || tl.contains("studio album") {
+                                        in_disco = true;
+                                        cur_cat = ("album", "Album");
+                                    } else if in_disco && (tl.contains("ep") || tl.contains("single")) {
+                                        cur_cat = ("single", "Single");
+                                    } else if in_disco && (tl.contains("collab") || tl.contains("split")) {
+                                        cur_cat = ("collaboration", "Collaboration");
+                                    } else if in_disco && !t.starts_with("===") {
+                                        in_disco = false;
+                                    }
+                                    continue;
+                                }
+                                if !in_disco || t.is_empty() || t.len() > 110 {
+                                    continue;
+                                }
+                                // Match "Album Name (2013)" style lines
+                                if let (Some(open), Some(close)) = (t.rfind('('), t.rfind(')')) {
+                                    if close > open + 4 {
+                                        let inside = &t[open + 1..close];
+                                        let yr: String = inside
+                                            .chars()
+                                            .take_while(|c| c.is_ascii_digit())
+                                            .collect();
+                                        if yr.len() == 4 {
+                                            let raw_name = t[..open].trim().trim_matches('"').trim_matches('\'');
+                                            if !raw_name.is_empty() && !is_garbage_release_title(raw_name) {
+                                                let mut rel = DiscographyRelease {
+                                                    id: format!("wiki:{}", normalize_release_title_key(raw_name)),
+                                                    title: clean_release_display_title(raw_name),
+                                                    artist_credit: clean_artist.to_string(),
+                                                    release_type: cur_cat.1.to_string(),
+                                                    category: cur_cat.0.to_string(),
+                                                    release_year: yr.clone(),
+                                                    release_date: yr,
+                                                    track_count: 0,
+                                                    cover_url: String::new(),
+                                                    artwork_verified: false,
+                                                    source: "Wikipedia".to_string(),
+                                                    mb_release_group_id: String::new(),
+                                                    deezer_album_id: 0,
+                                                    itunes_collection_id: 0,
+                                                };
+                                                if out.len() < 8 {
+                                                    verify_single_release_artwork(agent, &mut rel, clean_artist, target_norm);
+                                                    out.push(rel);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !out.is_empty() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !resolved_title.is_empty() && !out.is_empty() {
+            break;
+        }
+    }
+    (out, wiki_url)
+}
+
+pub fn fetch_artist_discography(artist_name: &str) -> Result<ArtistDiscography, String> {
+    let trimmed = artist_name.trim();
+    if trimmed.is_empty() {
+        return Err("Missing artist name.".to_string());
+    }
+    let bounded: String = trimmed.chars().take(160).collect();
+    let clean_artist = clean_artist_name(&bounded);
+    let target_norm = normalize_disco_artist(&clean_artist);
+    if target_norm.is_empty() {
+        return Err("Invalid artist name.".to_string());
+    }
+
+    let agent = metadata_agent();
+
+    // Fetch MusicBrainz, Deezer, and iTunes in parallel for low latency
+    let (mb_list, dz_list, it_list) = std::thread::scope(|s| {
+        let h_mb = s.spawn(|| fetch_musicbrainz_discography(agent, &clean_artist, &target_norm));
+        let h_dz = s.spawn(|| fetch_deezer_discography(agent, &clean_artist, &target_norm));
+        let h_it = s.spawn(|| fetch_itunes_discography(agent, &clean_artist, &target_norm));
+        (
+            h_mb.join().unwrap_or_default(),
+            h_dz.join().unwrap_or_default(),
+            h_it.join().unwrap_or_default(),
+        )
+    });
+
+    let mut sources_used: Vec<String> = Vec::new();
+    if !mb_list.is_empty() {
+        sources_used.push("MusicBrainz".to_string());
+    }
+    if !dz_list.is_empty() {
+        sources_used.push("Deezer".to_string());
+    }
+    if !it_list.is_empty() {
+        sources_used.push("Apple".to_string());
+    }
+
+    // Deduplicate & merge by normalized title key, preserving authoritative MusicBrainz type & verified Apple/Deezer artwork
+    let mut merged: HashMap<String, DiscographyRelease> = HashMap::new();
+
+    // 1. Seed with MusicBrainz release groups (most authoritative Album / EP / Single / Collaboration taxonomy)
+    for rel in mb_list {
+        let key = normalize_release_title_key(&rel.title);
+        if key.is_empty() {
+            continue;
+        }
+        merged.entry(key).or_insert(rel);
+    }
+
+    // 2. Merge Deezer (verified CDN cover art + deezer_album_id + recent singles)
+    for rel in dz_list {
+        let key = normalize_release_title_key(&rel.title);
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(existing) = merged.get_mut(&key) {
+            if existing.deezer_album_id == 0 && rel.deezer_album_id > 0 {
+                existing.deezer_album_id = rel.deezer_album_id;
+            }
+            if !existing.artwork_verified && rel.artwork_verified && !rel.cover_url.is_empty() {
+                existing.cover_url = rel.cover_url;
+                existing.artwork_verified = true;
+            }
+            if existing.release_date.len() < rel.release_date.len() {
+                existing.release_date = rel.release_date;
+                if existing.release_year.is_empty() {
+                    existing.release_year = rel.release_year;
+                }
+            }
+            if rel.category == "collaboration" && existing.category != "collaboration" {
+                existing.category = "collaboration".to_string();
+                existing.release_type = "Collaboration".to_string();
+                if rel.artist_credit.len() > existing.artist_credit.len() {
+                    existing.artist_credit = rel.artist_credit;
+                }
+            }
+            if !existing.source.contains("Deezer") {
+                existing.source = format!("{} + Deezer", existing.source);
+            }
+        } else {
+            merged.insert(key, rel);
+        }
+    }
+
+    // 3. Merge iTunes / Apple (crisp 600x600 verified artwork + itunes_collection_id + track_count)
+    for rel in it_list {
+        let key = normalize_release_title_key(&rel.title);
+        if key.is_empty() {
+            continue;
+        }
+        if let Some(existing) = merged.get_mut(&key) {
+            if existing.itunes_collection_id == 0 && rel.itunes_collection_id > 0 {
+                existing.itunes_collection_id = rel.itunes_collection_id;
+            }
+            if existing.track_count == 0 && rel.track_count > 0 {
+                existing.track_count = rel.track_count;
+            }
+            // Prefer verified 600x600 Apple artwork over smaller or missing artwork
+            if rel.artwork_verified && !rel.cover_url.is_empty() {
+                existing.cover_url = rel.cover_url;
+                existing.artwork_verified = true;
+            }
+            if existing.release_date.len() < rel.release_date.len() {
+                existing.release_date = rel.release_date;
+                if existing.release_year.is_empty() {
+                    existing.release_year = rel.release_year;
+                }
+            }
+            if rel.category == "collaboration" && existing.category != "collaboration" {
+                existing.category = "collaboration".to_string();
+                existing.release_type = "Collaboration".to_string();
+                if rel.artist_credit.len() > existing.artist_credit.len() {
+                    existing.artist_credit = rel.artist_credit;
+                }
+            }
+            if !existing.source.contains("Apple") {
+                existing.source = format!("{} + Apple", existing.source);
+            }
+        } else {
+            merged.insert(key, rel);
+        }
+    }
+
+    // 4. Wikipedia fallback only when primary music databases returned very sparse results
+    let mut wikipedia_url = String::new();
+    if merged.len() < 3 {
+        let (wiki_list, wurl) = fetch_wikipedia_discography_fallback(agent, &clean_artist, &target_norm);
+        wikipedia_url = wurl;
+        if !wiki_list.is_empty() {
+            sources_used.push("Wikipedia".to_string());
+            for rel in wiki_list {
+                let key = normalize_release_title_key(&rel.title);
+                if !key.is_empty() {
+                    merged.entry(key).or_insert(rel);
+                }
+            }
+        }
+    }
+
+    let mut all_releases: Vec<DiscographyRelease> = merged.into_values().collect();
+
+    // 5. Targeted artwork verification for top MusicBrainz-only releases still missing verified art (capped to 6 for speed)
+    let mut missing_indices: Vec<usize> = all_releases
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| !r.artwork_verified)
+        .map(|(i, _)| i)
+        .collect();
+    missing_indices.sort_by(|&a, &b| {
+        let prio = |c: &str| match c {
+            "album" => 0,
+            "collaboration" => 1,
+            _ => 2,
+        };
+        prio(&all_releases[a].category)
+            .cmp(&prio(&all_releases[b].category))
+            .then_with(|| all_releases[b].release_year.cmp(&all_releases[a].release_year))
+    });
+    for idx in missing_indices.into_iter().take(6) {
+        verify_single_release_artwork(agent, &mut all_releases[idx], &clean_artist, &target_norm);
+    }
+
+    // Partition cleanly into Albums, Singles & EPs, and Collaborations
+    let mut albums: Vec<DiscographyRelease> = Vec::new();
+    let mut singles: Vec<DiscographyRelease> = Vec::new();
+    let mut collaborations: Vec<DiscographyRelease> = Vec::new();
+
+    for rel in all_releases {
+        match rel.category.as_str() {
+            "album" => albums.push(rel),
+            "collaboration" => collaborations.push(rel),
+            _ => singles.push(rel),
+        }
+    }
+
+    let sort_releases = |list: &mut Vec<DiscographyRelease>| {
+        list.sort_by(|a, b| {
+            // Verified artwork first so cards are crisp and accurate, then newest year descending, then title
+            b.artwork_verified
+                .cmp(&a.artwork_verified)
+                .then_with(|| b.release_year.cmp(&a.release_year))
+                .then_with(|| b.release_date.cmp(&a.release_date))
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        });
+    };
+
+    sort_releases(&mut albums);
+    sort_releases(&mut singles);
+    sort_releases(&mut collaborations);
+
+    albums.truncate(40);
+    singles.truncate(48);
+    collaborations.truncate(36);
+
+    Ok(ArtistDiscography {
+        artist_name: clean_artist,
+        albums,
+        singles,
+        collaborations,
+        sources_used,
+        wikipedia_url,
+    })
+}
+
+pub fn fetch_release_tracks(
+    artist_name: &str,
+    release_title: &str,
+    itunes_collection_id: u64,
+    deezer_album_id: u64,
+    mb_release_group_id: &str,
+) -> Result<Vec<DiscographyTrack>, String> {
+    let agent = metadata_agent();
+    let clean_artist = clean_artist_name(artist_name);
+    let clean_title = release_title.trim();
+
+    // 1. iTunes Lookup by verified collectionId (fast, complete, zero auth)
+    let mut resolved_it_id = itunes_collection_id;
+    if resolved_it_id == 0 && deezer_album_id == 0 && !clean_artist.is_empty() && !clean_title.is_empty() {
+        let target_norm = normalize_disco_artist(&clean_artist);
+        let target_rel = normalize_release_title_key(clean_title);
+        let search_url = format!(
+            "https://itunes.apple.com/search?term={}&entity=album&limit=5",
+            urlencoding::encode(&format!("{clean_artist} {clean_title}"))
+        );
+        if let Ok(resp) = agent.get(&search_url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        let a = item.get("artistName").and_then(|v| v.as_str()).unwrap_or("");
+                        let t = item.get("collectionName").and_then(|v| v.as_str()).unwrap_or("");
+                        if (artist_matches_strict(a, &target_norm) || artist_is_collaborator_credit(a, &target_norm))
+                            && normalize_release_title_key(t) == target_rel
+                        {
+                            resolved_it_id = item.get("collectionId").and_then(|v| v.as_u64()).unwrap_or(0);
+                            if resolved_it_id > 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if resolved_it_id > 0 {
+        let url = format!("https://itunes.apple.com/lookup?id={resolved_it_id}&entity=song");
+        if let Ok(resp) = agent.get(&url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
+                    let mut rows: Vec<(u32, u32, DiscographyTrack)> = Vec::new();
+                    for item in arr {
+                        if item.get("wrapperType").and_then(|v| v.as_str()) != Some("track") {
+                            continue;
+                        }
+                        let title = item.get("trackName").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if title.is_empty() {
+                            continue;
+                        }
+                        let disc = item.get("discNumber").and_then(|v| v.as_u64()).unwrap_or(1) as u32;
+                        let num = item.get("trackNumber").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                        let dur_ms = item.get("trackTimeMillis").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let artist = item
+                            .get("artistName")
+                            .and_then(|v| v.as_str())
+                            .map(decode_html_entities)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| clean_artist.clone());
+                        rows.push((
+                            disc,
+                            num,
+                            DiscographyTrack {
+                                track_number: num,
+                                title: decode_html_entities(title),
+                                artist,
+                                duration_sec: dur_ms / 1000,
+                            },
+                        ));
+                    }
+                    rows.sort_by_key(|(d, n, _)| (*d, *n));
+                    let tracks: Vec<DiscographyTrack> = rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (_, _, mut t))| {
+                            if t.track_number == 0 {
+                                t.track_number = (i + 1) as u32;
+                            }
+                            t
+                        })
+                        .collect();
+                    if !tracks.is_empty() {
+                        return Ok(tracks);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Deezer Album Tracks fallback
+    if deezer_album_id > 0 {
+        let url = format!("https://api.deezer.com/album/{deezer_album_id}/tracks?limit=60");
+        if let Ok(resp) = agent.get(&url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                    let tracks: Vec<DiscographyTrack> = arr
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, item)| {
+                            let title = item.get("title").and_then(|v| v.as_str())?.trim();
+                            if title.is_empty() {
+                                return None;
+                            }
+                            let artist = item
+                                .pointer("/artist/name")
+                                .and_then(|v| v.as_str())
+                                .map(decode_html_entities)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| clean_artist.clone());
+                            let dur = item.get("duration").and_then(|v| v.as_u64()).unwrap_or(0);
+                            Some(DiscographyTrack {
+                                track_number: (i + 1) as u32,
+                                title: decode_html_entities(title),
+                                artist,
+                                duration_sec: dur,
+                            })
+                        })
+                        .collect();
+                    if !tracks.is_empty() {
+                        return Ok(tracks);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. MusicBrainz Release Tracklist fallback (validated UUID only)
+    if is_valid_mbid(mb_release_group_id) {
+        let rg_url = format!(
+            "https://musicbrainz.org/ws/2/release?release-group={}&inc=recordings&fmt=json&limit=3",
+            urlencoding::encode(mb_release_group_id.trim())
+        );
+        if let Ok(resp) = agent.get(&rg_url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(releases) = val.get("releases").and_then(|v| v.as_array()) {
+                    for rel in releases {
+                        if let Some(media) = rel.get("media").and_then(|v| v.as_array()) {
+                            let mut tracks: Vec<DiscographyTrack> = Vec::new();
+                            for disc in media {
+                                if let Some(tlist) = disc.get("tracks").and_then(|v| v.as_array()) {
+                                    for tr in tlist {
+                                        let title = tr.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+                                        if title.is_empty() {
+                                            continue;
+                                        }
+                                        let dur_ms = tr
+                                            .get("length")
+                                            .and_then(|v| v.as_u64())
+                                            .or_else(|| tr.pointer("/recording/length").and_then(|v| v.as_u64()))
+                                            .unwrap_or(0);
+                                        tracks.push(DiscographyTrack {
+                                            track_number: (tracks.len() + 1) as u32,
+                                            title: decode_html_entities(title),
+                                            artist: clean_artist.clone(),
+                                            duration_sec: dur_ms / 1000,
+                                        });
+                                    }
+                                }
+                            }
+                            if !tracks.is_empty() {
+                                return Ok(tracks);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Vec::new())
+}
+
