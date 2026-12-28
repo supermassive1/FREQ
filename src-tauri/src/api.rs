@@ -2922,7 +2922,7 @@ pub fn resolve_video_id_for_track(
                 let Some(vid) = it.id.video_id.filter(|s| s.len() == 11) else {
                     continue;
                 };
-                let cand_title = it.snippet.title.unwrap_or_default();
+                let cand_title = it.snippet.title;
                 let cand_ch = it.snippet.channel_title.unwrap_or_default();
                 let cand_dur = dur_map.get(&vid).copied().unwrap_or(0);
                 if let Some(sc) = score_track_candidate(

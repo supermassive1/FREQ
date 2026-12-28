@@ -21,7 +21,7 @@ use api::{
     resolve_track_genres, search_music_ranked, ArtistInfo, SearchDropdownResult,
     TrackCommentsResponse, fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists,
     now_unix_secs, open_folder_in_file_manager, open_mailto_url, rate_youtube_video,
-    resolve_track_artist, resolve_video_id_recursive, fetch_local_weather, resolve_weather_region,
+    resolve_track_artist, fetch_local_weather, resolve_weather_region,
     curated_peers_for_family, filter_tracks_for_genre_coherence, genre_family_for_label,
     search_tracks_zero_quota, track_coherence_score,
     fetch_vibe_radio_tracks, fetch_vibe_radio_tracks_with_peers, run_oauth_loopback_flow,
