@@ -10398,3 +10398,51 @@ body[data-theme="AppleMusic"] .disco-skeleton-line {
 
 
 
+
+/* Focused top-stage discography layout */
+.disco-focused-stage {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 20px;
+  margin: 14px 0 22px;
+  align-items: start;
+}
+.disco-stage-left {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.disco-stage-art {
+  width: 220px;
+  height: 220px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+.disco-stage-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.disco-stage-left .disco-drawer-actions {
+  margin-top: 4px;
+  display: flex;
+  gap: 8px;
+}
+.disco-stage-right {
+  padding-top: 0;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+@media (max-width: 760px) {
+  .disco-focused-stage {
+    grid-template-columns: 1fr;
+  }
+  .disco-stage-art {
+    width: 160px;
+    height: 160px;
+  }
+}

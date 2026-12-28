@@ -5602,9 +5602,9 @@
     const tracks = Array.isArray(ds.expandedTracks) ? ds.expandedTracks : [];
     const metaBits = [rel.artist_credit || ds.artistName, rel.release_type, rel.release_year].filter(Boolean);
     return `
-      <div class="disco-drawer panel-box" id="disco-release-drawer">
-        <div class="disco-drawer-head">
-          <div class="disco-drawer-art">
+      <div class="disco-drawer disco-focused-stage panel-box" id="disco-release-drawer">
+        <div class="disco-stage-left">
+          <div class="disco-stage-art">
             ${safeCover
               ? `<img class="disco-art-img" src="${esc(safeCover)}" alt="${esc(rel.title)}" data-disco-fallback-title="${esc(rel.title)}" />`
               : discoArtFallbackHtml(rel.title)
@@ -5620,7 +5620,7 @@
             <button type="button" class="btn-secondary disco-drawer-close-btn" id="btn-disco-drawer-close" aria-label="Close tracklist">Close</button>
           </div>
         </div>
-        <div class="disco-drawer-body">
+        <div class="disco-drawer-body disco-stage-right">
           ${ds.expandedTracksLoading
             ? `<div class="disco-drawer-status">Loading verified tracklist for ${esc(rel.title)}…</div>`
             : ds.expandedTracksError
@@ -5702,18 +5702,19 @@
 
     const tab = ds.activeTab || "all";
     const renderGroup = (label, list) => {
-      if (!list.length) return "";
-      const containsExpanded = ds.expandedRelease && list.some((r) => r.id === ds.expandedRelease.id);
+      const remaining = ds.expandedReleaseId
+        ? list.filter((r) => r.id !== ds.expandedReleaseId)
+        : list;
+      if (!remaining.length) return "";
       return `
         <div class="disco-group">
           <div class="disco-group-head">
             <h3 class="disco-group-title">${esc(label)}</h3>
-            <span class="disco-group-count">${list.length}</span>
+            <span class="disco-group-count">${remaining.length}</span>
           </div>
           <div class="disco-grid">
-            ${list.map((rel) => renderDiscographyReleaseCard(rel, ds.expandedReleaseId === rel.id)).join("")}
+            ${remaining.map((rel) => renderDiscographyReleaseCard(rel, false)).join("")}
           </div>
-          ${containsExpanded ? renderExpandedReleaseDrawer(ds, savedTitleSet, isSpCol) : ""}
         </div>
       `;
     };
@@ -5755,6 +5756,7 @@
             <button type="button" class="disco-tab ${tab === "collaborations" ? "active" : ""}" data-disco-tab="collaborations" role="tab" aria-selected="${tab === "collaborations" ? "true" : "false"}">Collaborations <span>${collabs.length}</span></button>
           </div>
         </div>
+        ${ds.expandedRelease ? renderExpandedReleaseDrawer(ds, savedTitleSet, isSpCol) : ""}
         ${contentHtml}
       </section>
     `;
@@ -5853,66 +5855,63 @@
       if (ds.expandedRelease) toggleDiscographyRelease(ds.expandedRelease);
     });
 
-    $("btn-disco-drawer-play")?.addEventListener("click", () => {
-      const rel = ds.expandedRelease;
+        const playDiscoAlbumQueue = (rel, tracks, startIdx = 0) => {
       if (!rel) return;
-      const tracks = Array.isArray(ds.expandedTracks) ? ds.expandedTracks : [];
-      if (isSpCol && tracks.length) {
+      const list = Array.isArray(tracks) ? tracks : [];
+      const label = ` · `;
+      const cover = rel.artwork_verified ? (rel.cover_url || "") : "";
+      if (!list.length) {
+        playDiscographyQuery(rel.artist_credit || cv.title, rel.title, label, cover);
+        return;
+      }
+      if (isSpCol) {
         spPlayQueue(
-          tracks.map((tr, i) => ({
-            id: `disco:${rel.id}:${i}`,
-            title: tr.title,
-            artist: tr.artist || rel.artist_credit || cv.title,
+          list.map((item, i) => ({
+            id: `disco::`,
+            title: item.title,
+            artist: item.artist || rel.artist_credit || cv.title,
             album: rel.title,
-            duration_sec: Number(tr.duration_sec) || 210,
-            thumbnail_url: rel.artwork_verified ? rel.cover_url : ""
+            duration_sec: Number(item.duration_sec) || 210,
+            thumbnail_url: cover
           })),
-          0,
-          `${rel.title} · ${cv.title}`,
+          startIdx,
+          label,
           null,
           false
         );
         return;
       }
-      const firstTrack = tracks[0];
-      playDiscographyQuery(
-        firstTrack?.artist || rel.artist_credit || cv.title,
-        firstTrack ? `${firstTrack.title} ${rel.title}` : rel.title,
-        `${rel.title} · ${cv.title}`,
-        rel.artwork_verified ? rel.cover_url : ""
-      );
+      const ytTracks = list.map((item, i) => ({
+        id: `disco::`,
+        video_id: "",
+        title: item.title,
+        artist: item.artist || rel.artist_credit || cv.title,
+        album: rel.title,
+        genre: "",
+        thumbnail_url: cover,
+        duration_sec: Math.max(0, Math.round(Number(item.duration_sec) || 0)),
+        lyrics: []
+      }));
+      invoke?.("play_collection_tracks", {
+        tracks: ytTracks,
+        startIdx,
+        label,
+        playlistId: null,
+        shuffle: false,
+        radioContext: cv.title || rel.artist_credit || ""
+      });
+    };
+
+    $("btn-disco-drawer-play")?.addEventListener("click", () => {
+      playDiscoAlbumQueue(ds.expandedRelease, ds.expandedTracks, 0);
     });
 
     main.querySelectorAll("[data-disco-track-idx]").forEach((row) => {
       const playRow = () => {
         const idx = Number(row.dataset.discoTrackIdx);
-        const rel = ds.expandedRelease;
         const tracks = Array.isArray(ds.expandedTracks) ? ds.expandedTracks : [];
-        const tr = tracks[idx];
-        if (!tr || !rel) return;
-        if (isSpCol) {
-          spPlayQueue(
-            tracks.map((item, i) => ({
-              id: `disco:${rel.id}:${i}`,
-              title: item.title,
-              artist: item.artist || rel.artist_credit || cv.title,
-              album: rel.title,
-              duration_sec: Number(item.duration_sec) || 210,
-              thumbnail_url: rel.artwork_verified ? rel.cover_url : ""
-            })),
-            idx,
-            `${rel.title} · ${cv.title}`,
-            null,
-            false
-          );
-          return;
-        }
-        playDiscographyQuery(
-          tr.artist || rel.artist_credit || cv.title,
-          tr.title,
-          `${rel.title} · ${cv.title}`,
-          rel.artwork_verified ? rel.cover_url : ""
-        );
+        if (!ds.expandedRelease || !tracks[idx]) return;
+        playDiscoAlbumQueue(ds.expandedRelease, tracks, idx);
       };
       row.addEventListener("click", playRow);
       row.addEventListener("keydown", (e) => {
@@ -5923,7 +5922,6 @@
       });
     });
   }
-
   function openPlaylistArtistView(artist, returnTab = "library", isSpotify = false) {
     if (!artist) return;
     releaseArtistDiscographyMemory();
