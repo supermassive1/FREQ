@@ -233,7 +233,44 @@ fn parse_semver(v: &str) -> (u64, u64, u64) {
     (major, minor, patch)
 }
 
-fn resolve_github_token(saved_token: &str) -> Option<String> {
+fn is_trusted_github_release_url(url: &str) -> bool {
+    let u = url.trim();
+    if u.is_empty()
+        || u.len() > 2048
+        || u.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    let Some(rest) = u.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        host.as_str(),
+        "github.com"
+            | "api.github.com"
+            | "objects.githubusercontent.com"
+            | "release-assets.githubusercontent.com"
+            | "github-releases.githubusercontent.com"
+            | "codeload.github.com"
+    )
+}
+
+fn has_unsafe_batch_chars(path_str: &str) -> bool {
+    path_str.is_empty()
+        || path_str.chars().any(|c| {
+            matches!(
+                c,
+                '"' | '&' | '|' | '<' | '>' | '%' | '!' | '^' | '\r' | '\n' | '\0'
+            )
+        })
+}
+
+fn resolve_explicit_github_token(saved_token: &str) -> Option<String> {
     let trimmed = saved_token.trim();
     if !trimmed.is_empty() {
         return Some(trimmed.to_string());
@@ -244,29 +281,13 @@ fn resolve_github_token(saved_token: &str) -> Option<String> {
             return Some(t);
         }
     }
-    // Transparent fallback to GitHub CLI (`gh auth token`) if installed and logged in
-    let mut cmd = Command::new("gh");
-    cmd.args(["auth", "token"]);
-    #[cfg(target_os = "windows")]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    if let Ok(out) = cmd.output() {
-        if out.status.success() {
-            let tok = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !tok.is_empty() {
-                return Some(tok);
-            }
-        }
-    }
     None
 }
 
 /// Strictly select the standalone `freq.exe` desktop application binary first so we NEVER
 /// accidentally overwrite `freq.exe` with `FREQ-vX.Y.Z-Setup.exe`.
 /// Only if a release genuinely lacks `freq.exe`, fall back to a `*Setup.exe` flagged with `is_installer = true`,
-/// which is executed from %TEMP% rather than overwriting `freq.exe`.
+/// which is executed from a private staging location rather than overwriting `freq.exe`.
 fn select_release_asset(assets: &[GhAsset]) -> Option<(GhAsset, bool)> {
     // Pass 1: Exact `freq.exe` app binary (preferred, clean in-place swap)
     if let Some(a) = assets.iter().find(|a| a.name.eq_ignore_ascii_case("freq.exe")) {
@@ -295,7 +316,7 @@ fn select_release_asset(assets: &[GhAsset]) -> Option<(GhAsset, bool)> {
 pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let url = format!("https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/releases/latest");
-    let token = resolve_github_token(saved_token);
+    let token = resolve_explicit_github_token(saved_token);
 
     let agent = ureq::AgentBuilder::new()
         .timeout(std::time::Duration::from_secs(12))
@@ -325,7 +346,7 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
                 sha256sums_url: String::new(),
                 sha256sums_api_url: String::new(),
                 has_sha256sums: false,
-                status_note: "No published GitHub Releases found yet (or private repo needs GitHub auth).".to_string(),
+                status_note: "No published GitHub Releases found yet (or private repo needs a GitHub token in Settings).".to_string(),
             });
         }
         Err(e) => return Err(format!("Update check failed: {e}")),
@@ -349,7 +370,6 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
         .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
         .cloned();
 
-    let available = parse_semver(&latest_clean) > parse_semver(&current) && selected.is_some();
     let (download_url, asset_api_url, asset_name, is_installer) = match selected {
         Some((a, is_inst)) => (a.browser_download_url, a.url, a.name, is_inst),
         None => (String::new(), String::new(), String::new(), false),
@@ -358,6 +378,12 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
         Some(a) => (a.browser_download_url, a.url, true),
         None => (String::new(), String::new(), false),
     };
+    let urls_trusted = (!download_url.is_empty() && is_trusted_github_release_url(&download_url))
+        || (!asset_api_url.is_empty() && is_trusted_github_release_url(&asset_api_url));
+    let available = parse_semver(&latest_clean) > parse_semver(&current)
+        && !asset_name.is_empty()
+        && urls_trusted
+        && has_sha256sums;
 
     logger::log_event(
         "UPDATER",
@@ -373,6 +399,7 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
         download_url,
         release_url: rel
             .html_url
+            .filter(|u| is_trusted_github_release_url(u))
             .unwrap_or_else(|| format!("https://github.com/{REPO_OWNER}/{REPO_NAME}/releases")),
         asset_api_url,
         asset_name,
@@ -381,20 +408,18 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
         sha256sums_api_url,
         has_sha256sums,
         status_note: if available {
-            if has_sha256sums {
-                format!("FREQ v{latest_clean} is ready to download (SHA-256 verified).")
-            } else {
-                format!("FREQ v{latest_clean} is ready to download.")
-            }
+            format!("FREQ v{latest_clean} is ready to download (SHA-256 verified).")
+        } else if parse_semver(&latest_clean) > parse_semver(&env!("CARGO_PKG_VERSION")) && !has_sha256sums {
+            format!("FREQ v{latest_clean} is missing SHA256SUMS.txt — blocked for safety.")
         } else {
             format!("You are on the latest version (v{latest_clean}).")
         },
     })
 }
 
-/// Fetches a GitHub release asset binary reliably for both public and private repos.
-/// For private/authenticated API asset URLs, resolves the 302 redirect manually and strips
-/// the GitHub Authorization header before requesting the pre-signed S3 URL (prevents HTTP 400).
+/// Fetches a GitHub release asset binary securely over HTTPS from strictly allowlisted
+/// GitHub release hosts. Resolves 302 redirects manually so the GitHub Authorization header
+/// is NEVER forwarded to third-party/CDN domains and every redirect target is verified.
 fn fetch_asset_response(
     asset_api_url: &str,
     download_url: &str,
@@ -403,7 +428,11 @@ fn fetch_asset_response(
     let ua = format!("FREQ/{} (Windows)", env!("CARGO_PKG_VERSION"));
 
     if let Some(tok) = token {
-        if !asset_api_url.trim().is_empty() {
+        let api_u = asset_api_url.trim();
+        if !api_u.is_empty() {
+            if !api_u.starts_with("https://api.github.com/") || !is_trusted_github_release_url(api_u) {
+                return Err("Blocked untrusted GitHub API asset URL.".to_string());
+            }
             let no_redir_agent = ureq::AgentBuilder::new()
                 .redirects(0)
                 .timeout(std::time::Duration::from_secs(30))
@@ -411,7 +440,7 @@ fn fetch_asset_response(
                 .build();
 
             let first = no_redir_agent
-                .get(asset_api_url)
+                .get(api_u)
                 .set("Accept", "application/octet-stream")
                 .set("Authorization", &format!("Bearer {tok}"))
                 .set("X-GitHub-Api-Version", "2022-11-28")
@@ -422,7 +451,11 @@ fn fetch_asset_response(
                     let status = resp.status();
                     if matches!(status, 301 | 302 | 303 | 307 | 308) {
                         if let Some(loc) = resp.header("location").map(|s| s.to_string()) {
+                            if !is_trusted_github_release_url(&loc) {
+                                return Err("Blocked untrusted redirect host during update download.".to_string());
+                            }
                             let dl_agent = ureq::AgentBuilder::new()
+                                .redirects(0)
                                 .timeout(std::time::Duration::from_secs(180))
                                 .user_agent(&ua)
                                 .build();
@@ -433,7 +466,7 @@ fn fetch_asset_response(
                                 .map_err(|e| format!("Failed to download update from release CDN: {e}"));
                         }
                     }
-                    if status >= 200 && status < 300 {
+                    if (200..300).contains(&status) {
                         return Ok(resp);
                     }
                     return Err(format!("GitHub returned unexpected HTTP {status} for update asset."));
@@ -448,20 +481,43 @@ fn fetch_asset_response(
         }
     }
 
-    if download_url.trim().is_empty() {
+    let dl_u = download_url.trim();
+    if dl_u.is_empty() {
         return Err("No executable download URL available in this release.".to_string());
     }
+    if !is_trusted_github_release_url(dl_u) {
+        return Err("Blocked untrusted release download URL.".to_string());
+    }
 
-    let public_agent = ureq::AgentBuilder::new()
+    let no_redir_agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout(std::time::Duration::from_secs(180))
         .user_agent(&ua)
         .build();
 
-    public_agent
-        .get(download_url)
-        .set("Accept", "application/octet-stream")
-        .call()
-        .map_err(|e| format!("Failed to download update binary: {e}"))
+    let mut current_url = dl_u.to_string();
+    for _hop in 0..4 {
+        let resp = no_redir_agent
+            .get(&current_url)
+            .set("Accept", "application/octet-stream")
+            .call()
+            .map_err(|e| format!("Failed to download update binary: {e}"))?;
+        let status = resp.status();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let loc = resp
+                .header("location")
+                .map(|s| s.to_string())
+                .ok_or_else(|| "Release redirect missing Location header.".to_string())?;
+            if !is_trusted_github_release_url(&loc) {
+                return Err("Blocked untrusted redirect host during update download.".to_string());
+            }
+            current_url = loc;
+            continue;
+        }
+        return Ok(resp);
+    }
+
+    Err("Too many redirects while downloading update binary.".to_string())
 }
 
 pub fn download_and_relaunch<F>(
@@ -472,6 +528,16 @@ pub fn download_and_relaunch<F>(
 where
     F: FnMut(u8, u64, u64, &str),
 {
+    if !info.has_sha256sums
+        && info.sha256sums_url.trim().is_empty()
+        && info.sha256sums_api_url.trim().is_empty()
+    {
+        return Err(
+            "This release does not include a SHA256SUMS.txt integrity manifest. Update blocked for safety."
+                .to_string(),
+        );
+    }
+
     let current_exe =
         std::env::current_exe().map_err(|e| format!("Could not resolve current_exe: {e}"))?;
     let exe_dir = current_exe
@@ -480,19 +546,20 @@ where
 
     // Separate staging targets:
     // - Direct `freq.exe` app update stages beside `freq.exe` for safe atomic swap.
-    // - Legacy installer fallback stages to %TEMP% and runs Setup separately (NEVER overwrites `freq.exe`).
+    // - Legacy installer fallback stages beside `freq.exe` (or temp fallback) with a PID-unique name.
+    let my_pid = std::process::id();
     let staged_exe = if info.is_installer {
         let safe_ver = info
             .latest_version
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
             .collect::<String>();
-        std::env::temp_dir().join(format!("FREQ-v{safe_ver}-Setup.exe"))
+        exe_dir.join(format!("FREQ-v{safe_ver}-Setup-{my_pid}.exe"))
     } else {
-        exe_dir.join("freq-update.exe")
+        exe_dir.join(format!("freq-update-{my_pid}.exe"))
     };
 
-    let token = resolve_github_token(saved_token);
+    let token = resolve_explicit_github_token(saved_token);
     let label_asset = if info.asset_name.is_empty() {
         "freq.exe"
     } else {
@@ -521,6 +588,10 @@ where
         .header("content-length")
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(0);
+    // Reject absurdly large downloads (> 250 MB) to prevent disk exhaustion
+    if total_bytes > 250 * 1024 * 1024 {
+        return Err("Update binary exceeded the 250 MB safety limit.".to_string());
+    }
 
     let _ = fs::remove_file(&staged_exe);
     let mut out_file = File::create(&staged_exe)
@@ -545,6 +616,10 @@ where
         if n == 0 {
             break;
         }
+        if downloaded.saturating_add(n as u64) > 250 * 1024 * 1024 {
+            let _ = fs::remove_file(&staged_exe);
+            return Err("Update binary exceeded the 250 MB safety limit.".to_string());
+        }
         if have_header < 2 {
             let need = (2 - have_header).min(n);
             first_two[have_header..have_header + need].copy_from_slice(&buf[..need]);
@@ -560,7 +635,6 @@ where
         let pct: u8 = if total_bytes > 0 {
             ((downloaded.saturating_mul(94)) / total_bytes).clamp(3, 94) as u8
         } else {
-            // Indeterminate progress ramp up to 90%
             ((downloaded / 250_000).min(85) as u8).saturating_add(5)
         };
 
@@ -607,114 +681,102 @@ where
         );
     }
 
+    // Mandatory (fail-closed) SHA-256 verification against SHA256SUMS.txt
     let computed_sha256 = hasher.finalize_hex();
-    let mut sha_verified = false;
-    if info.has_sha256sums || !info.sha256sums_url.trim().is_empty() {
-        on_progress(
-            97,
-            downloaded,
-            total_bytes,
-            "Verifying SHA-256 checksum (SHA256SUMS.txt)...",
-        );
-        let sums_resp = fetch_asset_response(
-            &info.sha256sums_api_url,
-            &info.sha256sums_url,
-            token.as_deref(),
+    on_progress(
+        97,
+        downloaded,
+        total_bytes,
+        "Verifying SHA-256 checksum (SHA256SUMS.txt)...",
+    );
+    let sums_resp = fetch_asset_response(
+        &info.sha256sums_api_url,
+        &info.sha256sums_url,
+        token.as_deref(),
+    )
+    .map_err(|e| {
+        let _ = fs::remove_file(&staged_exe);
+        format!("Failed to download SHA256SUMS.txt for mandatory integrity verification: {e}")
+    })?;
+
+    let sums_text = sums_resp.into_string().map_err(|e| {
+        let _ = fs::remove_file(&staged_exe);
+        format!("Failed to read SHA256SUMS.txt manifest: {e}")
+    })?;
+
+    let expected = parse_sha256sums_for_asset(&sums_text, label_asset).ok_or_else(|| {
+        let _ = fs::remove_file(&staged_exe);
+        format!(
+            "SHA256SUMS.txt did not contain a valid checksum entry for '{label_asset}'. Update aborted for safety."
         )
-        .map_err(|e| {
-            let _ = fs::remove_file(&staged_exe);
-            format!("Failed to download SHA256SUMS.txt for integrity verification: {e}")
-        })?;
+    })?;
 
-        let sums_text = sums_resp.into_string().map_err(|e| {
-            let _ = fs::remove_file(&staged_exe);
-            format!("Failed to read SHA256SUMS.txt manifest: {e}")
-        })?;
-
-        let expected = parse_sha256sums_for_asset(&sums_text, label_asset).ok_or_else(|| {
-            let _ = fs::remove_file(&staged_exe);
-            format!(
-                "SHA256SUMS.txt did not contain a checksum entry for '{label_asset}'. Update aborted for safety."
-            )
-        })?;
-
-        if computed_sha256 != expected {
-            let _ = fs::remove_file(&staged_exe);
-            logger::log_event(
-                "UPDATER",
-                &format!(
-                    "SHA-256 MISMATCH for {label_asset}! expected={expected} computed={computed_sha256}"
-                ),
-            );
-            return Err(format!(
-                "SHA-256 checksum mismatch for {label_asset} (expected {}..., got {}...). Download rejected for safety.",
-                &expected[..12],
-                &computed_sha256[..12]
-            ));
-        }
-
-        sha_verified = true;
-        logger::log_event(
-            "UPDATER",
-            &format!("SHA-256 checksum verified for {label_asset}: {computed_sha256}"),
-        );
-    } else {
+    if computed_sha256 != expected {
+        let _ = fs::remove_file(&staged_exe);
         logger::log_event(
             "UPDATER",
             &format!(
-                "Release v{} has no SHA256SUMS.txt asset; computed SHA-256 for {label_asset}: {computed_sha256}",
-                info.latest_version
+                "SHA-256 MISMATCH for {label_asset}! expected={expected} computed={computed_sha256}"
             ),
         );
+        return Err(format!(
+            "SHA-256 checksum mismatch for {label_asset} (expected {}..., got {}...). Download rejected for safety.",
+            &expected[..12],
+            &computed_sha256[..12]
+        ));
     }
+
+    logger::log_event(
+        "UPDATER",
+        &format!("SHA-256 checksum verified for {label_asset}: {computed_sha256}"),
+    );
 
     on_progress(
         98,
         downloaded,
         total_bytes,
-        if sha_verified {
-            "SHA-256 verified — preparing clean relaunch..."
-        } else {
-            "Preparing clean update & relaunch..."
-        },
+        "SHA-256 verified — preparing clean relaunch...",
     );
 
     #[cfg(target_os = "windows")]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let my_pid = std::process::id();
 
         if info.is_installer {
-            // Never overwrite freq.exe with Setup.exe — run the downloaded Setup installer cleanly!
             Command::new(&staged_exe)
                 .spawn()
                 .map_err(|e| format!("Failed to launch FREQ Setup installer: {e}"))?;
         } else {
-            let script_path = std::env::temp_dir().join("freq_self_update.cmd");
             let cur_str = current_exe.to_string_lossy();
             let staged_str = staged_exe.to_string_lossy();
             let bak_str = format!("{cur_str}.bak");
+            if has_unsafe_batch_chars(&cur_str) || has_unsafe_batch_chars(&staged_str) {
+                let _ = fs::remove_file(&staged_exe);
+                return Err(
+                    "FREQ install path contains unsupported shell metacharacters. Please install the update manually."
+                        .to_string(),
+                );
+            }
 
-            // Safe, retry-hardened swap script:
-            // 1. Waits cleanly for this exact PID to exit (releases WebView2 & single-instance mutex)
-            // 2. Backs up freq.exe -> freq.exe.bak before replacing
-            // 3. Retries move /Y up to 15 times (handles Defender scan locks)
-            // 4. Restores freq.exe.bak if replacement fails so desktop shortcut never breaks
-            // 5. Relaunches the updated freq.exe directly
+            let script_path = exe_dir.join(format!("freq_self_update_{my_pid}.cmd"));
+            let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+            let cmd_exe = std::path::PathBuf::from(&sys_root).join("System32").join("cmd.exe");
+
+            // Safe, retry-hardened swap script without delayed expansion or predictable %TEMP% path
             let script = format!(
                 "@echo off\r\n\
-                 setlocal enabledelayedexpansion\r\n\
+                 setlocal disabledelayedexpansion\r\n\
                  set \"PID={my_pid}\"\r\n\
                  set \"CUR={cur_str}\"\r\n\
                  set \"STAGED={staged_str}\"\r\n\
                  set \"BAK={bak_str}\"\r\n\
                  for /L %%i in (1,1,20) do (\r\n\
-                   tasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\n\
+                   \"%SystemRoot%\\System32\\tasklist.exe\" /FI \"PID eq %PID%\" 2>nul | \"%SystemRoot%\\System32\\find.exe\" \"%PID%\" >nul\r\n\
                    if errorlevel 1 goto :pid_gone\r\n\
-                   ping -n 2 127.0.0.1 >nul\r\n\
+                   \"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\n\
                  )\r\n\
-                 taskkill /F /PID %PID% /T >nul 2>&1\r\n\
-                 ping -n 2 127.0.0.1 >nul\r\n\
+                 \"%SystemRoot%\\System32\\taskkill.exe\" /F /PID %PID% /T >nul 2>&1\r\n\
+                 \"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\n\
                  :pid_gone\r\n\
                  if not exist \"%STAGED%\" goto :cleanup\r\n\
                  copy /Y \"%CUR%\" \"%BAK%\" >nul 2>&1\r\n\
@@ -725,7 +787,7 @@ where
                      set \"SWAPPED=1\"\r\n\
                      goto :after_swap\r\n\
                    )\r\n\
-                   ping -n 2 127.0.0.1 >nul\r\n\
+                   \"%SystemRoot%\\System32\\ping.exe\" -n 2 127.0.0.1 >nul\r\n\
                  )\r\n\
                  :after_swap\r\n\
                  if \"%SWAPPED%\"==\"1\" (\r\n\
@@ -742,7 +804,7 @@ where
             fs::write(&script_path, script)
                 .map_err(|e| format!("Failed to write updater helper script: {e}"))?;
 
-            Command::new("cmd")
+            Command::new(&cmd_exe)
                 .args(["/C", &script_path.to_string_lossy()])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()

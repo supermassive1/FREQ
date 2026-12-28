@@ -36,7 +36,7 @@ Every official GitHub Release publishes a `SHA256SUMS.txt` manifest containing t
 - `FREQ-vX.Y.Z-windows-x64.zip`
 
 ### Automatic Verification (Built-In Updater)
-FREQ's built-in desktop updater downloads `SHA256SUMS.txt` from the official GitHub Release and automatically verifies the SHA-256 hash of the downloaded binary before replacing `freq.exe`. If the checksum does not match, the update is deleted and aborted immediately.
+FREQ's built-in desktop updater downloads releases strictly from allowlisted GitHub Release hosts over HTTPS, fetches `SHA256SUMS.txt` from the official GitHub Release, and enforces mandatory (fail-closed) SHA-256 verification before replacing `freq.exe`. If `SHA256SUMS.txt` is missing or the checksum does not match, the downloaded file is deleted and the update is aborted immediately.
 
 ### Manual Verification on Windows
 
@@ -63,10 +63,11 @@ Confirm that the resulting 64-character SHA-256 hash matches the corresponding e
 
 ---
 
-## Privacy & Local-First Commitments
+## Privacy & Defense-in-Depth Commitments
 
 - **No Telemetry or Tracking:** FREQ does not collect usage telemetry, analytics, or personal identifying data.
-- **Local Credentials & State:** Music service tokens, playlists, and settings remain stored locally on the user's machine.
+- **Encrypted Credentials at Rest:** On Windows, OAuth access/refresh tokens, client secrets, and optional bot/GitHub tokens stored in the local profile are encrypted with the Windows Data Protection API (DPAPI, user-scoped `CryptProtectData`) before being written to disk.
+- **Hardened OAuth & Sandboxed UI:** OAuth loopback sign-in flows enforce cryptographic OS-random state tokens, S256 PKCE where supported, 3-minute listener timeouts, and `Referrer-Policy: no-referrer` / `Cache-Control: no-store` headers. The desktop UI enforces a strict Content Security Policy (`script-src 'self'`), and the embedded WebView2 audio engine restricts navigation to allowlisted YouTube/Google/Spotify domains.
 - **Consent-First Optional Features:** Any optional network feature (such as Regional Weather in Live Themes) is strictly opt-in and uses explicit user-selected regions rather than IP geolocation or device location tracking.
 
 For full details, see [`PRIVACY.md`](./PRIVACY.md) and [`CODE_SIGNING_POLICY.md`](./CODE_SIGNING_POLICY.md).

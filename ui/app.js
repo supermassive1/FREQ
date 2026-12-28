@@ -20,6 +20,8 @@
   let launcherOpen = false;
   let launcherResolved = false;
   let launcherStep = "platform";
+  let launcherRevealTimer = null;
+  let launcherStagingKeyHandler = null;
   let updateDismissed = false;
   let lastSeenTrackVid = "";
   let nowPlayingGlow = false;
@@ -55,7 +57,11 @@
   let cachedDiagnostics = null;
   const DEV_SUPPORT_EMAIL = "IanPeterson.Edu@gmail.com";
   let npMediaTab = "art"; // "art" | "video" | "lyrics"
-  let npVideoMuted = true;
+  let npVideoMuted = false; // Video tab defaults to Video Audio (single layer)
+  let npVideoAudioOwned = false;
+  let npVideoLastNativePauseMs = 0;
+  let npVideoEndedVid = "";
+  let npVideoLastVid = "";
   let npVideoLastPlaying = null;
   let npVideoIframePlaying = false;
   let npVideoIframePos = null;
@@ -542,9 +548,12 @@
 
   // Experience Preference (Beginner | Average | Power)
   const EXP_DISMISSED_STORAGE_KEY = "freq_dismissed_exp_tips_v1";
+  const EXP_TIPS_DISABLED_STORAGE_KEY = "freq_exp_tips_disabled_v1";
   const GUIDE_LEARNED_STORAGE_KEY = "freq_learned_guide_terms_v1";
   let beginnerSettingsExpanded = false;
   let beginnerAppearanceExpanded = false;
+  let settingsTab = "appearance"; // "appearance" | "typography" | "accounts" | "discovery" | "system"
+  let settingsSearchQuery = "";
   const powerTipCursor = {};
 
   const GUIDE_TERMS_INDEX = [
@@ -556,7 +565,7 @@
       desc: "FREQ's starting screen where you pick between isolated YouTube Music and Spotify spaces and choose your Experience Preference.",
       behindSummary: "Behind the Launcher Hub, FREQ keeps your YouTube Music and Spotify spaces completely separate—each keeps its own library, playlists, listening history, and queue so nothing ever mixes together. You can also adjust your Experience Preference right from this screen.",
       tryLabel: "Open Launcher",
-      tryAction: () => openLauncher(),
+      tryAction: () => openLauncher({ immediate: true }),
       highlights: [
         {
           selector: "#launcher-grid",
@@ -715,6 +724,8 @@
       tryLabel: "Artist Sync",
       tryAction: () => {
         activeTab = "settings";
+        settingsTab = "discovery";
+        settingsSearchQuery = "";
         beginnerSettingsExpanded = true;
         renderAll();
         setTimeout(() => $("settings-artist-ref-panel")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
@@ -833,6 +844,8 @@
       tryLabel: "Browse Themes",
       tryAction: () => {
         activeTab = "settings";
+        settingsTab = "appearance";
+        settingsSearchQuery = "";
         beginnerAppearanceExpanded = true;
         renderAll();
         setTimeout(() => $("settings-live-themes-section")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
@@ -1375,6 +1388,24 @@
     }
   }
 
+  function areExperienceTipsDisabled() {
+    try {
+      return window.localStorage?.getItem(EXP_TIPS_DISABLED_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function setExperienceTipsDisabled(disabled) {
+    try {
+      if (disabled) {
+        window.localStorage?.setItem(EXP_TIPS_DISABLED_STORAGE_KEY, "1");
+      } else {
+        window.localStorage?.removeItem(EXP_TIPS_DISABLED_STORAGE_KEY);
+      }
+    } catch {}
+  }
+
   function dismissExperienceTip(tipId) {
     if (!tipId) return;
     const set = getDismissedTipIds();
@@ -1414,26 +1445,29 @@
   }
 
   function getExperienceTipsForTab(tab, level) {
+    // Keep Settings clean and focused without extra tip banners
+    if (tab === "settings") return [];
+
     if (level === "Beginner") {
       const map = {
         home: [{
           id: "beg-home",
-          title: "Click any song or mix to start listening",
-          body: "Pick a track below or type an artist into the top search bar. Your playback bar stays anchored at the bottom so you can browse freely.",
+          title: "Pick any song or search above to play",
+          body: "Your playback bar stays anchored at the bottom while you browse.",
           actionLabel: "Search Music",
           action: () => { const inp = $("search-input"); inp?.focus(); inp?.select(); },
         }],
         explore: [{
           id: "beg-explore",
-          title: "Tap a genre at the top to narrow discovery",
-          body: "Choose any genre chip to filter artists, fresh releases, and community playlists automatically—no extra setup needed.",
+          title: "Tap a genre chip to focus discovery",
+          body: "Filter artists, releases, and playlists to one vibe at a time.",
           actionLabel: "Back to Home",
           action: () => { activeTab = "home"; renderAll(); },
         }],
         library: [{
           id: "beg-library",
-          title: "Your playlists and artists, organized automatically",
-          body: "Open any playlist to play its tracks, or browse artists found inside your playlists separately from your subscribed YouTube channels.",
+          title: "Artists & playlists synced from your account",
+          body: "Click any artist to browse their tracks, or open a playlist to edit and play it.",
           actionLabel: state?.signed_in ? "Sync Library" : "Connect Account",
           action: () => {
             if (state?.signed_in) {
@@ -1446,8 +1480,8 @@
         }],
         nowplaying: [{
           id: "beg-nowplaying",
-          title: "Sing along with Lyrics or share a Story",
-          body: "Click Lyrics in the bottom-right corner anytime for full-screen synced lyrics, or tap the Instagram icon beside the song title to preview a shareable story card.",
+          title: "Switch between Album Art, Video, or Lyrics",
+          body: "Use the tabs above the player or open fullscreen Lyrics in the bottom-right corner.",
           actionLabel: currentTrack() ? "Open Lyrics" : "Browse Home",
           action: () => {
             if (currentTrack()) openLyricsStage();
@@ -1456,27 +1490,17 @@
         }],
         stats: [{
           id: "beg-stats",
-          title: "Private listening stats kept on your device",
-          body: "FREQ tracks your top songs, favorite genres, and listening hours locally—switch the time window at the top to see Today, This Week, or All Time.",
+          title: "Listening stats stay private on your device",
+          body: "Switch time windows above to compare Today, 7 Days, 30 Days, or All Time.",
           actionLabel: "View All Time",
           action: () => { statsInterval = "all"; renderMain(); },
         }],
         socials: [{
           id: "beg-socials",
-          title: "Share a track or listen with friends",
-          body: "Connect Instagram to create ready-to-post 9:16 song stories, or link Discord to bring FREQ Bot into your voice channel.",
+          title: "Share a track or stream to Discord voice",
+          body: "Create 9:16 Instagram story cards or connect FREQ Bot to listen with friends.",
           actionLabel: "Connect Instagram",
           action: () => openInstagramConnectModal(),
-        }],
-        settings: [{
-          id: "beg-settings",
-          title: "Streamlined for easy setup",
-          body: "Advanced customization and diagnostics are neatly tucked away below so you can focus on themes, your name, and your account. Nothing here can break FREQ.",
-          actionLabel: "Change Experience Mode",
-          action: () => {
-            const el = $("settings-experience-panel");
-            el?.scrollIntoView({ behavior: "smooth", block: "center" });
-          },
         }],
       };
       return map[tab] || [];
@@ -1487,15 +1511,15 @@
         home: [
           {
             id: "pwr-home-keys",
-            title: "Navigate playback without leaving the keyboard",
-            body: "Use Ctrl+F for instant search, Space for Play/Pause, Shift+←/→ to scrub 10 seconds, Ctrl+S for Shuffle, Ctrl+R for Repeat One, and M to mute.",
+            title: "Keyboard shortcuts",
+            body: "Ctrl+F search · Space play/pause · Shift+←/→ scrub 10s · Ctrl+S shuffle · M mute.",
             actionLabel: "All Shortcuts",
             action: () => { helpSubTab = "shortcuts"; activeTab = "help"; renderAll(); },
           },
           {
             id: "pwr-home-launcher",
-            title: "Switch isolated YouTube Music & Spotify spaces",
-            body: "Open the Launcher Hub anytime from File → Open Launcher Hub to switch platforms—each space preserves its own skin, playlists, and scrobble history.",
+            title: "Isolated YouTube Music & Spotify spaces",
+            body: "Switch spaces anytime via File → Open Launcher Hub without mixing libraries.",
             actionLabel: "Open Launcher",
             action: () => openLauncher(),
           },
@@ -1503,19 +1527,21 @@
         explore: [
           {
             id: "pwr-explore-map",
-            title: "Steer recommendations with your local artists.txt graph",
-            body: "FREQ maintains a deduplicated local artist list and bridges collaborating artists' genre clouds via Music-Map. Trigger a manual resync in Settings if suggestions ever drift.",
-            actionLabel: "Artist Sync Settings",
+            title: "Steer discovery with local artists.txt",
+            body: "Resync your local Music-Map artist graph in Settings if suggestions ever drift.",
+            actionLabel: "Artist Sync",
             action: () => {
               activeTab = "settings";
+              settingsTab = "discovery";
+              settingsSearchQuery = "";
               renderAll();
               setTimeout(() => $("settings-artist-ref-panel")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
             },
           },
           {
             id: "pwr-explore-refresh",
-            title: "Zero-quota genre-locked discovery batches",
-            body: "Selecting any genre chip filters artists, releases, and mixes to the same family, and Refresh pulls a fresh zero-quota discovery batch without burning API quota.",
+            title: "Zero-quota genre refreshes",
+            body: "Pick any genre chip and click Refresh to pull a new batch without using API quota.",
             actionLabel: "Refresh Feed",
             action: () => $("btn-refresh")?.click(),
           },
@@ -1523,98 +1549,45 @@
         library: [
           {
             id: "pwr-library-folders",
-            title: "Group playlists into custom sidebar folders",
-            body: "Right-click any playlist in the sidebar to move or rename it, or press Ctrl+Shift+N to create a new playlist folder for faster navigation.",
+            title: "Organize playlists into sidebar folders",
+            body: "Right-click any sidebar playlist to move or rename, or press Ctrl+Shift+N for a new folder.",
             actionLabel: "New Folder",
             action: () => {
               if (typeof openCreateFolderModal === "function") openCreateFolderModal();
-            },
-          },
-          {
-            id: "pwr-library-artists",
-            title: "Separate playlist collaborators from channel subscriptions",
-            body: "FREQ automatically parses featured artists out of your playlists and stores them cleanly in artists.txt apart from your general YouTube subscriptions.",
-            actionLabel: "Open artists.txt",
-            action: () => {
-              invoke?.("open_artist_reference_file").catch(() => {
-                activeTab = "settings";
-                renderAll();
-              });
             },
           },
         ],
         nowplaying: [
           {
             id: "pwr-np-ig",
-            title: "One-click 1080×1920 Instagram Story studio",
-            body: "Click the Instagram button beside the track title to open the frosted Story preview with live synced lyric captions and crisp PNG export.",
+            title: "1080×1920 Instagram Story quick share",
+            body: "Use the Instagram icon beside the track actions to export a story card with synced lyrics.",
             actionLabel: "Preview Story",
             action: () => openInstagramQuickShareModal(),
-          },
-          {
-            id: "pwr-np-resync",
-            title: "Re-anchor drifting lyrics mid-track without restarting",
-            body: "Inside the full-screen Lyrics stage, click Resync Lyrics to snap timestamps back to the active position, or open Up Next & History drawers right on stage.",
-            actionLabel: currentTrack() ? "Open Lyrics Stage" : "Browse Home",
-            action: () => {
-              if (currentTrack()) openLyricsStage();
-              else { activeTab = "home"; renderAll(); }
-            },
           },
         ],
         stats: [
           {
-            id: "pwr-stats-windows",
-            title: "Slice local listening history across 4 windows",
-            body: "Compare 24 Hours, 7 Days, 30 Days, and All Time alongside Time-of-Day vs. 24-Hour breakdowns—all calculated locally with zero cloud tracking.",
-            actionLabel: "Switch to All Time",
-            action: () => { statsInterval = "all"; renderMain(); },
-          },
-          {
             id: "pwr-stats-themes",
-            title: "Discover hidden retro skins & live themes",
-            body: "Try classic skins like Kazaa, LimeWire, and Napster or animated Live Themes in Settings to unlock built-in listening milestones.",
-            actionLabel: "Browse Themes",
-            action: () => { activeTab = "settings"; renderAll(); },
+            title: "Hidden retro skins & live themes",
+            body: "Try classic skins or animated Live Themes in Settings to unlock listening milestones.",
+            actionLabel: "Appearance",
+            action: () => {
+              activeTab = "settings";
+              settingsTab = "appearance";
+              settingsSearchQuery = "";
+              renderAll();
+            },
           },
         ],
         socials: [
           {
             id: "pwr-socials-discord",
-            title: "Sync live queue changes straight to Discord voice",
-            body: "Enable Sync Playback in the Discord panel so skipping tracks or queuing playlists in FREQ automatically pushes updates to the FREQ Bot voice queue.",
+            title: "Auto-sync playback with Discord voice",
+            body: "Enable Sync Playback so track skips and playlists push straight to FREQ Bot.",
             actionLabel: "Focus Discord",
             action: () => {
               document.querySelector(".socials-discord-panel, .socials-panel--discord")?.scrollIntoView({ behavior: "smooth", block: "center" });
-            },
-          },
-          {
-            id: "pwr-socials-story",
-            title: "Swap templates & lyric lines before posting",
-            body: "Compare Studio, Midnight, Vinyl, and Minimal 9:16 templates or toggle Include Lyric—each export saves a clean 1080×1920 PNG to your local stories folder.",
-            actionLabel: "Quick Share Modal",
-            action: () => openInstagramQuickShareModal(),
-          },
-        ],
-        settings: [
-          {
-            id: "pwr-settings-fonts",
-            title: "Hover-preview all 25 desktop fonts live",
-            body: "Move your cursor over any font in the Universal App Font studio to audition it across titles, lyrics, and tabular timestamps before applying.",
-            actionLabel: "Jump to Fonts",
-            action: () => {
-              const inp = $("settings-font-filter");
-              inp?.scrollIntoView({ behavior: "smooth", block: "center" });
-              inp?.focus();
-            },
-          },
-          {
-            id: "pwr-settings-weather",
-            title: "Privacy-first Regional Weather for Live Themes",
-            body: "Pair Winter Snow or Island Life with a broad Open-Meteo region (no IP or exact GPS lookup) to display live sky conditions and moon phase in the top bar.",
-            actionLabel: "Regional Weather",
-            action: () => {
-              $("settings-weather-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
             },
           },
         ],
@@ -1632,6 +1605,7 @@
 
     const level = getExperienceLevel();
     if (level === "Average") return;
+    if (areExperienceTipsDisabled()) return;
     if (level === "Beginner" && isBeginnerGuideCompleted()) return;
 
     const allTips = getExperienceTipsForTab(activeTab, level);
@@ -1652,28 +1626,25 @@
     bar.setAttribute("role", "note");
     bar.innerHTML = `
       <div class="exp-tip-copy">
-        <div class="exp-tip-kicker">
+        <div class="exp-tip-inline">
           ${isPower ? `
-            <span>Power Tip</span>
-            <span aria-hidden="true">·</span>
-            <span>${visibleTips.length > 1 ? `Tip ${curIdx + 1} of ${visibleTips.length}` : "Advanced Power User"}</span>
+            <span class="exp-tip-label">Tip</span>
           ` : `
             <button type="button" class="exp-tip-guide-trigger" data-exp-action="guide" title="Open Beginner Guide &amp; Index of Terms">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-              <span>Guide</span>
-              <span class="exp-tip-guide-sub">Index of Terms (${learnedCount}/${totalTerms})</span>
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              <span>Guide (${learnedCount}/${totalTerms})</span>
             </button>
-            <span aria-hidden="true">·</span>
-            <span>Beginner</span>
           `}
+          <span class="exp-tip-sep" aria-hidden="true">·</span>
+          <strong class="exp-tip-title">${esc(tip.title)}:</strong>
+          <span class="exp-tip-body">${esc(tip.body)}</span>
         </div>
-        <div class="exp-tip-title">${esc(tip.title)}</div>
-        <p class="exp-tip-body">${esc(tip.body)}</p>
       </div>
       <div class="exp-tip-actions">
         ${tip.actionLabel ? `<button type="button" class="btn-secondary exp-tip-action-btn" data-exp-action="primary">${esc(tip.actionLabel)}</button>` : ""}
-        ${isPower && visibleTips.length > 1 ? `<button type="button" class="btn-secondary exp-tip-next-btn" data-exp-action="next" title="Show next tip">Next tip</button>` : ""}
-        <button type="button" class="exp-tip-dismiss" data-exp-action="dismiss" aria-label="Dismiss tip" title="Dismiss tip">✕</button>
+        ${isPower && visibleTips.length > 1 ? `<button type="button" class="btn-secondary exp-tip-next-btn" data-exp-action="next" title="Show next tip">Next</button>` : ""}
+        <button type="button" class="exp-tip-disable-btn" data-exp-action="disable-all" title="Disable contextual tips (re-enable anytime in Settings → Discovery &amp; Experience)">Turn off tips</button>
+        <button type="button" class="exp-tip-dismiss" data-exp-action="dismiss" aria-label="Dismiss tip" title="Dismiss this tip">✕</button>
       </div>
     `;
 
@@ -1695,6 +1666,11 @@
     bar.querySelector('[data-exp-action="next"]')?.addEventListener("click", () => {
       powerTipCursor[activeTab] = (curIdx + 1) % visibleTips.length;
       mountExperienceTip();
+    });
+    bar.querySelector('[data-exp-action="disable-all"]')?.addEventListener("click", () => {
+      setExperienceTipsDisabled(true);
+      bar.remove();
+      showToast("Contextual tips turned off. Re-enable anytime in Settings → Discovery & Experience.", false);
     });
     bar.querySelector('[data-exp-action="dismiss"]')?.addEventListener("click", () => {
       dismissExperienceTip(tip.id);
@@ -2652,6 +2628,9 @@
       }
       engine.syncTheme?.(curTheme);
       engine.syncWeatherRegion?.(state?.weather_region || activeWeatherRegion || "");
+      if (launcherOpen) {
+        engine.onLauncherOpen?.();
+      }
     });
   }
 
@@ -2785,8 +2764,33 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
+
+  function safeHttpUrl(raw) {
+    const s = String(raw || "").trim();
+    if (!s || s.length > 2048) return "";
+    if (/[\u0000-\u001f\u007f\s"'<>`\\]/.test(s)) return "";
+    return /^https:\/\//i.test(s) ? s : "";
+  }
+
+  function safeImageUrl(raw) {
+    const s = String(raw || "").trim();
+    if (!s || s.length > 4096) return "";
+    if (/[\u0000-\u001f\u007f"'<>`\\]/.test(s)) return "";
+    if (/^https:\/\//i.test(s) && !/\s/.test(s)) return s;
+    if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) return s;
+    return "";
+  }
+
+  // CSP-safe delegated image error handler (replaces inline onerror attributes)
+  document.addEventListener("error", (ev) => {
+    const target = ev.target;
+    if (target && target.tagName === "IMG") {
+      target.style.display = "none";
+    }
+  }, true);
 
   function fmtTime(sec) {
     const total = Math.max(0, Math.floor(Number(sec) || 0));
@@ -3104,9 +3108,10 @@
   }
 
   function artHtml(url, title, circular = false) {
-    if (url && url.trim()) {
-      const cropCls = isYouTubeLetterboxThumb(url) ? ' class="yt-letterbox-crop"' : "";
-      return `<img src="${esc(url)}"${cropCls} alt="${esc(title)}" loading="lazy" onerror="this.style.display='none'" />`;
+    const cleanUrl = safeImageUrl(url);
+    if (cleanUrl) {
+      const cropCls = isYouTubeLetterboxThumb(cleanUrl) ? ' class="yt-letterbox-crop"' : "";
+      return `<img src="${esc(cleanUrl)}"${cropCls} alt="${esc(title)}" loading="lazy" />`;
     }
     const initials = (title || "♪")
       .split(/\s+/)
@@ -3115,6 +3120,104 @@
       .slice(0, 2)
       .toUpperCase();
     return `<div class="card-fallback">${circular ? esc(initials) : `<div style="font-size:10px;opacity:.65;margin-bottom:4px">FREQ MIX</div><div style="font-size:15px;font-weight:700">${esc(title)}</div>`}</div>`;
+  }
+
+  function getEnhancedNpArtCandidates(url, videoId = "") {
+    const cleanUrl = safeImageUrl(url);
+    const out = [];
+    const pushUnique = (u) => {
+      const s = safeImageUrl(u);
+      if (s && !out.includes(s)) out.push(s);
+    };
+    const ytMatch = cleanUrl.match(/(?:i\d?\.ytimg\.com|img\.youtube\.com)\/vi\/([A-Za-z0-9_-]{11})\/([^/?#]+)/i);
+    const vid = ytMatch ? ytMatch[1] : (isValidYouTubeVideoId(videoId) ? String(videoId).trim() : "");
+    if (ytMatch && vid) {
+      // Prefer crisp unletterboxed 16:9 HD thumbnail when available, with automatic fallback
+      pushUnique(`https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`);
+      pushUnique(`https://i.ytimg.com/vi/${vid}/sddefault.jpg`);
+      pushUnique(cleanUrl);
+    } else if (/^https:\/\/(?:lh\d+\.googleusercontent\.com|yt\d+\.ggpht\.com)\//i.test(cleanUrl)) {
+      // Upscale small Google/YouTube Music square cover thumbnails cleanly to 600x600
+      const upgraded = cleanUrl.replace(/=[ws]\d+(?:-h\d+)?[^/?#]*$/i, "=w600-h600-l90-rj");
+      if (upgraded !== cleanUrl) pushUnique(upgraded);
+      pushUnique(cleanUrl);
+    } else if (cleanUrl) {
+      pushUnique(cleanUrl);
+    } else if (vid) {
+      pushUnique(`https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`);
+      pushUnique(`https://i.ytimg.com/vi/${vid}/hqdefault.jpg`);
+    }
+    return out;
+  }
+
+  function npArtHtml(track, title) {
+    const candidates = getEnhancedNpArtCandidates(track?.thumbnail_url || "", track?.video_id || "");
+    if (!candidates.length) {
+      return `<div class="card-fallback"><div style="font-size:10px;opacity:.65;margin-bottom:4px">FREQ</div><div style="font-size:16px;font-weight:700">${esc(title || "Now Playing")}</div></div>`;
+    }
+    const primary = candidates[0];
+    const fallbacks = candidates.slice(1);
+    return `
+      <img class="np-art-backdrop" id="np-art-backdrop-img" src="${esc(primary)}" alt="" aria-hidden="true" decoding="async" />
+      <img class="np-art-img" id="np-art-main-img" src="${esc(primary)}" data-art-fallbacks="${esc(JSON.stringify(fallbacks))}" alt="${esc(title || "Album Art")}" decoding="async" />
+    `;
+  }
+
+  function bindNpArtFraming() {
+    const frame = document.querySelector(".np-art-frame");
+    const img = $("np-art-main-img");
+    const backdrop = $("np-art-backdrop-img");
+    if (!frame || !img) return;
+
+    let fallbacks = [];
+    try {
+      const parsed = JSON.parse(img.dataset.artFallbacks || "[]");
+      if (Array.isArray(parsed)) fallbacks = parsed;
+    } catch {}
+
+    const tryNextFallback = () => {
+      if (!fallbacks.length) return false;
+      const nextUrl = fallbacks.shift();
+      img.dataset.artFallbacks = JSON.stringify(fallbacks);
+      img.src = nextUrl;
+      if (backdrop) backdrop.src = nextUrl;
+      return true;
+    };
+
+    const applyFraming = () => {
+      const nw = img.naturalWidth || 0;
+      const nh = img.naturalHeight || 0;
+      if (!nw || !nh) return;
+      const currentSrc = img.currentSrc || img.src || "";
+      // YouTube returns a 120x90 gray placeholder when maxresdefault.jpg does not exist
+      if (/\/maxresdefault\.jpg/i.test(currentSrc) && nw <= 120 && nh <= 90) {
+        if (tryNextFallback()) return;
+      }
+      const ratio = nw / nh;
+      frame.classList.remove("is-square", "is-wide", "is-contain", "is-yt-deletterbox");
+      if (isYouTubeLetterboxThumb(currentSrc) && ratio >= 1.24 && ratio <= 1.44) {
+        // 4:3 YouTube thumbnail with baked-in top/bottom black bars:
+        // Fitting into a 16:9 frame with object-fit:cover removes ONLY the black bars (0% artwork cutoff).
+        frame.classList.add("is-wide", "is-yt-deletterbox");
+      } else if (ratio > 1.18) {
+        // True widescreen / landscape artwork: showcase full image inside 16:9 frame with blurred ambient fill
+        frame.classList.add("is-wide");
+      } else if (ratio >= 0.85 && ratio <= 1.18) {
+        // Classic square album cover: crisp full square showcase
+        frame.classList.add("is-square");
+      } else {
+        // Portrait / unusual aspect ratio: contain with ambient backdrop so nothing is cut off
+        frame.classList.add("is-contain");
+      }
+    };
+
+    img.addEventListener("error", () => {
+      tryNextFallback();
+    });
+    img.addEventListener("load", applyFraming);
+    if (img.complete && img.naturalWidth > 0) {
+      applyFraming();
+    }
   }
 
   function renderCarouselRow(innerHtml, label = "items") {
@@ -3230,7 +3333,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.71";
+    const curVer = state.version || "0.4.75";
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -3327,24 +3430,73 @@
     $("modal-taste").classList.remove("hidden");
   }
 
-  function openLauncher() {
+  function clearLauncherRevealStaging() {
+    if (launcherRevealTimer) {
+      clearTimeout(launcherRevealTimer);
+      launcherRevealTimer = null;
+    }
+    if (launcherStagingKeyHandler) {
+      window.removeEventListener("keydown", launcherStagingKeyHandler);
+      launcherStagingKeyHandler = null;
+    }
+  }
+
+  function revealLauncherContent() {
+    clearLauncherRevealStaging();
+    const screen = $("launcher-screen");
+    if (!screen || !launcherOpen) return;
+    screen.classList.remove("launcher-staging");
+    screen.classList.add("launcher-revealed");
+  }
+
+  function openLauncher(opts = {}) {
+    clearLauncherRevealStaging();
     launcherOpen = true;
     launcherStep = "platform";
     const grid = $("launcher-grid");
     if (grid) grid.style.gridTemplateColumns = "";
     document.body.classList.add("launcher-open");
     syncLauncherThemeClass();
-    $("launcher-screen").classList.remove("hidden");
+
+    const screen = $("launcher-screen");
+    const reducedMotion = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    const immediate = Boolean(opts && opts.immediate) || reducedMotion;
+
+    if (screen) {
+      if (immediate) {
+        screen.classList.remove("launcher-staging");
+        screen.classList.add("launcher-revealed");
+      } else {
+        screen.classList.remove("launcher-revealed");
+        screen.classList.add("launcher-staging");
+      }
+      screen.classList.remove("hidden");
+    }
+
     renderLauncher();
     renderUpdateBanner();
     syncLiveThemesLazy(state?.theme_mode || "Ambient", state?.weather_region || "");
     requestAnimationFrame(() => {
       window.FreqWinterSnow?.rescan();
       window.FreqIslandLife?.rescan();
+      window.FreqIslandLife?.onLauncherOpen?.();
     });
+
+    if (!immediate) {
+      launcherRevealTimer = setTimeout(() => {
+        revealLauncherContent();
+      }, 3000);
+      launcherStagingKeyHandler = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          revealLauncherContent();
+        }
+      };
+      window.addEventListener("keydown", launcherStagingKeyHandler);
+    }
   }
 
   function closeLauncher() {
+    clearLauncherRevealStaging();
     clearGuideSpotlight();
     setTimeout(() => {
       if (state?.release_notes?.should_prompt && !releaseNotesShown && $("modal-backdrop").classList.contains("hidden")) {
@@ -3358,7 +3510,11 @@
     if (grid) grid.style.gridTemplateColumns = "";
     document.body.classList.remove("launcher-open");
     syncLauncherThemeClass();
-    $("launcher-screen").classList.add("hidden");
+    const screen = $("launcher-screen");
+    if (screen) {
+      screen.classList.remove("launcher-staging", "launcher-revealed");
+      screen.classList.add("hidden");
+    }
     renderUpdateBanner();
     syncLiveThemesLazy(state?.theme_mode || "Ambient", state?.weather_region || "");
     requestAnimationFrame(() => {
@@ -3824,6 +3980,9 @@
 
     const volVal = discordStream.enabled ? discordStream.botVol : (state.volume ?? 0.75);
     spSyncVolume(discordStream.enabled ? 0 : volVal);
+    if (activeTab === "nowplaying" && npMediaTab === "video" && $("np-yt-iframe")) {
+      syncNpVideoVolume(volVal);
+    }
     if (!isDraggingVolume) {
       $("vol-slider").value = String(volVal);
     }
@@ -3858,24 +4017,81 @@
     }
   }
 
+  let collectionEditMode = false;
+
+  function buildPlaylistArtwork(tracks, fallbackCover = "") {
+    const list = Array.isArray(tracks) ? tracks : [];
+    const thumbs = [];
+    const seenUrls = new Set();
+    const seenArtists = new Set();
+
+    const pushUrl = (url, artistKey) => {
+      const u = String(url || "").trim();
+      if (!u || seenUrls.has(u)) return false;
+      if (artistKey && seenArtists.has(artistKey)) return false;
+      seenUrls.add(u);
+      if (artistKey) seenArtists.add(artistKey);
+      thumbs.push(u);
+      return true;
+    };
+
+    // Pass 1: sample evenly across the playlist so up to 4 distinct artists represent the whole playlist
+    if (list.length > 0) {
+      const step = list.length > 8 ? Math.max(1, Math.floor(list.length / 8)) : 1;
+      for (let i = 0; i < list.length && thumbs.length < 4; i += step) {
+        const t = list[i];
+        const aKey = cleanArtist(t?.artist || "").toLowerCase();
+        pushUrl(t?.thumbnail_url, aKey || `__idx_${i}`);
+      }
+      for (let i = 0; i < list.length && thumbs.length < 4; i++) {
+        const t = list[i];
+        const aKey = cleanArtist(t?.artist || "").toLowerCase();
+        pushUrl(t?.thumbnail_url, aKey || `__idx2_${i}`);
+      }
+      // Pass 2: if fewer than 4 distinct-artist thumbs exist, fill with remaining unique artwork URLs
+      for (let i = 0; i < list.length && thumbs.length < 4; i++) {
+        pushUrl(list[i]?.thumbnail_url, "");
+      }
+    }
+
+    if (thumbs.length >= 4) {
+      return { collage: thumbs.slice(0, 4), thumb: thumbs[0] };
+    }
+    if (thumbs.length >= 2) {
+      return { collage: thumbs.slice(0, 2), thumb: thumbs[0] };
+    }
+    if (thumbs.length === 1) {
+      return { collage: null, thumb: thumbs[0] };
+    }
+    return { collage: null, thumb: String(fallbackCover || "").trim() };
+  }
+
   function renderCard(item, opts = {}) {
     const circular = !!opts.circular;
     const active = !!opts.active;
     const badge = opts.badge ? `<span class="card-badge">${esc(opts.badge)}</span>` : "";
+    const collageImg = (u) => {
+      const cleanU = safeImageUrl(u);
+      if (!cleanU) return "";
+      const cropCls = isYouTubeLetterboxThumb(cleanU) ? ` class="yt-letterbox-crop"` : "";
+      return `<img src="${esc(cleanU)}"${cropCls} alt="" loading="lazy" />`;
+    };
     const collage = !circular && Array.isArray(item.collage) && item.collage.length >= 4
-      ? `<div class="card-collage">${item.collage.slice(0, 4).map((u) => `<img src="${esc(u)}" alt="" loading="lazy" />`).join("")}</div>`
+      ? `<div class="card-collage">${item.collage.slice(0, 4).map(collageImg).join("")}</div>`
       : !circular && Array.isArray(item.collage) && item.collage.length >= 2
-        ? `<div class="card-collage split-2">${item.collage.slice(0, 2).map((u) => `<img src="${esc(u)}" alt="" loading="lazy" />`).join("")}</div>`
+        ? `<div class="card-collage split-2">${item.collage.slice(0, 2).map(collageImg).join("")}</div>`
         : null;
     const mixStrip = !circular && item.mixTag
       ? `<div class="card-mix-strip"><span class="card-mix-label">${esc(item.mixTag)}</span></div>`
       : "";
+    const cardAction = opts.cardAction || "";
     return `
       <div class="media-card ${circular ? "circular" : ""} ${active ? "active" : ""}" ${opts.attrs || ""}>
         <div class="card-art-wrap">
           ${collage || artHtml(item.thumb, item.title, circular)}
           ${mixStrip}
           ${badge}
+          ${cardAction}
           <div class="card-play-overlay">
             <div class="card-play-circle">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><polygon points="8,5 19,12 8,19"/></svg>
@@ -5256,21 +5472,30 @@
     const visiblePlaylistArtists = libraryShowAllPlaylistArtists ? allPlaylistArtists : allPlaylistArtists.slice(0, 5);
     const artistByKey = new Map(allPlaylistArtists.map((a) => [a.key, a]));
 
+    const likedArt = buildPlaylistArtwork(spLiked);
     const plCards = [
       ...(!q || "liked songs".includes(q) ? [
         renderCard(
-          { thumb: spLiked[0]?.thumbnail_url || "", title: "Liked Songs", sub: `Spotify • ${spLiked.length} tracks` },
+          { collage: likedArt.collage, thumb: likedArt.thumb, title: "Liked Songs", sub: `Spotify • ${spLiked.length} tracks` },
           { attrs: `data-sp-lib-liked="1"` }
         )
       ] : []),
-      ...filteredPlaylists.map((pl) => renderCard(
-        {
-          thumb: pl.cover_url || pl.tracks?.[0]?.thumbnail_url || "",
-          title: pl.title,
-          sub: `Spotify Playlist • ${(pl.tracks || []).length} tracks`
-        },
-        { active: spActivePlaylistId === pl.id, attrs: `data-sp-lib-pl="${esc(pl.id)}"` }
-      ))
+      ...filteredPlaylists.map((pl) => {
+        const art = buildPlaylistArtwork(pl.tracks || [], pl.cover_url || "");
+        return renderCard(
+          {
+            collage: art.collage,
+            thumb: art.thumb,
+            title: pl.title,
+            sub: `Spotify Playlist • ${(pl.tracks || []).length} tracks`
+          },
+          {
+            active: spActivePlaylistId === pl.id,
+            attrs: `data-sp-lib-pl="${esc(pl.id)}"`,
+            cardAction: `<button type="button" class="card-corner-delete" data-sp-lib-pl-delete="${esc(pl.id)}" data-pl-title="${esc(pl.title)}" aria-label="Delete ${esc(pl.title)}" title="Delete playlist"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`
+          }
+        );
+      })
     ].join("");
 
     main.innerHTML = `
@@ -5282,19 +5507,8 @@
         <button type="button" class="btn-spotify" id="btn-sp-lib-import" style="height:34px;padding:0 14px;font-size:12.5px">+ Import Spotify Playlist</button>
       </div>
 
-      <section class="shelf">
-        <div class="shelf-header">
-          <div>
-            <div class="shelf-kicker">IMPORTED FROM PREVIOUS SPOTIFY ACCOUNT</div>
-            <h2 class="shelf-title sm">Your Spotify Playlists</h2>
-          </div>
-          <span style="color:var(--text-muted);font-size:13px">${spPlaylists.length + 1} collections</span>
-        </div>
-        ${renderCarouselRow(plCards, "Your Spotify Playlists")}
-      </section>
-
       ${allPlaylistArtists.length ? `
-        <section class="shelf">
+        <section class="shelf" id="lib-shelf-artists">
           <div class="shelf-header">
             <div>
               <div class="shelf-kicker">FROM YOUR PLAYLISTS</div>
@@ -5310,12 +5524,29 @@
           </div>
         </section>
       ` : ""}
+
+      <section class="shelf" id="lib-shelf-playlists">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">IMPORTED FROM PREVIOUS SPOTIFY ACCOUNT</div>
+            <h2 class="shelf-title sm">Your Spotify Playlists</h2>
+          </div>
+          <span style="color:var(--text-muted);font-size:13px">${spPlaylists.length + 1} collections</span>
+        </div>
+        ${renderCarouselRow(plCards, "Your Spotify Playlists")}
+      </section>
     `;
 
     $("btn-sp-lib-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
     main.querySelector("[data-sp-lib-liked]")?.addEventListener("click", () => openSpotifyLikedView("library"));
     main.querySelectorAll("[data-sp-lib-pl]").forEach((el) => {
       el.addEventListener("click", () => openSpotifyPlaylistView(el.dataset.spLibPl, "library"));
+    });
+    main.querySelectorAll("[data-sp-lib-pl-delete]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openDeletePlaylistModal(btn.dataset.spLibPlDelete, btn.dataset.plTitle || "Playlist", true);
+      });
     });
     $("btn-lib-toggle-pl-artists")?.addEventListener("click", () => {
       libraryShowAllPlaylistArtists = !libraryShowAllPlaylistArtists;
@@ -5346,7 +5577,7 @@
     const playlists = state.playlists || [];
     const allChannels = state.subscribed_artists || [];
 
-    // Trigger lightweight background prefetch of uncached YouTube playlists so every playlist's artists appear here
+    // Trigger lightweight background prefetch of uncached YouTube playlists so every playlist's artists & collage artwork load here
     prefetchLibraryPlaylists();
     const isScanningPlaylists = libraryPlaylistPrefetch.inflight.size > 0;
 
@@ -5384,38 +5615,7 @@
       </div>
     `;
 
-    // 1. YouTube Account Playlists
-    const plCards = [
-      ...(!q || "liked music".includes(q) ? [
-        renderCard(
-          { thumb: state.liked_tracks?.[0]?.thumbnail_url || "", title: "Liked Music", sub: `Auto playlist • ${(state.liked_tracks || []).length} tracks` },
-          { attrs: `data-lib-liked="1"` }
-        )
-      ] : []),
-      ...filteredPlaylists.map((pl) => {
-        const cachedTracks = collectionCache[`pl:${pl.id}`];
-        const cover = cachedTracks?.[0]?.thumbnail_url || "";
-        return renderCard(
-          { thumb: cover, title: pl.title, sub: `Playlist • ${pl.item_count} tracks` },
-          { active: state.selected_playlist_id === pl.id, attrs: `data-lib-pl-id="${esc(pl.id)}" data-lib-pl-title="${esc(pl.title)}"` }
-        );
-      })
-    ].join("");
-
-    html += `
-      <section class="shelf" id="lib-shelf-playlists">
-        <div class="shelf-header">
-          <div>
-            <div class="shelf-kicker">FROM YOUR YOUTUBE ACCOUNT</div>
-            <h2 class="shelf-title sm">Your Playlists</h2>
-          </div>
-          <span style="color:var(--text-muted);font-size:13px">${playlists.length + 1} collections</span>
-        </div>
-        ${plCards ? renderCarouselRow(plCards, "Your Playlists") : `<div class="panel-box" style="padding:18px;color:var(--text-muted);font-size:13px">No playlists match "${esc(q)}".</div>`}
-      </section>
-    `;
-
-    // 2. Artists Parsed from Your Playlists (clearly distinct from Subscribed YouTube Channels)
+    // 1. Artists Parsed from Your Playlists (front and center above playlists)
     if (filteredPlaylistArtists.length || isScanningPlaylists) {
       html += `
         <section class="shelf" id="lib-shelf-artists">
@@ -5439,6 +5639,42 @@
         </section>
       `;
     }
+
+    // 2. YouTube Account Playlists (beneath Artists, with multi-artist collage covers & quick delete)
+    const likedArt = buildPlaylistArtwork(state.liked_tracks || []);
+    const plCards = [
+      ...(!q || "liked music".includes(q) ? [
+        renderCard(
+          { collage: likedArt.collage, thumb: likedArt.thumb, title: "Liked Music", sub: `Auto playlist • ${(state.liked_tracks || []).length} tracks` },
+          { attrs: `data-lib-liked="1"` }
+        )
+      ] : []),
+      ...filteredPlaylists.map((pl) => {
+        const cachedTracks = collectionCache[`pl:${pl.id}`] || [];
+        const art = buildPlaylistArtwork(cachedTracks);
+        return renderCard(
+          { collage: art.collage, thumb: art.thumb, title: pl.title, sub: `Playlist • ${pl.item_count} tracks` },
+          {
+            active: state.selected_playlist_id === pl.id,
+            attrs: `data-lib-pl-id="${esc(pl.id)}" data-lib-pl-title="${esc(pl.title)}"`,
+            cardAction: `<button type="button" class="card-corner-delete" data-lib-pl-delete="${esc(pl.id)}" data-pl-title="${esc(pl.title)}" aria-label="Delete ${esc(pl.title)}" title="Delete playlist"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></button>`
+          }
+        );
+      })
+    ].join("");
+
+    html += `
+      <section class="shelf" id="lib-shelf-playlists">
+        <div class="shelf-header">
+          <div>
+            <div class="shelf-kicker">FROM YOUR YOUTUBE ACCOUNT</div>
+            <h2 class="shelf-title sm">Your Playlists</h2>
+          </div>
+          <span style="color:var(--text-muted);font-size:13px">${playlists.length + 1} collections</span>
+        </div>
+        ${plCards ? renderCarouselRow(plCards, "Your Playlists") : `<div class="panel-box" style="padding:18px;color:var(--text-muted);font-size:13px">No playlists match "${esc(q)}".</div>`}
+      </section>
+    `;
 
     // 3. Subscribed YouTube Channels (distinct from Playlist Artists)
     if (filteredChannels.length) {
@@ -5469,6 +5705,16 @@
     main.querySelectorAll("[data-lib-pl-id]").forEach((el) => {
       el.addEventListener("click", () => {
         openPlaylistView(el.dataset.libPlId, el.dataset.libPlTitle, "library");
+      });
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openPlaylistContextMenu(e.clientX, e.clientY, el.dataset.libPlId, el.dataset.libPlTitle);
+      });
+    });
+    main.querySelectorAll("[data-lib-pl-delete]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openDeletePlaylistModal(btn.dataset.libPlDelete, btn.dataset.plTitle || "Playlist", false);
       });
     });
     $("btn-lib-toggle-pl-artists")?.addEventListener("click", () => {
@@ -5524,19 +5770,20 @@
     if (mv) mv.scrollTop = 0;
   }
 
-  function openPlaylistView(playlistId, playlistTitle, returnTab = "library") {
+  function openPlaylistView(playlistId, playlistTitle, returnTab = "library", startEditing = false) {
     const pid = String(playlistId || "").trim();
     if (!pid) return;
     const title = String(playlistTitle || "Playlist").trim();
     const key = `pl:${pid}`;
     const cached = collectionCache[key];
+    collectionEditMode = !!startEditing;
     collectionView = {
       key,
       kind: "playlist",
       id: pid,
       title,
       kicker: "YOUTUBE PLAYLIST",
-      subtitle: "Browse tracks without interrupting what's currently playing",
+      subtitle: "Browse or edit tracks without interrupting what's currently playing",
       query: "",
       returnTab,
       tracks: cached ? [...cached] : [],
@@ -5638,6 +5885,7 @@
   }
 
   function closeCollectionView() {
+    collectionEditMode = false;
     const target = collectionView?.returnTab || "home";
     activeTab = target;
     renderAll();
@@ -5646,6 +5894,7 @@
   function renderCollectionView() {
     const main = $("main-view");
     if (!collectionView) {
+      collectionEditMode = false;
       activeTab = "home";
       renderHome();
       return;
@@ -5669,6 +5918,11 @@
     }
 
     const cv = collectionView;
+    const isEditableYtPl = cv.kind === "playlist" && (state.playlists || []).some((p) => p.id === cv.id);
+    const isEditableSpPl = cv.kind === "sp_playlist" && (state.spotify_playlists || []).some((p) => p.id === cv.id);
+    const isEditablePl = isEditableYtPl || isEditableSpPl;
+    if (!isEditablePl) collectionEditMode = false;
+
     const tracks = cv.tracks || [];
     const curVid = isSpCol ? (currentTrack()?.id || "") : (currentTrack()?.video_id || "");
     const likedIds = isSpCol
@@ -5685,15 +5939,41 @@
           ? "Back to Library"
           : "Back";
 
-    // Build cover mosaic (up to 4 unique artworks) or clean single cover (circular for Channels & Playlist Artists)
+    // Build diverse multi-artist cover collage for playlists (never letting a single track dominate) or single cover for channels/artists
     const isChannelCover = cv.kind === "channel" || cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist";
-    const uniqueThumbs = [...new Set([cv.cover_url, ...tracks.map((t) => t.thumbnail_url)].filter(Boolean))].slice(0, 4);
-    let coverHtml = artHtml(uniqueThumbs[0] || "", cv.title, isChannelCover);
-    if (!cv.cover_url && !isChannelCover && uniqueThumbs.length >= 4) {
-      coverHtml = `<div class="collection-cover-mosaic">${uniqueThumbs.map((u) => {
-        const cropCls = isYouTubeLetterboxThumb(u) ? ` class="yt-letterbox-crop"` : "";
-        return `<img src="${esc(u)}"${cropCls} alt="" loading="lazy" />`;
-      }).join("")}</div>`;
+    const isPlaylistKind = cv.kind === "playlist" || cv.kind === "sp_playlist" || cv.kind === "liked" || cv.kind === "sp_liked";
+    let coverHtml;
+    if (isChannelCover) {
+      const firstThumb = cv.cover_url || tracks.find((t) => t.thumbnail_url)?.thumbnail_url || "";
+      coverHtml = artHtml(firstThumb, cv.title, true);
+    } else if (isPlaylistKind) {
+      const art = buildPlaylistArtwork(tracks, cv.cover_url || "");
+      if (art.collage && art.collage.length >= 4) {
+        coverHtml = `<div class="collection-cover-mosaic">${art.collage.slice(0, 4).map((u) => {
+          const cleanU = safeImageUrl(u);
+          if (!cleanU) return "";
+          const cropCls = isYouTubeLetterboxThumb(cleanU) ? ` class="yt-letterbox-crop"` : "";
+          return `<img src="${esc(cleanU)}"${cropCls} alt="" loading="lazy" />`;
+        }).join("")}</div>`;
+      } else if (art.collage && art.collage.length >= 2) {
+        coverHtml = `<div class="collection-cover-mosaic split-2">${art.collage.slice(0, 2).map((u) => {
+          const cleanU = safeImageUrl(u);
+          if (!cleanU) return "";
+          const cropCls = isYouTubeLetterboxThumb(cleanU) ? ` class="yt-letterbox-crop"` : "";
+          return `<img src="${esc(cleanU)}"${cropCls} alt="" loading="lazy" />`;
+        }).join("")}</div>`;
+      } else {
+        coverHtml = artHtml(art.thumb || "", cv.title, false);
+      }
+    } else {
+      const uniqueThumbs = [...new Set([cv.cover_url, ...tracks.map((t) => t.thumbnail_url)].map(safeImageUrl).filter(Boolean))].slice(0, 4);
+      coverHtml = artHtml(uniqueThumbs[0] || "", cv.title, false);
+      if (!cv.cover_url && uniqueThumbs.length >= 4) {
+        coverHtml = `<div class="collection-cover-mosaic">${uniqueThumbs.map((u) => {
+          const cropCls = isYouTubeLetterboxThumb(u) ? ` class="yt-letterbox-crop"` : "";
+          return `<img src="${esc(u)}"${cropCls} alt="" loading="lazy" />`;
+        }).join("")}</div>`;
+      }
     }
 
     const metaParts = [];
@@ -5707,7 +5987,7 @@
     metaParts.push(isSpCol ? "Spotify space · playback stays untouched until you press Play" : "Browsing · playback stays untouched until you press Play");
 
     main.innerHTML = `
-      <div class="collection-page">
+      <div class="collection-page ${collectionEditMode ? "is-editing-playlist" : ""}">
         <div class="artist-info-nav">
           <button type="button" class="artist-back-btn" id="btn-col-back">
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
@@ -5727,12 +6007,20 @@
               <button type="button" class="btn-secondary" id="btn-col-shuffle" ${cv.loading || !tracks.length ? "disabled" : ""}>Shuffle</button>
               ${cv.kind === "channel" || cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist" ? `<button type="button" class="btn-secondary" id="btn-col-artist-info">Artist Info</button>` : ""}
               ${(cv.kind === "channel" || cv.kind === "playlist_artist") && cv.id ? `<button type="button" class="btn-secondary" id="btn-col-open-yt">Open on YouTube ↗</button>` : ""}
-              ${cv.kind === "playlist" && (state.playlists || []).some((p) => p.id === cv.id) ? `<button type="button" class="btn-secondary" id="btn-col-rename">Rename</button>` : ""}
-              ${cv.kind === "sp_playlist" ? `<button type="button" class="btn-secondary" id="btn-col-sp-delete">Remove Playlist</button>` : ""}
+              ${isEditablePl ? `<button type="button" class="btn-secondary ${collectionEditMode ? "is-edit-active" : ""}" id="btn-col-edit">${collectionEditMode ? "Done Editing" : "Edit Playlist"}</button>` : ""}
+              ${isEditablePl ? `<button type="button" class="btn-secondary" id="btn-col-rename">Rename</button>` : ""}
+              ${isEditablePl ? `<button type="button" class="btn-secondary btn-danger-subtle" id="btn-col-delete">Delete Playlist</button>` : ""}
               ${cv.kind === "genre" || cv.kind === "suggested" ? `<button type="button" class="btn-secondary" id="btn-col-refresh" ${cv.loading ? "disabled" : ""}>Refresh Mix</button>` : ""}
             </div>
           </div>
         </div>
+
+        ${isEditablePl && collectionEditMode ? `
+          <div class="collection-edit-banner">
+            <span><strong>Editing playlist</strong> — click <strong>Remove</strong> on any song to take it out of <em>${esc(cv.title)}</em>, or rename / delete the playlist above.</span>
+            <button type="button" class="btn-secondary" id="btn-col-edit-done" style="height:28px;padding:0 12px;font-size:12px">Done</button>
+          </div>
+        ` : ""}
 
         <div class="panel-box" style="padding:14px">
           ${cv.loading
@@ -5762,6 +6050,12 @@
                             <button type="button" class="qp-icon-btn" data-col-info="${i}" title="More info about ${esc(displayArtist)}">
                               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
                             </button>
+                            ${isEditablePl ? `
+                              <button type="button" class="qp-icon-btn col-remove-track-btn ${collectionEditMode ? "is-edit-visible" : ""}" data-col-remove="${i}" aria-label="Remove ${esc(t.title)} from playlist" title="Remove from playlist">
+                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                                ${collectionEditMode ? `<span>Remove</span>` : ""}
+                              </button>
+                            ` : ""}
                           </div>
                           <div class="track-dur">${t.duration_sec > 0 ? fmtTime(t.duration_sec) : ""}</div>
                         </div>
@@ -5807,12 +6101,20 @@
         radioContext: colRadioContext
       });
     });
-    $("btn-col-rename")?.addEventListener("click", () => {
-      openRenamePlaylistModal(cv.id, cv.title);
+    const toggleEdit = () => {
+      collectionEditMode = !collectionEditMode;
+      renderCollectionView();
+    };
+    $("btn-col-edit")?.addEventListener("click", toggleEdit);
+    $("btn-col-edit-done")?.addEventListener("click", () => {
+      collectionEditMode = false;
+      renderCollectionView();
     });
-    $("btn-col-sp-delete")?.addEventListener("click", async () => {
-      await invoke("delete_spotify_playlist", { playlistId: cv.id }).catch((e) => showToast(String(e), true));
-      closeCollectionView();
+    $("btn-col-rename")?.addEventListener("click", () => {
+      openRenamePlaylistModal(cv.id, cv.title, isEditableSpPl);
+    });
+    $("btn-col-delete")?.addEventListener("click", () => {
+      openDeletePlaylistModal(cv.id, cv.title, isEditableSpPl);
     });
     $("btn-col-refresh")?.addEventListener("click", () => {
       openGenreView(cv.title, cv.query, cv.returnTab, cv.kicker, cv.kind, true);
@@ -5826,6 +6128,7 @@
 
     main.querySelectorAll("[data-col-play-idx]").forEach((row) => {
       row.addEventListener("click", () => {
+        if (collectionEditMode) return;
         const idx = Number(row.dataset.colPlayIdx);
         if (isSpCol) {
           spPlayQueue(tracks, idx, cv.title, cv.kind === "sp_playlist" ? cv.id : null, false);
@@ -5860,6 +6163,49 @@
         const t = tracks[Number(btn.dataset.colInfo)];
         if (!t) return;
         openArtistInfo(t.artist, { tab: "collection", reopenStage: false }, t.title || "");
+      });
+    });
+    main.querySelectorAll("[data-col-remove]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.dataset.colRemove);
+        const t = tracks[idx];
+        if (!t) return;
+        btn.disabled = true;
+
+        // Optimistically remove from view & cache so collage artwork & count update immediately
+        const prevTracks = [...tracks];
+        const nextTracks = tracks.filter((_, i) => i !== idx);
+        collectionView.tracks = nextTracks;
+        if (cv.key) collectionCache[cv.key] = [...nextTracks];
+        renderCollectionView();
+
+        try {
+          if (isEditableSpPl) {
+            await invoke("remove_track_from_spotify_playlist", {
+              playlistId: cv.id,
+              trackId: t.id || "",
+              trackTitle: t.title || "",
+              trackArtist: t.artist || "",
+              trackIndex: idx
+            });
+          } else {
+            await invoke("remove_track_from_playlist", {
+              playlistId: cv.id,
+              playlistItemId: t.id || "",
+              videoId: t.video_id || "",
+              trackTitle: t.title || ""
+            });
+          }
+        } catch (err) {
+          // Restore on backend failure
+          if (collectionView && collectionView.id === cv.id) {
+            collectionView.tracks = prevTracks;
+          }
+          if (cv.key) collectionCache[cv.key] = prevTracks;
+          renderCollectionView();
+          showToast(String(err || "Could not remove song from playlist."), true);
+        }
       });
     });
   }
@@ -6391,7 +6737,14 @@
   }
 
   function isNpVideoAudioActive() {
-    return activeTab === "nowplaying" && npMediaTab === "video" && !npVideoMuted && Boolean($("np-yt-iframe"));
+    return (
+      activeTab === "nowplaying" &&
+      !stageOpen &&
+      npMediaTab === "video" &&
+      !npVideoMuted &&
+      !discordStream.enabled &&
+      Boolean($("np-yt-iframe"))
+    );
   }
 
   function sendNpVideoCommand(func, args = []) {
@@ -6409,6 +6762,94 @@
         "https://www.youtube.com"
       );
     } catch {}
+  }
+
+  function syncNpVideoVolume(volOverride = null) {
+    const iframe = $("np-yt-iframe");
+    if (!iframe || !iframe.contentWindow) return;
+    const rawVol = volOverride !== null ? Number(volOverride) : Number(state?.volume ?? 0.75);
+    const vol = Number.isFinite(rawVol) ? Math.min(1, Math.max(0, rawVol)) : 0.75;
+    if (npVideoMuted || discordStream.enabled || vol <= 0.005) {
+      sendNpVideoCommand("mute");
+      sendNpVideoCommand("setVolume", [0]);
+    } else {
+      sendNpVideoCommand("unMute");
+      sendNpVideoCommand("setVolume", [Math.round(vol * 100)]);
+    }
+  }
+
+  function acquireNpVideoAudioOwnership(shouldPlay, startSec = null) {
+    npVideoAudioOwned = true;
+    npVideoMuted = false;
+    npVideoIframePlaying = Boolean(shouldPlay);
+    npVideoLastPlaying = false;
+    npVideoIgnoreSyncUntil = performance.now() + 1600;
+    if (state) state.is_playing = false;
+    const seekVal = Number.isFinite(startSec) ? Math.max(0, Number(startSec)) : null;
+    invoke?.("set_video_audio_mode", {
+      active: true,
+      resumeNative: false,
+      seekSec: seekVal,
+    }).catch?.(() => {});
+  }
+
+  function releaseNpVideoAudioOwnership({ resumeNative = true, forcePause = false } = {}) {
+    // Always silence/pause any mounted iframe immediately so dual audio is impossible
+    if ($("np-yt-iframe")) {
+      sendNpVideoCommand("mute");
+      sendNpVideoCommand("pauseVideo");
+    }
+    if (!npVideoAudioOwned) return;
+    const wasPlaying = !forcePause && Boolean(npVideoIframePlaying) && !discordStream.enabled;
+    const resumeSec = Number.isFinite(npVideoIframePos)
+      ? Math.max(0, Number(npVideoIframePos))
+      : Math.max(0, Number(state?.position_sec) || 0);
+    npVideoAudioOwned = false;
+    npVideoIgnoreSyncUntil = performance.now() + 1800;
+    const shouldResume = Boolean(resumeNative && wasPlaying);
+    if (state) {
+      state.is_playing = shouldResume;
+      state.position_sec = resumeSec;
+    }
+    invoke?.("set_video_audio_mode", {
+      active: false,
+      resumeNative: shouldResume,
+      seekSec: resumeSec,
+    }).catch?.(() => {});
+  }
+
+  function enforceSingleAudioLayer() {
+    const t = currentTrack();
+    const hasVid = Boolean(t && isValidYouTubeVideoId(t.video_id || ""));
+    const viewingVideo = activeTab === "nowplaying" && !stageOpen && npMediaTab === "video" && hasVid && !isSpotifyMode();
+
+    if (!viewingVideo) {
+      if (npVideoAudioOwned) {
+        releaseNpVideoAudioOwnership({ resumeNative: true });
+      }
+      return;
+    }
+
+    if (discordStream.enabled || npVideoMuted) {
+      if (npVideoAudioOwned) {
+        releaseNpVideoAudioOwnership({ resumeNative: !discordStream.enabled });
+      }
+      sendNpVideoCommand("mute");
+      return;
+    }
+
+    // Video Audio owns playback — ensure native FREQ engine can NEVER play simultaneously
+    const now = performance.now();
+    if ((!npVideoAudioOwned || state?.is_playing) && now - npVideoLastNativePauseMs > 350) {
+      npVideoLastNativePauseMs = now;
+      npVideoAudioOwned = true;
+      if (state) state.is_playing = false;
+      invoke?.("set_video_audio_mode", {
+        active: true,
+        resumeNative: false,
+        seekSec: null,
+      }).catch?.(() => {});
+    }
   }
 
   function sendNpVideoListeningHandshake() {
@@ -6439,10 +6880,24 @@
       }
     }
     if (!data || typeof data !== "object") return;
+    const firstHandshake = !npVideoHandshakeDone;
     npVideoHandshakeDone = true;
 
-    // Ignore initial snapshot event (never a user click)
-    if (data.event === "initialDelivery") return;
+    // On initial handshake / ready, enforce volume + single-layer mute/unmute state
+    if (data.event === "initialDelivery" || data.event === "onReady" || firstHandshake) {
+      syncNpVideoVolume();
+      if (data.event === "initialDelivery" || data.event === "onReady") {
+        if (isNpVideoAudioActive()) {
+          enforceSingleAudioLayer();
+          if (npVideoIframePlaying) {
+            sendNpVideoCommand("playVideo");
+          } else {
+            sendNpVideoCommand("pauseVideo");
+          }
+        }
+        return;
+      }
+    }
 
     let ytState = null;
     if (data.event === "onStateChange" && typeof data.info === "number") {
@@ -6482,26 +6937,34 @@
     npVideoIframePlaying = ytPlaying;
 
     if (isNpVideoAudioActive()) {
+      enforceSingleAudioLayer();
       renderTransport();
       if (ytState === 0) {
-        invoke?.("next_track");
+        const curVid = currentTrack()?.video_id || "";
+        if (curVid && npVideoEndedVid !== curVid) {
+          npVideoEndedVid = curVid;
+          npVideoIframePlaying = true;
+          npVideoIframePos = 0;
+          invoke?.("next_track");
+        }
       }
       return;
     }
 
+    // Video Muted / Official Track mode: use idempotent set_playback_playing (never toggle_play_pause)
     if ((ytState === 1 || ytState === 2) && state) {
+      sendNpVideoCommand("mute");
       if (ytPlaying !== Boolean(state.is_playing)) {
-        // Lock out stale in-flight playback-tick events while backend toggles
         npVideoIgnoreSyncUntil = now + 1800;
         npVideoLastPlaying = ytPlaying;
         state.is_playing = ytPlaying;
         renderTransport();
-        invoke?.("toggle_play_pause");
+        invoke?.("set_playback_playing", { playing: ytPlaying, seekSec: null }).catch?.(() => {});
       }
     }
   }
 
-  function bindNpVideoBridge() {
+  function bindNpVideoBridge(initiallyPlaying) {
     if (!npVideoMessageBound) {
       window.addEventListener("message", handleNpVideoMessage);
       npVideoMessageBound = true;
@@ -6509,18 +6972,19 @@
     const iframe = $("np-yt-iframe");
     if (!iframe) return;
     npVideoHandshakeDone = false;
-    const initiallyPlaying = Boolean(state?.is_playing);
-    npVideoLastYtState = initiallyPlaying ? 1 : 2;
-    npVideoExpectedYtState = initiallyPlaying ? 1 : null;
-    npVideoIgnoreYtUntil = initiallyPlaying ? performance.now() + 2000 : 0;
+    const playInit = Boolean(initiallyPlaying);
+    npVideoLastYtState = playInit ? 1 : 2;
+    npVideoExpectedYtState = playInit ? 1 : null;
+    npVideoIgnoreYtUntil = playInit ? performance.now() + 2000 : 0;
     const kick = () => {
       if ($("np-yt-iframe") !== iframe) return;
       sendNpVideoListeningHandshake();
+      syncNpVideoVolume();
     };
     iframe.addEventListener("load", () => {
       kick();
-      setTimeout(() => { if (!npVideoHandshakeDone) kick(); }, 400);
-      setTimeout(() => { if (!npVideoHandshakeDone) kick(); }, 1200);
+      setTimeout(() => { if (!npVideoHandshakeDone) kick(); else syncNpVideoVolume(); }, 400);
+      setTimeout(() => { if (!npVideoHandshakeDone) kick(); else syncNpVideoVolume(); }, 1200);
     });
     setTimeout(() => { if (!npVideoHandshakeDone) kick(); }, 500);
   }
@@ -6606,6 +7070,12 @@
     if (isNpVideoAudioActive()) {
       npVideoIframePlaying = !npVideoIframePlaying;
       npVideoLastYtState = npVideoIframePlaying ? 1 : 2;
+      // Guarantee native engine stays paused while Video Audio owns playback
+      if (state?.is_playing) {
+        state.is_playing = false;
+        invoke?.("set_video_audio_mode", { active: true, resumeNative: false, seekSec: null }).catch?.(() => {});
+      }
+      syncNpVideoVolume();
       sendNpVideoCommand(npVideoIframePlaying ? "playVideo" : "pauseVideo");
       renderTransport();
       return;
@@ -6618,14 +7088,22 @@
       npVideoLastYtState = nextPlaying ? 1 : 2;
       if (state) state.is_playing = nextPlaying;
       renderTransport();
+      sendNpVideoCommand("mute");
       sendNpVideoCommand(nextPlaying ? "playVideo" : "pauseVideo");
+      invoke?.("set_playback_playing", { playing: nextPlaying, seekSec: null }).catch?.(() => {});
+      return;
     }
     invoke?.("toggle_play_pause");
   }
 
   function syncNpVideoPlaybackState() {
     if (activeTab !== "nowplaying" || npMediaTab !== "video" || !state) return;
-    if (!npVideoMuted) return; // Video Audio mode drives transport from iframe events
+    if (!npVideoMuted && !discordStream.enabled) {
+      // Video Audio mode owns playback — ensure native engine is silenced
+      enforceSingleAudioLayer();
+      return;
+    }
+    sendNpVideoCommand("mute");
     if (performance.now() < npVideoIgnoreSyncUntil) return;
     const playing = Boolean(state.is_playing);
     if (npVideoLastPlaying === playing) return;
@@ -6710,7 +7188,7 @@
           ${cState.items.map((c) => `
             <div class="comment-item">
               <div class="comment-avatar">
-                ${c.author_avatar ? `<img src="${esc(c.author_avatar)}" alt="" loading="lazy" />` : esc((c.author || "Y").slice(0, 1).toUpperCase())}
+                ${safeImageUrl(c.author_avatar) ? `<img src="${esc(safeImageUrl(c.author_avatar))}" alt="" loading="lazy" />` : esc((c.author || "Y").slice(0, 1).toUpperCase())}
               </div>
               <div class="comment-body">
                 <div class="comment-head">
@@ -6807,12 +7285,12 @@
                 ` : ""}
               </div>
 
-              <div class="np-media-viewport">
+              <div class="np-media-viewport ${npMediaTab === "lyrics" ? "is-lyrics" : "is-art"}">
                 ${npMediaTab === "lyrics" ? `
                   <div class="np-inline-lyrics" id="np-inline-lyrics-list">${buildNpInlineLyricsMarkup()}</div>
                 ` : `
-                  <div class="np-art-frame">
-                    ${artHtml(t.thumbnail_url, disp.title, false)}
+                  <div class="np-art-frame is-square">
+                    ${npArtHtml(t, disp.title)}
                   </div>
                 `}
               </div>
@@ -6875,6 +7353,9 @@
       $("np-artist-info")?.addEventListener("click", () => openArtistInfo(disp.artist || t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || ""));
       $("np-share-instagram")?.addEventListener("click", () => openInstagramQuickShareModal(t));
       $("np-stream-discord")?.addEventListener("click", () => toggleDiscordStream());
+      if (npMediaTab === "art") {
+        bindNpArtFraming();
+      }
       if (npMediaTab === "lyrics") {
         bindNpInlineLyricsEvents($("np-inline-lyrics-list"));
         updateNpInlineLyrics(true);
@@ -6951,15 +7432,32 @@
       return;
     }
 
+    if (vid !== npVideoLastVid) {
+      npVideoEndedVid = "";
+      npVideoLastVid = vid;
+    }
+
     const startSec = Math.max(0, Math.floor(Number(state.position_sec) || 0));
+    const useVideoAudio = npMediaTab === "video" && hasEmbeddableVideo && !npVideoMuted && !discordStream.enabled && !stageOpen;
+    const shouldVideoAutoplay = useVideoAudio
+      ? (npVideoAudioOwned ? Boolean(npVideoIframePlaying) : Boolean(state.is_playing))
+      : Boolean(state.is_playing);
+
+    if (useVideoAudio) {
+      acquireNpVideoAudioOwnership(shouldVideoAutoplay, startSec);
+    } else if (npVideoAudioOwned) {
+      releaseNpVideoAudioOwnership({ resumeNative: !discordStream.enabled });
+    }
+
     const originParam = /^https?:$/i.test(window.location.protocol)
       ? `&origin=${encodeURIComponent(window.location.origin)}`
       : "";
+    const iframeMuted = npVideoMuted || discordStream.enabled || (Number(state.volume ?? 0.75) <= 0.005);
     const embedSrc = hasEmbeddableVideo
-      ? `https://www.youtube.com/embed/${encodeURIComponent(vid)}?autoplay=${state.is_playing ? 1 : 0}&mute=${npVideoMuted ? 1 : 0}&start=${startSec}&controls=0&rel=0&modestbranding=1&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&enablejsapi=1&widgetid=1${originParam}`
+      ? `https://www.youtube.com/embed/${encodeURIComponent(vid)}?autoplay=${shouldVideoAutoplay ? 1 : 0}&mute=${iframeMuted ? 1 : 0}&start=${startSec}&controls=0&rel=0&modestbranding=1&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&enablejsapi=1&widgetid=1${originParam}`
       : "";
-    npVideoLastPlaying = Boolean(state.is_playing);
-    npVideoIframePlaying = Boolean(state.is_playing);
+    npVideoLastPlaying = useVideoAudio ? false : Boolean(state.is_playing);
+    npVideoIframePlaying = shouldVideoAutoplay;
     npVideoIframePos = startSec;
     npInlineLastLyricIdx = -1;
 
@@ -6990,8 +7488,8 @@
               </div>
               <div class="np-mode-utils">
                 ${npMediaTab === "video" && hasEmbeddableVideo ? `
-                  <button type="button" class="np-util-btn ${!npVideoMuted ? "is-active" : ""}" id="np-video-audio-toggle" title="Toggle between FREQ native audio and YouTube video audio">
-                    ${npVideoMuted ? "Video Muted" : "Video Audio"}
+                  <button type="button" class="np-util-btn ${!npVideoMuted ? "is-active" : ""}" id="np-video-audio-toggle" title="${!npVideoMuted ? "Video Audio is active (single layer). Click to switch to Official Track audio." : "Official Track audio is active (video muted). Click to switch to Video Audio."}">
+                    ${npVideoMuted ? "Official Track" : "Video Audio"}
                   </button>
                   <button type="button" class="np-util-btn" id="np-video-sync" title="Sync video timestamp to current track position">Sync</button>
                 ` : ""}
@@ -7014,10 +7512,10 @@
                       referrerpolicy="strict-origin-when-cross-origin"
                       allowfullscreen
                     ></iframe>
-                    <div class="np-video-overlay ${state.is_playing ? "" : "is-paused"}" id="np-video-overlay" aria-label="Video playback controls">
-                      <button type="button" class="np-video-center-btn" id="np-video-center-toggle" aria-label="${state.is_playing ? "Pause video" : "Play video"}">
+                    <div class="np-video-overlay ${shouldVideoAutoplay ? "" : "is-paused"}" id="np-video-overlay" aria-label="Video playback controls">
+                      <button type="button" class="np-video-center-btn" id="np-video-center-toggle" aria-label="${shouldVideoAutoplay ? "Pause video" : "Play video"}">
                         <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true">
-                          ${state.is_playing
+                          ${shouldVideoAutoplay
                             ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
                             : `<polygon points="8,5 20,12 8,19"/>`}
                         </svg>
@@ -7043,8 +7541,8 @@
                   ${buildNpInlineLyricsMarkup()}
                 </div>
               ` : `
-                <div class="np-art-frame">
-                  ${t ? artHtml(t.thumbnail_url, disp.title, false) : ""}
+                <div class="np-art-frame is-square">
+                  ${t ? npArtHtml(t, disp.title) : ""}
                 </div>
               `}
             </div>
@@ -7154,8 +7652,12 @@
       btn.addEventListener("click", () => {
         const nextTab = btn.dataset.npTab;
         if (nextTab === npMediaTab) return;
-        if (npMediaTab === "video" && !npVideoMuted) {
-          npVideoMuted = true;
+        if (npMediaTab === "video" && nextTab !== "video") {
+          // Leaving Video -> stop video and seamlessly hand back to Official Track audio
+          releaseNpVideoAudioOwnership({ resumeNative: true });
+        } else if (nextTab === "video") {
+          // Entering Video -> always default to Video Audio (single layer)
+          npVideoMuted = false;
         }
         npMediaTab = nextTab;
         npInlineLastLyricIdx = -1;
@@ -7163,55 +7665,66 @@
         renderTransport();
       });
     });
+    if (npMediaTab === "art") {
+      bindNpArtFraming();
+    }
     if (npMediaTab === "video" && hasEmbeddableVideo) {
-      bindNpVideoBridge();
+      bindNpVideoBridge(shouldVideoAutoplay);
       bindNpVideoOverlay();
     }
     $("np-open-fullscreen-lyrics")?.addEventListener("click", () => openLyricsStage());
     $("np-video-back-art")?.addEventListener("click", () => {
-      npVideoMuted = true;
+      releaseNpVideoAudioOwnership({ resumeNative: true });
       npMediaTab = "art";
       renderNowPlaying();
       renderTransport();
     });
     $("np-video-audio-toggle")?.addEventListener("click", () => {
-      npVideoMuted = !npVideoMuted;
+      const wantVideoAudio = npVideoMuted;
+      npVideoMuted = !wantVideoAudio;
       const btn = $("np-video-audio-toggle");
       if (btn) {
         btn.classList.toggle("is-active", !npVideoMuted);
-        btn.textContent = npVideoMuted ? "Video Muted" : "Video Audio";
+        btn.textContent = npVideoMuted ? "Official Track" : "Video Audio";
+        btn.title = !npVideoMuted
+          ? "Video Audio is active (single layer). Click to switch to Official Track audio."
+          : "Official Track audio is active (video muted). Click to switch to Video Audio.";
       }
       if (!npVideoMuted) {
-        // Unmute YouTube video and pause native FREQ audio to avoid echo; transport mirrors iframe
-        npVideoIgnoreSyncUntil = performance.now() + 1800;
-        npVideoLastPlaying = false;
-        if (state?.is_playing) {
-          state.is_playing = false;
-          invoke?.("toggle_play_pause");
-        }
-        npVideoIframePlaying = true;
-        npVideoLastYtState = 1;
-        sendNpVideoCommand("unMute");
-        sendNpVideoCommand("playVideo");
+        // Switch exclusively to YouTube Video Audio (pause native engine atomically)
+        const curPos = Number.isFinite(npVideoIframePos) ? npVideoIframePos : getInterpolatedPosSec();
+        const shouldPlay = Boolean(state?.is_playing || npVideoIframePlaying);
+        acquireNpVideoAudioOwnership(shouldPlay, curPos);
+        npVideoLastYtState = shouldPlay ? 1 : 2;
+        syncNpVideoVolume();
+        sendNpVideoCommand(shouldPlay ? "playVideo" : "pauseVideo");
         renderTransport();
       } else {
-        // Mute YouTube video and resume native FREQ audio
-        npVideoIgnoreSyncUntil = performance.now() + 1800;
-        npVideoLastPlaying = true;
-        npVideoIframePlaying = true;
-        npVideoLastYtState = 1;
+        // Switch exclusively to Official Track audio (mute iframe first, then resume native atomically)
+        const wasPlaying = Boolean(npVideoIframePlaying);
+        const curPos = Number.isFinite(npVideoIframePos) ? npVideoIframePos : getInterpolatedPosSec();
         sendNpVideoCommand("mute");
-        if (state && !state.is_playing) {
-          state.is_playing = true;
-          invoke?.("toggle_play_pause");
+        npVideoAudioOwned = false;
+        npVideoIgnoreSyncUntil = performance.now() + 1800;
+        npVideoLastPlaying = wasPlaying;
+        if (state) {
+          state.is_playing = wasPlaying;
+          state.position_sec = curPos;
         }
+        invoke?.("set_video_audio_mode", {
+          active: false,
+          resumeNative: wasPlaying,
+          seekSec: curPos,
+        }).catch?.(() => {});
+        sendNpVideoCommand(wasPlaying ? "playVideo" : "pauseVideo");
         renderTransport();
       }
     });
     $("np-video-sync")?.addEventListener("click", () => {
       const targetSec = Math.max(0, Math.floor(getInterpolatedPosSec()));
+      const isNowPlaying = isNpVideoAudioActive() ? npVideoIframePlaying : Boolean(state?.is_playing);
       sendNpVideoCommand("seekTo", [targetSec, true]);
-      sendNpVideoCommand(state?.is_playing ? "playVideo" : "pauseVideo");
+      sendNpVideoCommand(isNowPlaying ? "playVideo" : "pauseVideo");
       showToast(`Video synced to ${fmtTime(targetSec)}.`, false);
     });
     if (npMediaTab === "lyrics") {
@@ -7250,7 +7763,13 @@
       }
     });
     main.querySelectorAll("[data-idx]").forEach((row) => {
-      row.addEventListener("click", () => invoke("select_track", { idx: Number(row.dataset.idx) }));
+      row.addEventListener("click", () => {
+        if (isNpVideoAudioActive()) {
+          npVideoIframePlaying = true;
+          npVideoIframePos = 0;
+        }
+        invoke("select_track", { idx: Number(row.dataset.idx) });
+      });
     });
   }
 
@@ -7403,7 +7922,7 @@
             <div class="artist-info-actions">
               <button type="button" class="btn-primary" id="btn-ai-play">Play Top Tracks</button>
               <button type="button" class="btn-secondary" id="btn-ai-radio">Start Vibe Radio</button>
-              ${info?.wikipedia_url ? `<a class="btn-secondary" href="${esc(info.wikipedia_url)}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>` : ""}
+              ${safeHttpUrl(info?.wikipedia_url) ? `<a class="btn-secondary" href="${esc(safeHttpUrl(info.wikipedia_url))}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>` : ""}
             </div>
           </div>
         </div>
@@ -7967,6 +8486,22 @@
     const curT = currentTrack();
     const sampleTitle = curT?.title || "Midnight Telemetry";
     const sampleArtist = curT?.artist || "Sable Coast";
+    const curExp = getExperienceLevel();
+    const curExpMeta = getExperienceMeta(curExp);
+    const tipsDisabled = areExperienceTipsDisabled();
+    const hasDismissedTips = getDismissedTipIds().size > 0;
+    const isBeginner = curExp === "Beginner";
+
+    const SETTINGS_TABS = [
+      { id: "appearance", label: "Appearance" },
+      { id: "typography", label: "Typography & Lyrics" },
+      { id: "accounts", label: "Accounts & Imports" },
+      { id: "discovery", label: "Discovery & Experience" },
+      { id: "system", label: "System & Updates" },
+    ];
+    if (!SETTINGS_TABS.some((t) => t.id === settingsTab)) {
+      settingsTab = "appearance";
+    }
 
     const renderFontButtons = (query) => {
       const q = (query || "").trim().toLowerCase();
@@ -7974,7 +8509,7 @@
         ? DESKTOP_FONTS.filter((f) => f.name.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))
         : DESKTOP_FONTS;
       if (!filtered.length) {
-        return `<div style="grid-column:1/-1;padding:16px;text-align:center;font-size:12.5px;color:var(--text-muted)">No matching fonts in the 25-font desktop collection.</div>`;
+        return `<div style="grid-column:1/-1;padding:16px;text-align:center;font-size:12.5px;color:var(--text-muted)">No matching fonts in the 25-font collection.</div>`;
       }
       return filtered.map((f) => {
         const isSelected = activeFont.toLowerCase() === f.name.toLowerCase();
@@ -7992,425 +8527,555 @@
       }).join("");
     };
 
-    main.innerHTML = `
-      <div class="shelf-header">
-        <div>
-          <div class="shelf-kicker">PREFERENCES &amp; APPEARANCE</div>
-          <h1 class="shelf-title">Settings</h1>
-        </div>
-      </div>
+    const WEATHER_REGIONS = [
+      ["", "Off (No weather lookup)"],
+      ["us_northeast", "US Northeast"],
+      ["us_southeast", "US Southeast"],
+      ["us_midwest", "US Midwest"],
+      ["us_south", "US South Central"],
+      ["us_mountain", "US Mountain West"],
+      ["us_southwest", "US Southwest"],
+      ["us_pacific_nw", "US Pacific Northwest"],
+      ["us_west_coast", "US West Coast"],
+      ["us_alaska", "Alaska"],
+      ["us_hawaii", "Hawaii & Pacific"],
+      ["ca_east", "Canada — East"],
+      ["ca_west", "Canada — West"],
+      ["caribbean", "Caribbean"],
+      ["uk_ireland", "UK & Ireland"],
+      ["eu_west", "Western Europe"],
+      ["eu_central", "Central Europe"],
+      ["eu_north", "Northern Europe"],
+      ["eu_south", "Southern Europe"],
+      ["asia_east", "East Asia"],
+      ["asia_se", "Southeast Asia"],
+      ["au_nz", "Australia & New Zealand"],
+      ["south_america", "South America"],
+    ];
 
-      <div class="settings-page">
-        <!-- 1. APPEARANCE, THEMES & UNIVERSAL TYPOGRAPHY -->
-        <div class="panel-box">
-          <div class="settings-section-head">
-            <h3>Themes</h3>
-            <span class="settings-section-meta">${esc(activeThemeObj.label)} · ${activeFont ? esc(activeFont) : "Theme Default Font"}</span>
-          </div>
+    const buildSettingsSections = () => {
+      const ref = state.artist_reference || {};
+      const localFallback = collectArtistReferencePayload(gatherActiveLibrarySources());
+      const artistCount = Number(ref.artist_count || localFallback.artists.length || 0);
+      const collabCount = Number(ref.collab_pair_count || localFallback.collabPairs.length || 0);
+      const mappedCount = Number(ref.mapped_artist_count || 0);
+      const isSyncingRef = Boolean(ref.syncing);
+      const refPath = String(ref.file_path || "artists.txt");
+      const lastSyncTxt = ref.last_synced_at
+        ? `Last resynced ${new Date(ref.last_synced_at * 1000).toLocaleString()}`
+        : "Auto-syncs in the background from your playlists";
 
-          <div class="settings-sublabel">
-            <span>Standard Themes (A–Z)</span>
-            <span class="settings-subnote">${STANDARD_THEMES.length} lightweight static themes</span>
-          </div>
-          <div class="theme-swatch-grid">
-            ${STANDARD_THEMES.map((m) => `
-              <button class="theme-swatch-card ${activeTheme === m.id ? "active" : ""}" data-set-theme="${m.id}">
-                <div class="theme-swatch-bar" aria-hidden="true">
-                  <span class="theme-swatch-chip" style="background:${m.swatches[0]}"></span>
-                  <span class="theme-swatch-chip" style="background:${m.swatches[1]}"></span>
-                  <span class="theme-swatch-chip accent" style="background:${m.swatches[2]}"></span>
+      const sections = [
+        {
+          id: "themes",
+          tab: "appearance",
+          tabLabel: "Appearance",
+          keywords: "themes appearance skin dark light ambient winter snow island life retro kazaa limewire napster spotify apple music live animated color",
+          html: `
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Themes</h3>
+                <span class="settings-section-meta">${esc(activeThemeObj.label)}</span>
+              </div>
+
+              <div class="settings-sublabel">
+                <span>Standard Themes (A–Z)</span>
+                <span class="settings-subnote">${STANDARD_THEMES.length} lightweight static themes</span>
+              </div>
+              <div class="theme-swatch-grid">
+                ${STANDARD_THEMES.map((m) => `
+                  <button class="theme-swatch-card ${activeTheme === m.id ? "active" : ""}" data-set-theme="${m.id}">
+                    <div class="theme-swatch-bar" aria-hidden="true">
+                      <span class="theme-swatch-chip" style="background:${m.swatches[0]}"></span>
+                      <span class="theme-swatch-chip" style="background:${m.swatches[1]}"></span>
+                      <span class="theme-swatch-chip accent" style="background:${m.swatches[2]}"></span>
+                    </div>
+                    <span class="theme-swatch-name">${m.label}</span>
+                    <span class="theme-swatch-mood">${m.mood}</span>
+                  </button>
+                `).join("")}
+              </div>
+
+              <div class="settings-divider"></div>
+
+              <div id="settings-live-themes-section">
+                <div class="settings-sublabel">
+                  <span>Live Themes</span>
+                  <span class="settings-subnote">Animated scenery · Loaded only when selected</span>
                 </div>
-                <span class="theme-swatch-name">${m.label}</span>
-                <span class="theme-swatch-mood">${m.mood}</span>
-              </button>
-            `).join("")}
-          </div>
-
-          <div class="settings-divider"></div>
-
-          <div id="settings-live-themes-section">
-            <div class="settings-sublabel">
-              <span>Live Themes</span>
-              <span class="settings-subnote">Animated scenery · Loaded only when selected · Slightly more resource usage</span>
-            </div>
-            <div class="live-theme-grid">
-              ${LIVE_THEMES.map((m) => `
-                <button class="theme-swatch-card live-theme-card ${activeTheme === m.id ? "active" : ""}" data-set-theme="${m.id}">
-                  <div class="theme-swatch-bar" aria-hidden="true">
-                    <span class="theme-swatch-chip" style="background:${m.swatches[0]}"></span>
-                    <span class="theme-swatch-chip" style="background:${m.swatches[1]}"></span>
-                    <span class="theme-swatch-chip accent" style="background:${m.swatches[2]}"></span>
+                <div class="live-theme-grid">
+                  ${LIVE_THEMES.map((m) => `
+                    <button class="theme-swatch-card live-theme-card ${activeTheme === m.id ? "active" : ""}" data-set-theme="${m.id}">
+                      <div class="theme-swatch-bar" aria-hidden="true">
+                        <span class="theme-swatch-chip" style="background:${m.swatches[0]}"></span>
+                        <span class="theme-swatch-chip" style="background:${m.swatches[1]}"></span>
+                        <span class="theme-swatch-chip accent" style="background:${m.swatches[2]}"></span>
+                      </div>
+                      <span class="theme-swatch-name">${m.label}</span>
+                      <span class="theme-swatch-mood">${m.mood}</span>
+                    </button>
+                  `).join("")}
+                </div>
+                ${isLiveThemeId(activeTheme) ? `
+                  <div style="margin-top:12px">
+                    <button type="button" class="btn-secondary" id="btn-live-return-standard" style="height:32px;font-size:12px">Switch Back to FREQ Dark</button>
                   </div>
-                  <span class="theme-swatch-name">${m.label}</span>
-                  <span class="theme-swatch-mood">${m.mood}</span>
-                </button>
-              `).join("")}
-            </div>
-            ${isLiveThemeId(activeTheme) ? `
-              <div style="margin-top:12px">
-                <button type="button" class="btn-secondary" id="btn-live-return-standard" style="height:32px;font-size:12px">Switch Back to FREQ Dark (Standard)</button>
+                ` : ""}
               </div>
-            ` : ""}
-
-            <div class="settings-launcher-theme-row">
-              <label class="settings-launcher-theme-label" for="settings-apply-theme-launcher">
-                <input type="checkbox" id="settings-apply-theme-launcher" ${state.apply_theme_to_launcher !== false ? "checked" : ""} />
-                <span>
-                  <strong>Apply active theme to Launcher Hub</strong>
-                  <small>Styles both the Platform Launcher and the main app with ${esc(activeThemeObj.label)} (uncheck to keep the classic dark launcher).</small>
-                </span>
-              </label>
-              <button type="button" class="btn-secondary" id="settings-preview-launcher-theme" style="height:32px;font-size:12px;white-space:nowrap">Preview Launcher</button>
             </div>
+          `,
+        },
+        {
+          id: "launcher-weather",
+          tab: "appearance",
+          tabLabel: "Appearance",
+          keywords: "launcher hub theme preview regional weather sky open-meteo forecast winter snow island life location privacy",
+          html: `
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Launcher &amp; Live Sky</h3>
+                <span class="settings-section-meta">Startup styling &amp; optional weather</span>
+              </div>
 
-            ${(getExperienceLevel() !== "Beginner" || beginnerAppearanceExpanded) ? `
-            <div class="settings-sublabel" id="settings-weather-section" style="margin-top:16px">
-              <span>Regional Weather (Live Themes)</span>
-              <span class="settings-subnote">Privacy-first · Off by default · No IP or exact location lookup</span>
-            </div>
-            <div class="settings-weather-row">
-              <select id="settings-weather-region" class="imp-input settings-weather-select" aria-label="Regional Weather">
-                ${[
-                  ["", "Off (No weather lookup)"],
-                  ["us_northeast", "US Northeast"],
-                  ["us_southeast", "US Southeast"],
-                  ["us_midwest", "US Midwest"],
-                  ["us_south", "US South Central"],
-                  ["us_mountain", "US Mountain West"],
-                  ["us_southwest", "US Southwest"],
-                  ["us_pacific_nw", "US Pacific Northwest"],
-                  ["us_west_coast", "US West Coast"],
-                  ["us_alaska", "Alaska"],
-                  ["us_hawaii", "Hawaii & Pacific"],
-                  ["ca_east", "Canada — East"],
-                  ["ca_west", "Canada — West"],
-                  ["caribbean", "Caribbean"],
-                  ["uk_ireland", "UK & Ireland"],
-                  ["eu_west", "Western Europe"],
-                  ["eu_central", "Central Europe"],
-                  ["eu_north", "Northern Europe"],
-                  ["eu_south", "Southern Europe"],
-                  ["asia_east", "East Asia"],
-                  ["asia_se", "Southeast Asia"],
-                  ["au_nz", "Australia & New Zealand"],
-                  ["south_america", "South America"],
-                ].map(([val, label]) =>
-                  `<option value="${val}" ${(state.weather_region || "") === val ? "selected" : ""}>${esc(label)}</option>`
-                ).join("")}
-              </select>
-              <span class="settings-weather-hint">
-                Applies to <strong>Island Life</strong> &amp; <strong>Winter Snow</strong>. Uses broad regional forecasts from Open-Meteo only when you select a region.
-              </span>
-            </div>
-          </div>
-
-          <div class="settings-divider"></div>
-
-          <div class="settings-sublabel">
-            <span>Universal App Font</span>
-            <span class="settings-subnote">Hover any font to preview · Click to apply everywhere</span>
-          </div>
-          <div class="font-studio-layout">
-            <div class="font-preview-stage" id="font-preview-stage" style="${activeFont ? `font-family:${esc(fontCssStack(activeFont))}` : ""}">
-              <div>
-                <div class="font-preview-kicker">
-                  <span id="font-preview-name">${activeFont ? esc(activeFont) : `${esc(activeThemeObj.label)} Default`}</span>
-                  <span id="font-preview-badge">${activeFont ? "Applied" : "Theme Default"}</span>
+              <div class="settings-toggle-row">
+                <div class="settings-toggle-copy">
+                  <label class="settings-toggle-title" for="settings-apply-theme-launcher">Apply active theme to Launcher Hub</label>
+                  <span class="settings-toggle-sub">Match the Platform Launcher to ${esc(activeThemeObj.label)}, or turn off for classic dark.</span>
                 </div>
-                <div class="font-preview-sample-title">${esc(sampleTitle)}</div>
-                <div class="font-preview-sample-sub">${esc(sampleArtist)} · Quick Picks &amp; Live Lyrics</div>
-                <div class="font-preview-sample-row">
-                  <span>Aa Bb Cc · The quick brown fox jumps over 0123456789</span>
-                  <span class="font-preview-sample-num">3:42</span>
+                <div class="settings-toggle-right">
+                  <button type="button" class="btn-secondary" id="settings-preview-launcher-theme" style="height:30px;font-size:12px;white-space:nowrap">Preview</button>
+                  <label class="settings-switch" aria-label="Apply active theme to Launcher Hub">
+                    <input type="checkbox" id="settings-apply-theme-launcher" ${state.apply_theme_to_launcher !== false ? "checked" : ""} />
+                    <span class="settings-switch-track"></span>
+                  </label>
                 </div>
               </div>
-              <div class="font-preview-controls">
-                <button id="settings-font-default" class="btn-secondary" style="height:32px;font-size:12px" ${!activeFont ? "disabled" : ""}>Use Theme Default</button>
-                <span style="font-size:11.5px;color:var(--text-muted)">25 desktop fonts via Google Fonts</span>
+
+              ${(!isBeginner || beginnerAppearanceExpanded) ? `
+                <div class="settings-divider"></div>
+                <div id="settings-weather-section">
+                  <div class="settings-sublabel">
+                    <span>Regional Weather (Live Themes)</span>
+                    <span class="settings-subnote">Privacy-first · No IP or exact location lookup</span>
+                  </div>
+                  <div class="settings-weather-row">
+                    <select id="settings-weather-region" class="imp-input settings-weather-select" aria-label="Regional Weather">
+                      ${WEATHER_REGIONS.map(([val, label]) =>
+                        `<option value="${val}" ${(state.weather_region || "") === val ? "selected" : ""}>${esc(label)}</option>`
+                      ).join("")}
+                    </select>
+                    <span class="settings-weather-hint">
+                      Broad regional forecast for <strong>Island Life</strong> &amp; <strong>Winter Snow</strong> via Open-Meteo.
+                    </span>
+                  </div>
+                </div>
+              ` : `
+                <div class="exp-beginner-disclosure" style="margin-top:14px">
+                  <span>Regional Weather options are tucked away in Beginner mode.</span>
+                  <button type="button" id="settings-toggle-beginner-appearance" class="btn-secondary" style="height:30px;font-size:12px;white-space:nowrap">Show Weather</button>
+                </div>
+              `}
+            </div>
+          `,
+        },
+        {
+          id: "fonts",
+          tab: "typography",
+          tabLabel: "Typography & Lyrics",
+          keywords: "font typography typeface google fonts studio sans serif display mono text preview universal app font",
+          html: `
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Universal App Font</h3>
+                <span class="settings-section-meta">${activeFont ? esc(activeFont) : "Theme Default"}</span>
+              </div>
+              <p class="settings-desc">Hover any font to preview it live across titles and timestamps; click to apply everywhere.</p>
+              <div class="font-studio-layout">
+                <div class="font-preview-stage" id="font-preview-stage" style="${activeFont ? `font-family:${esc(fontCssStack(activeFont))}` : ""}">
+                  <div>
+                    <div class="font-preview-kicker">
+                      <span id="font-preview-name">${activeFont ? esc(activeFont) : `${esc(activeThemeObj.label)} Default`}</span>
+                      <span id="font-preview-badge">${activeFont ? "Applied" : "Theme Default"}</span>
+                    </div>
+                    <div class="font-preview-sample-title">${esc(sampleTitle)}</div>
+                    <div class="font-preview-sample-sub">${esc(sampleArtist)} · Quick Picks &amp; Live Lyrics</div>
+                    <div class="font-preview-sample-row">
+                      <span>Aa Bb Cc · The quick brown fox jumps over 0123456789</span>
+                      <span class="font-preview-sample-num">3:42</span>
+                    </div>
+                  </div>
+                  <div class="font-preview-controls">
+                    <button id="settings-font-default" class="btn-secondary" style="height:32px;font-size:12px" ${!activeFont ? "disabled" : ""}>Use Theme Default</button>
+                    <span style="font-size:11.5px;color:var(--text-muted)">25 desktop fonts</span>
+                  </div>
+                </div>
+
+                <div class="font-picker-col">
+                  <input
+                    type="text"
+                    id="settings-font-filter"
+                    class="font-filter-input"
+                    placeholder="Filter fonts by name or style (Sans, Serif, Display, Mono)..."
+                    value="${esc(fontFilterQuery)}"
+                    autocomplete="off"
+                  />
+                  <div class="font-list-grid" id="settings-font-list">
+                    ${renderFontButtons(fontFilterQuery)}
+                  </div>
+                </div>
               </div>
             </div>
-
-            <div class="font-picker-col">
-              <input
-                type="text"
-                id="settings-font-filter"
-                class="font-filter-input"
-                placeholder="Filter 25 fonts by name or style (Sans, Serif, Display, Mono)..."
-                value="${esc(fontFilterQuery)}"
-                autocomplete="off"
-              />
-              <div class="font-list-grid" id="settings-font-list">
-                ${renderFontButtons(fontFilterQuery)}
+          `,
+        },
+        {
+          id: "lyrics",
+          tab: "typography",
+          tabLabel: "Typography & Lyrics",
+          keywords: "lyrics stage backdrop blur pulse minimal font size glow text scale fullscreen",
+          html: `
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Lyrics Stage</h3>
+                <span class="settings-section-meta">${esc(state.stage_effect || "Blur")} · ${Math.round(state.lyric_font_size)}px</span>
+              </div>
+              <p class="settings-desc">Customize the fullscreen Lyrics stage backdrop, text scale, and active line highlight.</p>
+              <div class="settings-stage-grid">
+                <div class="chip-row" style="margin:0">
+                  ${["Blur", "Pulse", "Minimal"].map((e) =>
+                    `<button class="mood-chip ${state.stage_effect === e ? "active" : ""}" data-set-effect="${e}">${e}</button>`
+                  ).join("")}
+                </div>
+                <div class="settings-slider-wrap">
+                  <div class="settings-slider-label">
+                    <span>Lyric Font Size</span>
+                    <strong id="lbl-fs">${Math.round(state.lyric_font_size)}px</strong>
+                  </div>
+                  <input type="range" id="rng-fs" min="18" max="42" step="1" value="${state.lyric_font_size}" style="width:100%" />
+                </div>
+              </div>
+              <div class="settings-divider" style="margin:16px 0"></div>
+              <div class="settings-toggle-row">
+                <div class="settings-toggle-copy">
+                  <label class="settings-toggle-title" for="chk-glow">Subtle Lyric Glow</label>
+                  <span class="settings-toggle-sub">Softly illuminates the active synced lyric line.</span>
+                </div>
+                <label class="settings-switch" aria-label="Subtle Lyric Glow">
+                  <input type="checkbox" id="chk-glow" ${state.lyric_glow ? "checked" : ""} />
+                  <span class="settings-switch-track"></span>
+                </label>
               </div>
             </div>
-          </div>
-            ` : `
-          </div>
-          <div class="exp-beginner-disclosure">
-            <span>Regional Weather &amp; 25-Font Studio are tucked away in Beginner mode.</span>
-            <button type="button" id="settings-toggle-beginner-appearance" class="btn-secondary" style="height:30px;font-size:12px;white-space:nowrap">Show Font &amp; Weather Options</button>
-          </div>
-            `}
-
-          <div class="settings-divider"></div>
-
-          <div class="settings-sublabel">
-            <span>Lyrics</span>
-            <span class="settings-subnote">Backdrop, glow &amp; lyric scale</span>
-          </div>
-          <div class="settings-stage-grid">
-            <div class="chip-row" style="margin:0">
-              ${["Blur", "Pulse", "Minimal"].map((e) =>
-                `<button class="mood-chip ${state.stage_effect === e ? "active" : ""}" data-set-effect="${e}">${e}</button>`
-              ).join("")}
-            </div>
-            <div class="settings-slider-wrap">
-              <div class="settings-slider-label">
-                <span>Lyric Font Size</span>
-                <strong id="lbl-fs">${Math.round(state.lyric_font_size)}px</strong>
-              </div>
-              <input type="range" id="rng-fs" min="18" max="42" step="1" value="${state.lyric_font_size}" style="width:100%" />
-            </div>
-            <label style="display:flex;align-items:center;gap:10px;cursor:pointer;white-space:nowrap">
-              <input type="checkbox" id="chk-glow" ${state.lyric_glow ? "checked" : ""} />
-              <span>Subtle Lyric Glow</span>
-            </label>
-          </div>
-        </div>
-
-        <!-- 2. BALANCED TWO-COLUMN UTILITY SECTIONS -->
-        <div class="settings-grid-two">
-          <div class="settings-col">
+          `,
+        },
+        {
+          id: "profile",
+          tab: "accounts",
+          tabLabel: "Accounts & Imports",
+          keywords: "profile display name nickname greeting local device user",
+          html: `
             <div class="panel-box">
               <div class="settings-section-head">
                 <h3>Profile &amp; Display Name</h3>
                 <span class="settings-section-meta">Local device only</span>
               </div>
-              <p class="settings-desc">
-                Choose what FREQ calls you on the Home screen and menus. Stored only on your device and never transmitted.
-              </p>
+              <p class="settings-desc">Name shown on the Home screen and menus—stored strictly on your device.</p>
               <div class="settings-inline-form">
                 <input id="settings-display-name" class="text-input" maxlength="40" placeholder="Enter your preferred name or nickname..." value="${esc(state.display_name || "")}" autocomplete="off" />
                 <button type="button" id="settings-save-display-name" class="btn-primary">Save</button>
                 ${(state.display_name || "").trim() ? `<button type="button" id="settings-clear-display-name" class="btn-secondary">Clear</button>` : ""}
               </div>
             </div>
-
-            ${isSpotifyMode() ? `
-            <div class="panel-box">
-              <div class="settings-section-head">
-                <h3>Spotify Session</h3>
-                <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
-              </div>
-              <p class="settings-desc">
-                ${state.spotify_signed_in
-                  ? `Signed in as ${esc(state.spotify_account || "Spotify Account")}. Spotify mode runs completely separate from YouTube Music.`
-                  : "Sign in with your regular Spotify email and 2FA code. Your credentials never pass through FREQ."}
-              </p>
-              <div class="settings-actions">
-                <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
-              </div>
-            </div>
-
-            <div class="panel-box">
-              <div class="settings-section-head">
-                <h3>Import Spotify Playlists</h3>
-              </div>
-              <p class="settings-desc">
-                Bring playlists from a previous Spotify account into your isolated Spotify space using a public Spotify playlist URL or CSV export.
-              </p>
-              <div class="settings-actions">
-                <button id="settings-sp-import-url" class="btn-spotify">Spotify Playlist URL</button>
-                <button id="settings-sp-import-csv" class="btn-secondary">Import Spotify CSV</button>
-              </div>
-            </div>
-            ` : `
-            <div class="panel-box">
-              <div class="settings-section-head">
-                <h3>YouTube Music Library &amp; Account</h3>
-              </div>
-              <p class="settings-desc">
-                FREQ automatically syncs your playlists, liked tracks, and subscribed artists on startup. Trigger a manual sync anytime after editing playlists on another device.
-              </p>
-              <div class="settings-actions">
-                <button id="settings-sync-library" class="btn-primary">${state.signed_in ? "Sync Library Now" : "Sign In to Sync Library"}</button>
-                <button id="settings-open-account" class="btn-secondary">Manage Google Account</button>
-              </div>
-            </div>
-
-            <div class="panel-box">
-              <div class="settings-section-head">
-                <h3>Spotify Integration</h3>
-                <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
-              </div>
-              <p class="settings-desc">
-                ${state.spotify_signed_in
-                  ? `Signed in as ${esc(state.spotify_account || "Spotify Account")}. Spotify mode runs in its own isolated view with the Spotify skin.`
-                  : "Sign in using your standard Spotify email and 2FA code. Opens an isolated Spotify space in the Spotify skin."}
-              </p>
-              <div class="settings-actions">
-                <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
-              </div>
-            </div>
-
-            ${(getExperienceLevel() !== "Beginner" || beginnerSettingsExpanded) ? `
-            <div class="panel-box">
-              <div class="settings-section-head">
-                <h3>Playlist Import &amp; Transfer</h3>
-              </div>
-              <p class="settings-desc">
-                Import playlists from Spotify, Apple Music, CSV files, or Last.fm and save them directly to your connected YouTube account.
-              </p>
-              <div class="settings-actions">
-                <button id="settings-import-csv" class="btn-primary">Import CSV &amp; Analyze Taste</button>
-                <button id="settings-import-spotify" class="btn-secondary">Spotify URL</button>
-                <button id="settings-import-apple" class="btn-secondary">Apple Music URL</button>
-                <button id="settings-import-lastfm" class="btn-secondary">Last.fm Profile</button>
-              </div>
-              ${(state.pending_import_batches || []).length ? `
-                <div class="batch-queue-box">
-                  <div style="font-size:12.5px;font-weight:600;margin-bottom:6px">Silent Background Batch Queue (YouTube Limit Pacing)</div>
-                  ${state.pending_import_batches.map((b) => `
-                    <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px">
-                      • <strong style="color:var(--text)">${esc(b.playlist_title)}</strong>: ${b.completed_tracks} / ${b.total_tracks} added (${b.remaining_tracks.length} remaining silently${b.priority_focus ? ` • Started with ${esc(b.priority_focus)}` : ""})
+          `,
+        },
+        ...(isSpotifyMode()
+          ? [
+              {
+                id: "spotify-session",
+                tab: "accounts",
+                tabLabel: "Accounts & Imports",
+                keywords: "spotify session account login sign in connected 2fa",
+                html: `
+                  <div class="panel-box">
+                    <div class="settings-section-head">
+                      <h3>Spotify Session</h3>
+                      <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
                     </div>
-                  `).join("")}
-                  <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
-                    <button id="settings-run-batch-now" class="btn-secondary" style="height:30px;font-size:12px">Run Next Batch Now</button>
-                    <button id="settings-clear-batches" class="btn-secondary" style="height:30px;font-size:12px">Cancel Queue</button>
+                    <p class="settings-desc">
+                      ${state.spotify_signed_in
+                        ? `Signed in as ${esc(state.spotify_account || "Spotify Account")} in an isolated Spotify space.`
+                        : "Sign in with Spotify email & 2FA—credentials never pass through FREQ."}
+                    </p>
+                    <div class="settings-actions">
+                      <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
+                    </div>
                   </div>
-                </div>
-              ` : ""}
-            </div>
-            ` : ""}
-            `}
-          </div>
-
-          <div class="settings-col">
-            ${(() => {
-              const curExp = getExperienceLevel();
-              const curExpMeta = getExperienceMeta(curExp);
-              const hasDismissedTips = getDismissedTipIds().size > 0;
-              return `
-                <div class="panel-box" id="settings-experience-panel">
-                  <div class="settings-section-head">
-                    <h3>Experience Preference</h3>
-                    <span class="settings-section-meta">${esc(curExpMeta.title)}</span>
+                `,
+              },
+              {
+                id: "spotify-import",
+                tab: "accounts",
+                tabLabel: "Accounts & Imports",
+                keywords: "import spotify playlists url csv transfer export",
+                html: `
+                  <div class="panel-box">
+                    <div class="settings-section-head">
+                      <h3>Import Spotify Playlists</h3>
+                    </div>
+                    <p class="settings-desc">Bring playlists into your Spotify space from a public playlist URL or CSV export.</p>
+                    <div class="settings-actions">
+                      <button id="settings-sp-import-url" class="btn-spotify">Spotify Playlist URL</button>
+                      <button id="settings-sp-import-csv" class="btn-secondary">Import Spotify CSV</button>
+                    </div>
                   </div>
-                  <p class="settings-desc">
-                    Choose how much guidance and customization FREQ surfaces. Every mode stays safe and reliable—you can switch anytime.
-                  </p>
-                  <div class="exp-settings-grid" role="radiogroup" aria-label="Experience preference">
-                    ${EXPERIENCE_OPTIONS.map((opt) => {
-                      const active = curExp === opt.id;
-                      return `
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked="${active ? "true" : "false"}"
-                          class="exp-settings-card ${active ? "active" : ""}"
-                          data-settings-exp="${opt.id}"
-                        >
-                          <div class="exp-settings-card-head">
-                            <span class="exp-settings-card-title">${esc(opt.title)}</span>
-                            <span class="exp-settings-card-short">${esc(opt.short)}</span>
+                `,
+              },
+            ]
+          : [
+              {
+                id: "yt-account",
+                tab: "accounts",
+                tabLabel: "Accounts & Imports",
+                keywords: "youtube music google account library sync playlists liked tracks sign in",
+                html: `
+                  <div class="panel-box">
+                    <div class="settings-section-head">
+                      <h3>YouTube Music Library &amp; Account</h3>
+                      <span class="settings-section-meta">${state.signed_in ? "Connected" : "Signed out"}</span>
+                    </div>
+                    <p class="settings-desc">Auto-syncs on startup; run a manual sync anytime after editing playlists elsewhere.</p>
+                    <div class="settings-actions">
+                      <button id="settings-sync-library" class="btn-primary">${state.signed_in ? "Sync Library Now" : "Sign In to Sync Library"}</button>
+                      <button id="settings-open-account" class="btn-secondary">Manage Google Account</button>
+                    </div>
+                  </div>
+                `,
+              },
+              {
+                id: "spotify-integration",
+                tab: "accounts",
+                tabLabel: "Accounts & Imports",
+                keywords: "spotify integration account sign in skin isolated space",
+                html: `
+                  <div class="panel-box">
+                    <div class="settings-section-head">
+                      <h3>Spotify Integration</h3>
+                      <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
+                    </div>
+                    <p class="settings-desc">
+                      ${state.spotify_signed_in
+                        ? `Signed in as ${esc(state.spotify_account || "Spotify Account")} in its own isolated Spotify space.`
+                        : "Connect Spotify to browse in an isolated space with the Spotify skin."}
+                    </p>
+                    <div class="settings-actions">
+                      <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
+                    </div>
+                  </div>
+                `,
+              },
+              {
+                id: "playlist-import",
+                tab: "accounts",
+                tabLabel: "Accounts & Imports",
+                keywords: "playlist import transfer csv spotify url apple music lastfm last.fm batch queue migrate",
+                html: (!isBeginner || beginnerSettingsExpanded) ? `
+                  <div class="panel-box">
+                    <div class="settings-section-head">
+                      <h3>Playlist Import &amp; Transfer</h3>
+                    </div>
+                    <p class="settings-desc">Import playlists from CSV, Spotify, Apple Music, or Last.fm directly into YouTube Music.</p>
+                    <div class="settings-actions">
+                      <button id="settings-import-csv" class="btn-primary">Import CSV &amp; Analyze Taste</button>
+                      <button id="settings-import-spotify" class="btn-secondary">Spotify URL</button>
+                      <button id="settings-import-apple" class="btn-secondary">Apple Music URL</button>
+                      <button id="settings-import-lastfm" class="btn-secondary">Last.fm Profile</button>
+                    </div>
+                    ${(state.pending_import_batches || []).length ? `
+                      <div class="batch-queue-box">
+                        <div style="font-size:12.5px;font-weight:600;margin-bottom:6px">Silent Background Batch Queue</div>
+                        ${state.pending_import_batches.map((b) => `
+                          <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px">
+                            • <strong style="color:var(--text)">${esc(b.playlist_title)}</strong>: ${b.completed_tracks} / ${b.total_tracks} added (${b.remaining_tracks.length} remaining${b.priority_focus ? ` • Started with ${esc(b.priority_focus)}` : ""})
                           </div>
-                          <span class="exp-settings-card-desc">${esc(opt.desc)}</span>
-                        </button>
-                      `;
-                    }).join("")}
+                        `).join("")}
+                        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+                          <button id="settings-run-batch-now" class="btn-secondary" style="height:30px;font-size:12px">Run Next Batch Now</button>
+                          <button id="settings-clear-batches" class="btn-secondary" style="height:30px;font-size:12px">Cancel Queue</button>
+                        </div>
+                      </div>
+                    ` : ""}
                   </div>
-                  ${(() => {
-                    const beginnerActions = [];
-                    if (curExp === "Beginner") {
-                      const guideDone = isBeginnerGuideCompleted();
-                      const learnedCount = GUIDE_TERMS_INDEX.filter((t) => getLearnedGuideTerms().has(t.id)).length;
-                      beginnerActions.push(
-                        `<button type="button" id="settings-open-guide-glossary" class="btn-secondary">${guideDone ? "Revisit Guide &amp; Checklist (Completed)" : `Open Guide &amp; Index of Terms (${learnedCount}/${GUIDE_TERMS_INDEX.length})`}</button>`
-                      );
-                    }
-                    if (curExp !== "Average" && hasDismissedTips && !(curExp === "Beginner" && isBeginnerGuideCompleted())) {
-                      beginnerActions.push(`<button type="button" id="settings-reset-exp-tips" class="btn-secondary">Restore Dismissed Tips</button>`);
-                    }
-                    if (curExp === "Beginner") {
-                      beginnerActions.push(`<button type="button" id="settings-toggle-beginner-tools" class="btn-secondary">${beginnerSettingsExpanded ? "Hide Advanced Tools" : "Show More Tools &amp; Diagnostics"}</button>`);
-                    }
-                    return beginnerActions.length
-                      ? `<div class="settings-actions" style="margin-top:12px">${beginnerActions.join("")}</div>`
-                      : "";
-                  })()}
-                </div>
-              `;
-            })()}
+                ` : `
+                  <div class="panel-box">
+                    <div class="settings-section-head">
+                      <h3>Playlist Import &amp; Transfer</h3>
+                      <span class="settings-section-meta">Hidden in Beginner mode</span>
+                    </div>
+                    <div class="exp-beginner-disclosure" style="margin-top:0">
+                      <span>CSV, Spotify, Apple Music, and Last.fm importers are tucked away.</span>
+                      <button type="button" class="btn-secondary" data-reveal-beginner-tools="1" style="height:30px;font-size:12px;white-space:nowrap">Show Import Tools</button>
+                    </div>
+                  </div>
+                `,
+              },
+            ]),
+        {
+          id: "experience",
+          tab: "discovery",
+          tabLabel: "Discovery & Experience",
+          keywords: "experience preference beginner average power user tips banners guide glossary disable turn off hints",
+          html: `
+            <div class="panel-box" id="settings-experience-panel">
+              <div class="settings-section-head">
+                <h3>Experience Preference</h3>
+                <span class="settings-section-meta">${esc(curExpMeta.title)}</span>
+              </div>
+              <p class="settings-desc">Choose how much guidance and customization FREQ surfaces—switch anytime.</p>
+              <div class="exp-settings-grid" role="radiogroup" aria-label="Experience preference">
+                ${EXPERIENCE_OPTIONS.map((opt) => {
+                  const active = curExp === opt.id;
+                  return `
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked="${active ? "true" : "false"}"
+                      class="exp-settings-card ${active ? "active" : ""}"
+                      data-settings-exp="${opt.id}"
+                    >
+                      <div class="exp-settings-card-head">
+                        <span class="exp-settings-card-title">${esc(opt.title)}</span>
+                        <span class="exp-settings-card-short">${esc(opt.short)}</span>
+                      </div>
+                      <span class="exp-settings-card-desc">${esc(opt.desc)}</span>
+                    </button>
+                  `;
+                }).join("")}
+              </div>
 
+              <div class="settings-divider" style="margin:16px 0"></div>
+
+              <div class="settings-toggle-row">
+                <div class="settings-toggle-copy">
+                  <label class="settings-toggle-title" for="settings-exp-tips-toggle">Show contextual tips</label>
+                  <span class="settings-toggle-sub">
+                    ${curExp === "Average"
+                      ? "Average User mode stays tip-free. This switch applies when using Beginner or Advanced Power User."
+                      : tipsDisabled
+                        ? `Tips are turned off while keeping your ${esc(curExpMeta.title)} layout.`
+                        : `Subtle one-line tips for ${esc(curExpMeta.title)} mode. Turn off anytime here or directly on a tip.`}
+                  </span>
+                </div>
+                <label class="settings-switch" aria-label="Show contextual tips">
+                  <input type="checkbox" id="settings-exp-tips-toggle" ${!tipsDisabled && curExp !== "Average" ? "checked" : ""} ${curExp === "Average" ? "disabled" : ""} />
+                  <span class="settings-switch-track"></span>
+                </label>
+              </div>
+
+              ${(() => {
+                const actions = [];
+                if (isBeginner) {
+                  const guideDone = isBeginnerGuideCompleted();
+                  const learnedCount = GUIDE_TERMS_INDEX.filter((t) => getLearnedGuideTerms().has(t.id)).length;
+                  actions.push(
+                    `<button type="button" id="settings-open-guide-glossary" class="btn-secondary">${guideDone ? "Revisit Guide &amp; Terms" : `Guide &amp; Terms (${learnedCount}/${GUIDE_TERMS_INDEX.length})`}</button>`
+                  );
+                }
+                if (curExp !== "Average" && !tipsDisabled && hasDismissedTips && !(isBeginner && isBeginnerGuideCompleted())) {
+                  actions.push(`<button type="button" id="settings-reset-exp-tips" class="btn-secondary">Restore Dismissed Tips</button>`);
+                }
+                if (isBeginner) {
+                  actions.push(`<button type="button" id="settings-toggle-beginner-tools" class="btn-secondary">${beginnerSettingsExpanded ? "Hide Advanced Tools" : "Show Advanced Tools"}</button>`);
+                }
+                return actions.length ? `<div class="settings-actions" style="margin-top:12px">${actions.join("")}</div>` : "";
+              })()}
+            </div>
+          `,
+        },
+        {
+          id: "startup",
+          tab: "discovery",
+          tabLabel: "Discovery & Experience",
+          keywords: "startup platform launcher remember choice music buffet taste seeds discovery shelves",
+          html: `
             <div class="panel-box">
               <div class="settings-section-head">
                 <h3>Startup &amp; Discovery</h3>
               </div>
-              <p class="settings-desc">
-                Choose whether FREQ remembers your streaming platform on launch or refine the taste seeds used to shape your discovery shelves.
-              </p>
-              <label style="display:flex;align-items:center;gap:10px;margin-bottom:14px;cursor:pointer">
-                <input type="checkbox" id="settings-remember-plat" ${state.remember_platform ? "checked" : ""} />
-                <span>Remember my platform choice on startup</span>
-              </label>
+              <div class="settings-toggle-row" style="margin-bottom:14px">
+                <div class="settings-toggle-copy">
+                  <label class="settings-toggle-title" for="settings-remember-plat">Remember platform choice on startup</label>
+                  <span class="settings-toggle-sub">Skip the Platform Launcher and open straight into your last space.</span>
+                </div>
+                <label class="settings-switch" aria-label="Remember platform choice on startup">
+                  <input type="checkbox" id="settings-remember-plat" ${state.remember_platform ? "checked" : ""} />
+                  <span class="settings-switch-track"></span>
+                </label>
+              </div>
               <div class="settings-actions">
                 <button id="settings-open-launcher" class="btn-secondary">Open Platform Launcher</button>
                 <button id="settings-tune-buffet" class="btn-secondary">Tune My Music Buffet</button>
               </div>
             </div>
-
-            ${(getExperienceLevel() !== "Beginner" || beginnerSettingsExpanded) ? (() => {
-              const ref = state.artist_reference || {};
-              const localFallback = collectArtistReferencePayload(gatherActiveLibrarySources());
-              const artistCount = Number(ref.artist_count || localFallback.artists.length || 0);
-              const collabCount = Number(ref.collab_pair_count || localFallback.collabPairs.length || 0);
-              const mappedCount = Number(ref.mapped_artist_count || 0);
-              const isSyncingRef = Boolean(ref.syncing);
-              const refPath = String(ref.file_path || "artists.txt");
-              const lastSyncTxt = ref.last_synced_at
-                ? `Last resynced ${new Date(ref.last_synced_at * 1000).toLocaleString()}`
-                : "Auto-syncs in the background from your playlists";
-              return `
-                <div class="panel-box" id="settings-artist-ref-panel">
-                  <div class="settings-section-head">
-                    <h3>Artist Reference &amp; Discovery Sync</h3>
-                    <span class="settings-section-meta">Music-Map &amp; Collab Cloud</span>
-                  </div>
-                  <p class="settings-desc">
-                    FREQ maintains a strictly deduplicated local list of your playlist artists and bridges the genre clouds of artists who collaborate together. If suggested artists or Community Playlists ever drift, resync cleanly from your local artist file.
-                  </p>
-                  <div class="artist-ref-stats">
-                    <div class="artist-ref-stat">
-                      <span class="artist-ref-stat-val">${artistCount}</span>
-                      <span class="artist-ref-stat-lbl">Tracked Artists</span>
-                    </div>
-                    <div class="artist-ref-stat">
-                      <span class="artist-ref-stat-val">${collabCount}</span>
-                      <span class="artist-ref-stat-lbl">Collab Bridges</span>
-                    </div>
-                    <div class="artist-ref-stat">
-                      <span class="artist-ref-stat-val">${mappedCount}</span>
-                      <span class="artist-ref-stat-lbl">Mapped Profiles</span>
-                    </div>
-                  </div>
-                  <div class="artist-ref-meta-row">
-                    <span class="artist-ref-path" title="${esc(refPath)}">${esc(refPath)}</span>
-                    <span class="artist-ref-sync-note">${esc(isSyncingRef ? (ref.sync_progress || "Resyncing via Music-Map...") : lastSyncTxt)}</span>
-                  </div>
-                  <div class="settings-actions">
-                    <button id="settings-resync-artist-ref" class="btn-primary" ${isSyncingRef ? "disabled" : ""}>
-                      ${isSyncingRef ? "Resyncing Artist Map..." : "Resync Suggestions & Playlists"}
-                    </button>
-                    <button id="settings-open-artist-ref" class="btn-secondary">Open artists.txt</button>
-                  </div>
+          `,
+        },
+        {
+          id: "artist-ref",
+          tab: "discovery",
+          tabLabel: "Discovery & Experience",
+          keywords: "artist reference discovery sync music-map collab cloud artists.txt community playlists suggestions",
+          html: (!isBeginner || beginnerSettingsExpanded) ? `
+            <div class="panel-box" id="settings-artist-ref-panel">
+              <div class="settings-section-head">
+                <h3>Artist Reference &amp; Discovery Sync</h3>
+                <span class="settings-section-meta">Music-Map &amp; Collab Cloud</span>
+              </div>
+              <p class="settings-desc">Deduplicated local playlist artist list used to keep Explore suggestions and Community Playlists aligned.</p>
+              <div class="artist-ref-stats">
+                <div class="artist-ref-stat">
+                  <span class="artist-ref-stat-val">${artistCount}</span>
+                  <span class="artist-ref-stat-lbl">Tracked Artists</span>
                 </div>
-              `;
-            })() : ""}
-
+                <div class="artist-ref-stat">
+                  <span class="artist-ref-stat-val">${collabCount}</span>
+                  <span class="artist-ref-stat-lbl">Collab Bridges</span>
+                </div>
+                <div class="artist-ref-stat">
+                  <span class="artist-ref-stat-val">${mappedCount}</span>
+                  <span class="artist-ref-stat-lbl">Mapped Profiles</span>
+                </div>
+              </div>
+              <div class="artist-ref-meta-row">
+                <span class="artist-ref-path" title="${esc(refPath)}">${esc(refPath)}</span>
+                <span class="artist-ref-sync-note">${esc(isSyncingRef ? (ref.sync_progress || "Resyncing via Music-Map...") : lastSyncTxt)}</span>
+              </div>
+              <div class="settings-actions">
+                <button id="settings-resync-artist-ref" class="btn-primary" ${isSyncingRef ? "disabled" : ""}>
+                  ${isSyncingRef ? "Resyncing Artist Map..." : "Resync Suggestions &amp; Playlists"}
+                </button>
+                <button id="settings-open-artist-ref" class="btn-secondary">Open artists.txt</button>
+              </div>
+            </div>
+          ` : `
+            <div class="panel-box" id="settings-artist-ref-panel">
+              <div class="settings-section-head">
+                <h3>Artist Reference &amp; Discovery Sync</h3>
+                <span class="settings-section-meta">Hidden in Beginner mode</span>
+              </div>
+              <div class="exp-beginner-disclosure" style="margin-top:0">
+                <span>Local artists.txt &amp; Music-Map sync tools are tucked away in Beginner mode.</span>
+                <button type="button" class="btn-secondary" data-reveal-beginner-tools="1" style="height:30px;font-size:12px;white-space:nowrap">Show Discovery Sync</button>
+              </div>
+            </div>
+          `,
+        },
+        {
+          id: "updates",
+          tab: "system",
+          tabLabel: "System & Updates",
+          keywords: "updates version changelog release notes github relaunch download check",
+          html: `
             <div class="panel-box">
               <div class="settings-section-head">
-                <h3>${getExperienceLevel() === "Beginner" && !beginnerSettingsExpanded ? "Updates" : "Updates &amp; Diagnostics"}</h3>
+                <h3>Updates</h3>
                 <span class="settings-section-meta" style="font-variant-numeric:tabular-nums">v${esc(state.version)}</span>
               </div>
               <p class="settings-desc">
@@ -8418,7 +9083,7 @@
                   ? esc(`${state.update_progress_msg || "Downloading update..."} (${state.update_progress_pct || 0}%)`)
                   : state.update_error
                     ? esc(`Last update error: ${state.update_error}`)
-                    : esc(state.update_info?.status_note || "Checks supermassive1/FREQ GitHub releases automatically.")}
+                    : esc(state.update_info?.status_note || "Checks GitHub releases automatically for new FREQ builds.")}
               </p>
               <div class="settings-actions">
                 <button id="settings-check-updates" class="btn-secondary" ${state.update_checking || state.update_in_progress ? "disabled" : ""}>
@@ -8427,241 +9092,444 @@
                 <button id="settings-view-changelog" class="btn-secondary">View What's New</button>
                 ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary" ${state.update_in_progress ? "disabled" : ""}>${state.update_in_progress ? `Downloading (${state.update_progress_pct || 0}%)...` : `Update to v${esc(state.update_info.latest_version)} &amp; Relaunch`}</button>` : ""}
               </div>
-
-              ${(getExperienceLevel() !== "Beginner" || beginnerSettingsExpanded) ? `
-              <div class="settings-divider"></div>
-
-              <p class="settings-desc" style="margin-bottom:10px">
-                Toggle verbose player &amp; engine logging or inspect the local logs folder.
-              </p>
+            </div>
+          `,
+        },
+        {
+          id: "diagnostics",
+          tab: "system",
+          tabLabel: "System & Updates",
+          keywords: "diagnostics debug logging logs folder troubleshoot verbose engine",
+          html: (!isBeginner || beginnerSettingsExpanded) ? `
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Diagnostics &amp; Logs</h3>
+              </div>
+              <div class="settings-toggle-row" style="margin-bottom:14px">
+                <div class="settings-toggle-copy">
+                  <label class="settings-toggle-title" for="settings-log-toggle">Verbose Debug Logging</label>
+                  <span class="settings-toggle-sub">Write detailed player and engine diagnostics to your local logs folder.</span>
+                </div>
+                <label class="settings-switch" aria-label="Verbose Debug Logging">
+                  <input type="checkbox" id="settings-log-toggle" ${state.debug_logging ? "checked" : ""} />
+                  <span class="settings-switch-track"></span>
+                </label>
+              </div>
               <div class="settings-actions">
-                <button id="settings-log-toggle" class="${state.debug_logging ? "btn-primary" : "btn-secondary"}">
-                  ${state.debug_logging ? "Debug Logging: ON" : "Debug Logging: OFF"}
-                </button>
                 <button id="settings-open-logs" class="btn-secondary">Open Logs Folder</button>
               </div>
-              ` : ""}
             </div>
+          ` : `
+            <div class="panel-box">
+              <div class="settings-section-head">
+                <h3>Diagnostics &amp; Logs</h3>
+                <span class="settings-section-meta">Hidden in Beginner mode</span>
+              </div>
+              <div class="exp-beginner-disclosure" style="margin-top:0">
+                <span>Verbose logging and local log tools are tucked away in Beginner mode.</span>
+                <button type="button" class="btn-secondary" data-reveal-beginner-tools="1" style="height:30px;font-size:12px;white-space:nowrap">Show Diagnostics</button>
+              </div>
+            </div>
+          `,
+        },
+      ];
+
+      return sections;
+    };
+
+    const renderPanelsMarkup = () => {
+      const sections = buildSettingsSections();
+      const q = (settingsSearchQuery || "").trim().toLowerCase();
+      if (q) {
+        const tokens = q.split(/\s+/).filter(Boolean);
+        const matches = sections.filter((s) => {
+          const hay = `${s.tabLabel} ${s.keywords}`.toLowerCase();
+          return tokens.every((tok) => hay.includes(tok));
+        });
+        if (!matches.length) {
+          return `
+            <div class="panel-box settings-search-empty">
+              <p>No settings match <strong>"${esc(settingsSearchQuery.trim())}"</strong>.</p>
+              <button type="button" id="settings-clear-search-empty" class="btn-secondary">Clear Search</button>
+            </div>
+          `;
+        }
+        return `
+          <div class="settings-search-status">
+            Showing ${matches.length} matching ${matches.length === 1 ? "section" : "sections"} across Settings
           </div>
+          <div class="settings-panel-stack">
+            ${matches.map((s) => `
+              <div class="settings-search-match">
+                <div class="settings-search-cat">${esc(s.tabLabel)}</div>
+                ${s.html}
+              </div>
+            `).join("")}
+          </div>
+        `;
+      }
+
+      const activeSections = sections.filter((s) => s.tab === settingsTab);
+      return `<div class="settings-panel-stack">${activeSections.map((s) => s.html).join("")}</div>`;
+    };
+
+    const bindSettingsPanelEvents = (host) => {
+      if (!host) return;
+
+      host.querySelectorAll("[data-set-theme]").forEach((b) => {
+        b.addEventListener("click", () => {
+          const chosen = b.dataset.setTheme;
+          if (!chosen) return;
+          const liveObj = LIVE_THEMES.find((t) => t.id === chosen);
+          if (liveObj) {
+            if (activeTheme === chosen) return;
+            openLiveThemeConfirmModal(liveObj);
+            return;
+          }
+          recordRetroThemeVisit(chosen, true);
+          invoke("update_settings", { patch: { theme_mode: chosen } });
+        });
+      });
+
+      $("btn-live-return-standard")?.addEventListener("click", () => {
+        invoke("update_settings", { patch: { theme_mode: "Ambient" } });
+      });
+
+      $("settings-apply-theme-launcher")?.addEventListener("change", (e) => {
+        const enabled = !!e.target.checked;
+        invoke("update_settings", { patch: { apply_theme_to_launcher: enabled } });
+        showToast(
+          enabled
+            ? `Launcher Hub now uses ${activeThemeObj.label}.`
+            : "Launcher Hub set to classic dark mode.",
+          false
+        );
+      });
+
+      $("settings-preview-launcher-theme")?.addEventListener("click", () => {
+        openLauncher();
+      });
+
+      $("settings-weather-region")?.addEventListener("change", (e) => {
+        const sel = e.target;
+        const val = String(sel.value || "");
+        const label = sel.options?.[sel.selectedIndex]?.text || "";
+        invoke("update_settings", { patch: { weather_region: val } });
+        showToast(val ? `Regional weather set to ${label}.` : "Regional weather turned off.", false);
+      });
+
+      // Universal 25-Font Live Previewer
+      const previewStage = $("font-preview-stage");
+      const previewName = $("font-preview-name");
+      const previewBadge = $("font-preview-badge");
+      const updateFontPreview = (fontName, isPreviewOnly) => {
+        if (!previewStage) return;
+        if (!fontName) {
+          previewStage.style.fontFamily = "";
+          if (previewName) previewName.textContent = `${activeThemeObj.label} Default`;
+          if (previewBadge) previewBadge.textContent = "Theme Default";
+          return;
+        }
+        ensureFontLoaded(fontName);
+        previewStage.style.fontFamily = fontCssStack(fontName);
+        if (previewName) previewName.textContent = fontName;
+        if (previewBadge) {
+          previewBadge.textContent = !isPreviewOnly || activeFont.toLowerCase() === fontName.toLowerCase()
+            ? "Applied"
+            : "Live Preview";
+        }
+      };
+
+      const bindFontButtons = () => {
+        const listEl = $("settings-font-list");
+        if (!listEl) return;
+        listEl.querySelectorAll("[data-font-choice]").forEach((btn) => {
+          const fname = btn.dataset.fontChoice;
+          btn.addEventListener("mouseenter", () => updateFontPreview(fname, true));
+          btn.addEventListener("focus", () => updateFontPreview(fname, true));
+          btn.addEventListener("click", () => {
+            applyUniversalFont(fname);
+            invoke("update_settings", { patch: { ui_font: fname } });
+            showToast(`Font set to ${fname}`, false);
+          });
+        });
+        listEl.onmouseleave = () => updateFontPreview(activeFont, false);
+      };
+      bindFontButtons();
+
+      $("settings-font-filter")?.addEventListener("input", (e) => {
+        fontFilterQuery = e.target.value || "";
+        const listEl = $("settings-font-list");
+        if (listEl) {
+          listEl.innerHTML = renderFontButtons(fontFilterQuery);
+          bindFontButtons();
+        }
+      });
+
+      $("settings-font-default")?.addEventListener("click", () => {
+        applyUniversalFont("");
+        invoke("update_settings", { patch: { ui_font: "" } });
+        showToast("Using theme default font", false);
+      });
+
+      // Lyrics Stage controls
+      host.querySelectorAll("[data-set-effect]").forEach((b) => {
+        b.addEventListener("click", () => invoke("update_settings", { patch: { stage_effect: b.dataset.setEffect } }));
+      });
+      $("chk-glow")?.addEventListener("change", (e) => invoke("update_settings", { patch: { lyric_glow: e.target.checked } }));
+      $("rng-fs")?.addEventListener("input", (e) => {
+        const lbl = $("lbl-fs");
+        if (lbl) lbl.textContent = `${e.target.value}px`;
+        invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
+      });
+
+      // Profile Display Name
+      const saveSettingsName = (val) => {
+        const clean = String(val || "").trim().slice(0, 40);
+        invoke("update_settings", { patch: { display_name: clean } });
+        showToast(clean ? `FREQ will call you ${clean}.` : "Display name cleared.", false);
+      };
+      $("settings-save-display-name")?.addEventListener("click", () => {
+        saveSettingsName($("settings-display-name")?.value || "");
+      });
+      $("settings-clear-display-name")?.addEventListener("click", () => {
+        saveSettingsName("");
+      });
+      $("settings-display-name")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          saveSettingsName(e.target.value);
+        }
+      });
+
+      // Accounts, Imports, Startup, Updates & Diagnostics
+      $("settings-sync-library")?.addEventListener("click", () => {
+        if (state?.signed_in) {
+          invoke("bootstrap_profile");
+          showToast("Syncing your YouTube Music library...", false);
+        } else {
+          openAccountModal();
+        }
+      });
+      $("settings-open-account")?.addEventListener("click", () => openAccountModal());
+      $("settings-open-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
+      $("settings-sp-import-url")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+      $("settings-sp-import-csv")?.addEventListener("click", () => openSpotifyPlaylistImportModal("csv"));
+      $("settings-import-csv")?.addEventListener("click", () => openPlaylistImportModal("Csv"));
+      $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
+      $("settings-import-apple")?.addEventListener("click", () => openPlaylistImportModal("AppleMusic"));
+      $("settings-import-lastfm")?.addEventListener("click", () => openPlaylistImportModal("LastFm"));
+      $("settings-run-batch-now")?.addEventListener("click", () => invoke("run_pending_batches_now"));
+      $("settings-clear-batches")?.addEventListener("click", () => invoke("clear_pending_batches"));
+      $("settings-log-toggle")?.addEventListener("change", (e) => {
+        invoke("update_settings", { patch: { debug_logging: !!e.target.checked } });
+      });
+      $("settings-open-logs")?.addEventListener("click", () => {
+        invoke("open_logs_folder");
+      });
+      $("settings-remember-plat")?.addEventListener("change", (e) => {
+        invoke("update_settings", { patch: { remember_platform: e.target.checked } });
+      });
+      $("settings-open-launcher")?.addEventListener("click", () => {
+        openLauncher();
+      });
+      $("settings-tune-buffet")?.addEventListener("click", () => {
+        openTasteModal();
+      });
+      $("settings-resync-artist-ref")?.addEventListener("click", async () => {
+        try {
+          const { artists, collabPairs } = collectArtistReferencePayload(gatherActiveLibrarySources());
+          if (artists.length) {
+            await invoke("sync_library_artists", { artists, collabPairs });
+          }
+          await invoke("resync_artist_reference", { forceClear: true });
+          showToast("Resyncing suggested artists & Community Playlists from artists.txt...", false);
+        } catch (err) {
+          showToast(String(err || "Could not resync artist reference."), true);
+        }
+      });
+      $("settings-open-artist-ref")?.addEventListener("click", () => {
+        invoke("open_artist_reference_file").catch((err) => {
+          showToast(String(err || "Could not open artists.txt"), true);
+        });
+      });
+
+      // Experience Preference & Tips controls
+      host.querySelectorAll("[data-settings-exp]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const chosen = btn.dataset.settingsExp;
+          if (!chosen) return;
+          setExperienceLevel(chosen, { showFeedback: true });
+        });
+      });
+      $("settings-exp-tips-toggle")?.addEventListener("change", (e) => {
+        const showTips = !!e.target.checked;
+        setExperienceTipsDisabled(!showTips);
+        showToast(
+          showTips
+            ? "Contextual tips enabled for your current experience mode."
+            : "Contextual tips turned off across FREQ.",
+          false
+        );
+        renderSettings();
+      });
+      $("settings-open-guide-glossary")?.addEventListener("click", () => {
+        openGuideGlossaryModal();
+      });
+      $("settings-reset-exp-tips")?.addEventListener("click", () => {
+        resetDismissedTips();
+        setExperienceTipsDisabled(false);
+        showToast("All tips restored for your current experience mode.", false);
+        renderSettings();
+      });
+      $("settings-toggle-beginner-tools")?.addEventListener("click", () => {
+        beginnerSettingsExpanded = !beginnerSettingsExpanded;
+        renderSettings();
+      });
+      host.querySelectorAll("[data-reveal-beginner-tools]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          beginnerSettingsExpanded = true;
+          renderSettings();
+        });
+      });
+      $("settings-toggle-beginner-appearance")?.addEventListener("click", () => {
+        beginnerAppearanceExpanded = true;
+        renderSettings();
+      });
+
+      $("settings-view-changelog")?.addEventListener("click", () => openReleaseNotesModal(false));
+      $("settings-check-updates")?.addEventListener("click", () => {
+        updateDismissed = false;
+        invoke("check_for_updates", { manual: true });
+      });
+      $("settings-install-update")?.addEventListener("click", () => {
+        invoke("install_update");
+      });
+      $("settings-clear-search-empty")?.addEventListener("click", () => {
+        settingsSearchQuery = "";
+        renderSettings();
+        $("settings-search-input")?.focus();
+      });
+    };
+
+    main.innerHTML = `
+      <div class="settings-page">
+        <div class="settings-header-row">
+          <div>
+            <div class="shelf-kicker">PREFERENCES &amp; APPEARANCE</div>
+            <h1 class="shelf-title">Settings</h1>
+          </div>
+          <div class="settings-search-wrap">
+            <svg class="settings-search-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input
+              type="text"
+              id="settings-search-input"
+              class="settings-search-input"
+              placeholder="Search settings..."
+              value="${esc(settingsSearchQuery)}"
+              autocomplete="off"
+              aria-label="Search settings"
+            />
+            <button
+              type="button"
+              id="settings-search-clear"
+              class="settings-search-clear ${settingsSearchQuery.trim() ? "" : "hidden"}"
+              aria-label="Clear settings search"
+              title="Clear search"
+            >✕</button>
+          </div>
+        </div>
+
+        <div class="settings-tab-bar" role="tablist" aria-label="Settings categories">
+          ${SETTINGS_TABS.map((t) => {
+            const isActive = !settingsSearchQuery.trim() && settingsTab === t.id;
+            return `
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${isActive ? "true" : "false"}"
+                class="settings-tab-btn ${isActive ? "active" : ""}"
+                data-settings-tab="${t.id}"
+              >${esc(t.label)}</button>
+            `;
+          }).join("")}
+        </div>
+
+        <div id="settings-panels-host">
+          ${renderPanelsMarkup()}
         </div>
       </div>
     `;
 
-    // Wire Theme Swatches (Live Themes prompt with a resource-usage notice before loading)
-    main.querySelectorAll("[data-set-theme]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const chosen = b.dataset.setTheme;
-        if (!chosen) return;
-        const liveObj = LIVE_THEMES.find((t) => t.id === chosen);
-        if (liveObj) {
-          if (activeTheme === chosen) return;
-          openLiveThemeConfirmModal(liveObj);
-          return;
-        }
-        recordRetroThemeVisit(chosen, true);
-        invoke("update_settings", { patch: { theme_mode: chosen } });
+    const panelsHost = $("settings-panels-host");
+    const searchInput = $("settings-search-input");
+    const searchClearBtn = $("settings-search-clear");
+
+    const syncTabBarActive = () => {
+      const searching = Boolean((settingsSearchQuery || "").trim());
+      main.querySelectorAll("[data-settings-tab]").forEach((btn) => {
+        const isActive = !searching && btn.dataset.settingsTab === settingsTab;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", isActive ? "true" : "false");
       });
-    });
-
-    $("btn-live-return-standard")?.addEventListener("click", () => {
-      invoke("update_settings", { patch: { theme_mode: "Ambient" } });
-    });
-
-    $("settings-apply-theme-launcher")?.addEventListener("change", (e) => {
-      const enabled = !!e.target.checked;
-      invoke("update_settings", { patch: { apply_theme_to_launcher: enabled } });
-      showToast(
-        enabled
-          ? `Launcher Hub now uses ${activeThemeObj.label}.`
-          : "Launcher Hub set to classic dark mode.",
-        false
-      );
-    });
-
-    $("settings-preview-launcher-theme")?.addEventListener("click", () => {
-      openLauncher();
-    });
-
-    // Wire Privacy-First Regional Weather selector
-    $("settings-weather-region")?.addEventListener("change", (e) => {
-      const sel = e.target;
-      const val = String(sel.value || "");
-      const label = sel.options?.[sel.selectedIndex]?.text || "";
-      invoke("update_settings", { patch: { weather_region: val } });
-      showToast(val ? `Regional weather set to ${label}.` : "Regional weather turned off.", false);
-    });
-
-    // Wire Universal 25-Font Live Previewer
-    const previewStage = $("font-preview-stage");
-    const previewName = $("font-preview-name");
-    const previewBadge = $("font-preview-badge");
-    const updateFontPreview = (fontName, isPreviewOnly) => {
-      if (!previewStage) return;
-      if (!fontName) {
-        previewStage.style.fontFamily = "";
-        if (previewName) previewName.textContent = `${activeThemeObj.label} Default`;
-        if (previewBadge) previewBadge.textContent = "Theme Default";
-        return;
-      }
-      ensureFontLoaded(fontName);
-      previewStage.style.fontFamily = fontCssStack(fontName);
-      if (previewName) previewName.textContent = fontName;
-      if (previewBadge) {
-        previewBadge.textContent = !isPreviewOnly || activeFont.toLowerCase() === fontName.toLowerCase()
-          ? "Applied"
-          : "Live Preview";
+      if (searchClearBtn) {
+        searchClearBtn.classList.toggle("hidden", !searching);
       }
     };
 
-    const bindFontButtons = () => {
-      const listEl = $("settings-font-list");
-      if (!listEl) return;
-      listEl.querySelectorAll("[data-font-choice]").forEach((btn) => {
-        const fname = btn.dataset.fontChoice;
-        btn.addEventListener("mouseenter", () => updateFontPreview(fname, true));
-        btn.addEventListener("focus", () => updateFontPreview(fname, true));
-        btn.addEventListener("click", () => {
-          applyUniversalFont(fname);
-          invoke("update_settings", { patch: { ui_font: fname } });
-          showToast(`Font set to ${fname}`, false);
-        });
-      });
-      listEl.onmouseleave = () => updateFontPreview(activeFont, false);
+    const refreshPanelsInPlace = () => {
+      if (!panelsHost) return;
+      panelsHost.innerHTML = renderPanelsMarkup();
+      bindSettingsPanelEvents(panelsHost);
+      syncTabBarActive();
     };
-    bindFontButtons();
 
-    $("settings-font-filter")?.addEventListener("input", (e) => {
-      fontFilterQuery = e.target.value || "";
-      const listEl = $("settings-font-list");
-      if (listEl) {
-        listEl.innerHTML = renderFontButtons(fontFilterQuery);
-        bindFontButtons();
-      }
-    });
-
-    $("settings-font-default")?.addEventListener("click", () => {
-      applyUniversalFont("");
-      invoke("update_settings", { patch: { ui_font: "" } });
-      showToast("Using theme default font", false);
-    });
-
-    // Wire Lyrics Stage controls
-    main.querySelectorAll("[data-set-effect]").forEach((b) => {
-      b.addEventListener("click", () => invoke("update_settings", { patch: { stage_effect: b.dataset.setEffect } }));
-    });
-    $("chk-glow")?.addEventListener("change", (e) => invoke("update_settings", { patch: { lyric_glow: e.target.checked } }));
-    $("rng-fs")?.addEventListener("input", (e) => {
-      $("lbl-fs").textContent = `${e.target.value}px`;
-      invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
-    });
-
-    // Wire Profile Display Name
-    const saveSettingsName = (val) => {
-      const clean = String(val || "").trim().slice(0, 40);
-      invoke("update_settings", { patch: { display_name: clean } });
-      showToast(clean ? `FREQ will call you ${clean}.` : "Display name cleared.", false);
-    };
-    $("settings-save-display-name")?.addEventListener("click", () => {
-      saveSettingsName($("settings-display-name")?.value || "");
-    });
-    $("settings-clear-display-name")?.addEventListener("click", () => {
-      saveSettingsName("");
-    });
-    $("settings-display-name")?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        saveSettingsName(e.target.value);
-      }
-    });
-
-    // Wire Library, Import, Startup, Updates & Diagnostics
-    $("settings-sync-library")?.addEventListener("click", () => {
-      if (state?.signed_in) {
-        invoke("bootstrap_profile");
-        showToast("Syncing your YouTube Music library...", false);
-      } else {
-        openAccountModal();
-      }
-    });
-    $("settings-open-account")?.addEventListener("click", () => openAccountModal());
-    $("settings-open-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
-    $("settings-sp-import-url")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
-    $("settings-sp-import-csv")?.addEventListener("click", () => openSpotifyPlaylistImportModal("csv"));
-    $("settings-import-csv")?.addEventListener("click", () => openPlaylistImportModal("Csv"));
-    $("settings-import-spotify")?.addEventListener("click", () => openPlaylistImportModal("Spotify"));
-    $("settings-import-apple")?.addEventListener("click", () => openPlaylistImportModal("AppleMusic"));
-    $("settings-import-lastfm")?.addEventListener("click", () => openPlaylistImportModal("LastFm"));
-    $("settings-run-batch-now")?.addEventListener("click", () => invoke("run_pending_batches_now"));
-    $("settings-clear-batches")?.addEventListener("click", () => invoke("clear_pending_batches"));
-    $("settings-log-toggle")?.addEventListener("click", () => {
-      invoke("update_settings", { patch: { debug_logging: !state.debug_logging } });
-    });
-    $("settings-open-logs")?.addEventListener("click", () => {
-      invoke("open_logs_folder");
-    });
-    $("settings-remember-plat")?.addEventListener("change", (e) => {
-      invoke("update_settings", { patch: { remember_platform: e.target.checked } });
-    });
-    $("settings-open-launcher")?.addEventListener("click", () => {
-      openLauncher();
-    });
-    $("settings-tune-buffet")?.addEventListener("click", () => {
-      openTasteModal();
-    });
-    $("settings-resync-artist-ref")?.addEventListener("click", async () => {
-      try {
-        const { artists, collabPairs } = collectArtistReferencePayload(gatherActiveLibrarySources());
-        if (artists.length) {
-          await invoke("sync_library_artists", { artists, collabPairs });
-        }
-        await invoke("resync_artist_reference", { forceClear: true });
-        showToast("Resyncing suggested artists & Community Playlists from artists.txt...", false);
-      } catch (err) {
-        showToast(String(err || "Could not resync artist reference."), true);
-      }
-    });
-    $("settings-open-artist-ref")?.addEventListener("click", () => {
-      invoke("open_artist_reference_file").catch((err) => {
-        showToast(String(err || "Could not open artists.txt"), true);
-      });
-    });
-    // Wire Experience Preference & Beginner Disclosure toggles
-    main.querySelectorAll("[data-settings-exp]").forEach((btn) => {
+    main.querySelectorAll("[data-settings-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const chosen = btn.dataset.settingsExp;
-        if (!chosen) return;
-        setExperienceLevel(chosen, { showFeedback: true });
+        settingsTab = btn.dataset.settingsTab || "appearance";
+        if (settingsSearchQuery) {
+          settingsSearchQuery = "";
+          if (searchInput) searchInput.value = "";
+        }
+        refreshPanelsInPlace();
       });
     });
-    $("settings-open-guide-glossary")?.addEventListener("click", () => {
-      openGuideGlossaryModal();
-    });
-    $("settings-reset-exp-tips")?.addEventListener("click", () => {
-      resetDismissedTips();
-      showToast("All tips restored for your current experience mode.", false);
-      renderMain();
-    });
-    $("settings-toggle-beginner-tools")?.addEventListener("click", () => {
-      beginnerSettingsExpanded = !beginnerSettingsExpanded;
-      renderMain();
-    });
-    $("settings-toggle-beginner-appearance")?.addEventListener("click", () => {
-      beginnerAppearanceExpanded = true;
-      renderMain();
+
+    searchInput?.addEventListener("input", (e) => {
+      settingsSearchQuery = e.target.value || "";
+      refreshPanelsInPlace();
     });
 
-    $("settings-view-changelog")?.addEventListener("click", () => openReleaseNotesModal(false));
-    $("settings-check-updates")?.addEventListener("click", () => {
-      updateDismissed = false;
-      invoke("check_for_updates", { manual: true });
+    searchInput?.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && settingsSearchQuery) {
+        e.preventDefault();
+        settingsSearchQuery = "";
+        searchInput.value = "";
+        refreshPanelsInPlace();
+      }
     });
-    $("settings-install-update")?.addEventListener("click", () => {
-      invoke("install_update");
+
+    searchClearBtn?.addEventListener("click", () => {
+      settingsSearchQuery = "";
+      if (searchInput) {
+        searchInput.value = "";
+        searchInput.focus();
+      }
+      refreshPanelsInPlace();
     });
+
+    bindSettingsPanelEvents(panelsHost);
   }
 
   function openLyricsStage() {
     if (!currentTrack()) return;
+    // Opening Fullscreen Lyrics leaves Video view -> hand audio cleanly back to Official Track
+    if (npVideoAudioOwned) {
+      releaseNpVideoAudioOwnership({ resumeNative: true });
+    }
     stageOpen = true;
     document.body.classList.add("stage-open");
     $("lyrics-stage").classList.remove("hidden");
@@ -8694,10 +9562,11 @@
     if (!t) return;
 
     const bg = $("stage-backdrop");
-    if (state.stage_effect === "Minimal" || !t.thumbnail_url) {
+    const safeBackdropUrl = safeImageUrl(t.thumbnail_url);
+    if (state.stage_effect === "Minimal" || !safeBackdropUrl || /[()]/.test(safeBackdropUrl)) {
       bg.style.backgroundImage = "none";
     } else {
-      bg.style.backgroundImage = `url("${t.thumbnail_url}")`;
+      bg.style.backgroundImage = `url("${safeBackdropUrl}")`;
     }
     const stageDisp = formatTrackDisplay(t);
     $("stage-art").innerHTML = artHtml(t.thumbnail_url, stageDisp.title, false);
@@ -9742,6 +10611,10 @@
       : "";
     menu.innerHTML = `
       <div class="ctx-menu-header">${esc(playlistTitle)}</div>
+      <button type="button" class="ctx-menu-item" id="ctx-pl-edit">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+        <span>Edit Playlist</span>
+      </button>
       <button type="button" class="ctx-menu-item" id="ctx-pl-rename">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
         <span>Rename Playlist</span>
@@ -9751,24 +10624,37 @@
         <span>Play Playlist</span>
       </button>
       ${folderItemsHtml}
+      <div class="mb-sep"></div>
+      <button type="button" class="ctx-menu-item is-danger" id="ctx-pl-delete">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+        <span>Delete Playlist</span>
+      </button>
     `;
     menu.classList.remove("hidden");
     const menuW = 220;
-    const menuH = 120 + folders.length * 36;
+    const menuH = 195 + folders.length * 36;
     const x = Math.min(window.innerWidth - menuW - 10, Math.max(8, clientX));
     const y = Math.min(window.innerHeight - menuH - 10, Math.max(8, clientY));
     menu.style.left = `${x}px`;
     menu.style.top = `${y}px`;
 
+    $("ctx-pl-edit").onclick = () => {
+      hidePlaylistContextMenu();
+      openPlaylistView(playlistId, playlistTitle, activeTab === "collection" ? (collectionView?.returnTab || "library") : activeTab, true);
+    };
     $("ctx-pl-rename").onclick = () => {
       hidePlaylistContextMenu();
-      openRenamePlaylistModal(playlistId, playlistTitle);
+      openRenamePlaylistModal(playlistId, playlistTitle, false);
     };
     $("ctx-pl-play").onclick = () => {
       hidePlaylistContextMenu();
       invoke("load_playlist_tracks", { playlistId, playlistTitle });
       activeTab = "library";
       renderAll();
+    };
+    $("ctx-pl-delete").onclick = () => {
+      hidePlaylistContextMenu();
+      openDeletePlaylistModal(playlistId, playlistTitle, false);
     };
     menu.querySelectorAll("[data-ctx-move-folder]").forEach((btn) => {
       btn.onclick = () => {
@@ -9779,7 +10665,7 @@
     });
   }
 
-  function openRenamePlaylistModal(playlistId, currentTitle) {
+  function openRenamePlaylistModal(playlistId, currentTitle, isSpotify = false) {
     const card = $("modal-card");
     card.style.maxWidth = "440px";
     card.innerHTML = `
@@ -9787,7 +10673,7 @@
         <h2 style="font-size:18px;margin:0">Rename Playlist</h2>
         <button class="icon-btn" id="m-ren-x" aria-label="Close">✕</button>
       </div>
-      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">Update this playlist's name directly on your connected YouTube Music account.</p>
+      <p style="font-size:12.5px;color:var(--text-muted);margin-bottom:12px">${isSpotify ? "Rename this imported Spotify playlist in FREQ." : "Update this playlist's name directly on your connected YouTube Music account."}</p>
       <div class="imp-field" style="margin-bottom:14px">
         <label for="m-ren-input">Playlist Name</label>
         <input id="m-ren-input" class="imp-input" type="text" value="${esc(currentTitle)}" maxlength="150" placeholder="Enter playlist name..." />
@@ -9825,7 +10711,7 @@
         btn.textContent = "Saving...";
       }
       try {
-        await invoke("rename_playlist", { playlistId, newTitle: nextName });
+        await invoke(isSpotify ? "rename_spotify_playlist" : "rename_playlist", { playlistId, newTitle: nextName });
         closeModal();
       } catch (err) {
         showToast(String(err), true);
@@ -9848,6 +10734,65 @@
         closeModal();
       }
     });
+  }
+
+  function openDeletePlaylistModal(playlistId, playlistTitle, isSpotify = false) {
+    const pid = String(playlistId || "").trim();
+    if (!pid) return;
+    const title = String(playlistTitle || "Playlist").trim();
+    const card = $("modal-card");
+    card.style.maxWidth = "440px";
+    card.innerHTML = `
+      <div class="modal-header" style="margin-bottom:10px">
+        <h2 style="font-size:18px;margin:0">Delete Playlist</h2>
+        <button class="icon-btn" id="m-del-pl-x" aria-label="Close">✕</button>
+      </div>
+      <p style="font-size:13px;color:var(--text-muted);line-height:1.5;margin-bottom:16px">
+        Are you sure you want to delete <strong style="color:var(--text)">${esc(title)}</strong>?
+        ${isSpotify
+          ? "This removes the imported playlist from your FREQ Spotify library."
+          : "This permanently deletes the playlist from your connected YouTube Music account and FREQ."}
+      </p>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button id="m-del-pl-cancel" class="btn-secondary">Cancel</button>
+        <button id="m-del-pl-confirm" class="btn-danger-solid">Delete Playlist</button>
+      </div>
+    `;
+    $("modal-backdrop").classList.remove("hidden");
+
+    const closeModal = () => {
+      card.style.maxWidth = "";
+      $("modal-backdrop").classList.add("hidden");
+    };
+
+    const confirmDelete = async () => {
+      const btn = $("m-del-pl-confirm");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Deleting...";
+      }
+      try {
+        await invoke(isSpotify ? "delete_spotify_playlist" : "delete_playlist", { playlistId: pid });
+        delete collectionCache[`pl:${pid}`];
+        closeModal();
+        if (activeTab === "collection" && collectionView?.id === pid) {
+          closeCollectionView();
+        } else if (activeTab === "library") {
+          renderLibrary();
+        }
+      } catch (err) {
+        showToast(String(err || "Could not delete playlist."), true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Delete Playlist";
+        }
+      }
+    };
+
+    $("m-del-pl-x").onclick = closeModal;
+    $("m-del-pl-cancel").onclick = closeModal;
+    $("m-del-pl-confirm").onclick = confirmDelete;
+    setTimeout(() => $("m-del-pl-cancel")?.focus(), 20);
   }
 
   function openPlaylistModal() {
@@ -10182,7 +11127,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.71")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.75")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -10334,7 +11279,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.71",
+            version: state.version || "0.4.75",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -10367,7 +11312,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.71"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.75"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -11238,8 +12183,8 @@
           <div class="ig-auth-connected-card">
             <div class="ig-avatar-ring">
               <div class="ig-avatar-inner">
-                ${s.instagram_avatar_url
-                  ? `<img src="${esc(s.instagram_avatar_url)}" alt="${esc(dispName)}" onerror="this.style.display='none'" />`
+                ${safeImageUrl(s.instagram_avatar_url)
+                  ? `<img src="${esc(safeImageUrl(s.instagram_avatar_url))}" alt="${esc(dispName)}" />`
                   : `<span>${esc(initials)}</span>`}
               </div>
             </div>
@@ -11714,8 +12659,8 @@
             <div class="dc-account-bar">
               <div class="dc-account-meta">
                 <div class="dc-avatar">
-                  ${socials.discord_avatar_url
-                    ? `<img src="${esc(socials.discord_avatar_url)}" alt="${esc(discordDisplayName)}" onerror="this.style.display='none'" />`
+                  ${safeImageUrl(socials.discord_avatar_url)
+                    ? `<img src="${esc(safeImageUrl(socials.discord_avatar_url))}" alt="${esc(discordDisplayName)}" />`
                     : `<span>${esc(discordInitials)}</span>`}
                 </div>
                 <div>
@@ -12228,6 +13173,10 @@
   function renderMain() {
     if (!state) return;
     cleanupCarouselObservers();
+    // Leaving Now Playing immediately hands audio back to Official Track so Video never plays hidden
+    if (activeTab !== "nowplaying" && npVideoAudioOwned) {
+      releaseNpVideoAudioOwnership({ resumeNative: true });
+    }
     if (activeTab === "home") renderHome();
     else if (activeTab === "library") renderLibrary();
     else if (activeTab === "collection") renderCollectionView();
@@ -12520,7 +13469,13 @@
     $("btn-prev").onclick = () => {
       if (!currentTrack()) return;
       if (isSpotifyMode()) spPrev();
-      else invoke("prev_track");
+      else {
+        if (isNpVideoAudioActive()) {
+          npVideoIframePlaying = true;
+          npVideoIframePos = 0;
+        }
+        invoke("prev_track");
+      }
     };
     $("btn-play").onclick = () => {
       toggleNpAwarePlayPause();
@@ -12528,12 +13483,22 @@
     $("btn-next").onclick = () => {
       if (!currentTrack()) return;
       if (isSpotifyMode()) spNext();
-      else invoke("next_track");
+      else {
+        if (isNpVideoAudioActive()) {
+          npVideoIframePlaying = true;
+          npVideoIframePos = 0;
+        }
+        invoke("next_track");
+      }
     };
     $("btn-dislike").onclick = () => {
       if (!currentTrack()) return;
       if (isSpotifyMode()) { spNext(); return; }
       invoke("rate_current_track", { rating: "dislike" });
+      if (isNpVideoAudioActive()) {
+        npVideoIframePlaying = true;
+        npVideoIframePos = 0;
+      }
       invoke("next_track");
     };
     $("btn-like").onclick = () => {
@@ -12583,6 +13548,7 @@
         return;
       }
       spSyncVolume(v);
+      syncNpVideoVolume(v);
       invoke("set_volume", { volume: v, persist: false });
     };
     const commitFinalVolume = () => {
@@ -12600,6 +13566,7 @@
       }
       if (state) state.volume = val;
       spSyncVolume(val);
+      syncNpVideoVolume(val);
       invoke("set_volume", { volume: val, persist: true });
     };
     volSlider.addEventListener("pointerdown", () => { isDraggingVolume = true; });
@@ -12615,6 +13582,7 @@
       }
       if (state) state.volume = val;
       spSyncVolume(val);
+      syncNpVideoVolume(val);
       pendingVolVal = val;
       if (!volThrottleTimer) {
         volThrottleTimer = setTimeout(flushLiveVolume, 36);
@@ -12829,11 +13797,11 @@
           inp?.select();
           break;
         }
-        case "pb-play-pause": if (currentTrack()) { if (isSpotifyMode()) spTogglePlay(); else invoke?.("dispatch_media_key", { action: "play_pause" }); } break;
-        case "pb-prev": if (currentTrack()) { if (isSpotifyMode()) spPrev(); else invoke?.("dispatch_media_key", { action: "prev" }); } break;
-        case "pb-next": if (currentTrack()) { if (isSpotifyMode()) spNext(); else invoke?.("dispatch_media_key", { action: "next" }); } break;
-        case "pb-seek-fwd": if (currentTrack()) { if (isSpotifyMode()) spSeek(spPos + 10); else invoke?.("seek_relative", { deltaSec: 10 }); } break;
-        case "pb-seek-back": if (currentTrack()) { if (isSpotifyMode()) spSeek(spPos - 10); else invoke?.("seek_relative", { deltaSec: -10 }); } break;
+        case "pb-play-pause": if (currentTrack()) { toggleNpAwarePlayPause(); } break;
+        case "pb-prev": if (currentTrack()) { if (isSpotifyMode()) spPrev(); else { if (isNpVideoAudioActive()) { npVideoIframePlaying = true; npVideoIframePos = 0; } invoke?.("dispatch_media_key", { action: "prev" }); } } break;
+        case "pb-next": if (currentTrack()) { if (isSpotifyMode()) spNext(); else { if (isNpVideoAudioActive()) { npVideoIframePlaying = true; npVideoIframePos = 0; } invoke?.("dispatch_media_key", { action: "next" }); } } break;
+        case "pb-seek-fwd": if (currentTrack()) { if (isSpotifyMode()) spSeek(spPos + 10); else if (isNpVideoAudioActive()) { const nextPos = Math.max(0, (npVideoIframePos || 0) + 10); npVideoIframePos = nextPos; sendNpVideoCommand("seekTo", [nextPos, true]); renderTransport(); } else invoke?.("seek_relative", { deltaSec: 10 }); } break;
+        case "pb-seek-back": if (currentTrack()) { if (isSpotifyMode()) spSeek(spPos - 10); else if (isNpVideoAudioActive()) { const nextPos = Math.max(0, (npVideoIframePos || 0) - 10); npVideoIframePos = nextPos; sendNpVideoCommand("seekTo", [nextPos, true]); renderTransport(); } else invoke?.("seek_relative", { deltaSec: -10 }); } break;
         case "pb-vol-up": invoke?.("adjust_volume", { delta: 0.05 }); break;
         case "pb-vol-down": invoke?.("adjust_volume", { delta: -0.05 }); break;
         case "pb-mute": invoke?.("dispatch_media_key", { action: "mute" }); break;
@@ -12884,10 +13852,10 @@
       const k = (e.key || "").toLowerCase();
 
       // 1. Hardware multimedia keys (fallback/complement to Windows hook & SMTC; Rust dedups within 180ms)
-      if (e.key === "MediaPlayPause") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "play_pause" }); return; }
-      if (e.key === "MediaTrackNext") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "next" }); return; }
-      if (e.key === "MediaTrackPrevious") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "prev" }); return; }
-      if (e.key === "MediaStop") { e.preventDefault(); if (currentTrack()) invoke?.("dispatch_media_key", { action: "stop" }); return; }
+      if (e.key === "MediaPlayPause") { e.preventDefault(); if (currentTrack()) { if (isNpVideoAudioActive()) toggleNpAwarePlayPause(); else invoke?.("dispatch_media_key", { action: "play_pause" }); } return; }
+      if (e.key === "MediaTrackNext") { e.preventDefault(); if (currentTrack()) { if (isNpVideoAudioActive()) { npVideoIframePlaying = true; npVideoIframePos = 0; } invoke?.("dispatch_media_key", { action: "next" }); } return; }
+      if (e.key === "MediaTrackPrevious") { e.preventDefault(); if (currentTrack()) { if (isNpVideoAudioActive()) { npVideoIframePlaying = true; npVideoIframePos = 0; } invoke?.("dispatch_media_key", { action: "prev" }); } return; }
+      if (e.key === "MediaStop") { e.preventDefault(); if (currentTrack()) { if (isNpVideoAudioActive()) { npVideoIframePlaying = false; npVideoLastYtState = 2; sendNpVideoCommand("pauseVideo"); renderTransport(); } else invoke?.("dispatch_media_key", { action: "stop" }); } return; }
       if (e.key === "AudioVolumeMute") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "mute" }); return; }
       if (e.key === "AudioVolumeUp") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "vol_up" }); return; }
       if (e.key === "AudioVolumeDown") { e.preventDefault(); invoke?.("dispatch_media_key", { action: "vol_down" }); return; }
@@ -13026,6 +13994,9 @@
     window.addEventListener("freq-open-weather-settings", () => {
       if (stageOpen) closeLyricsStage();
       activeTab = "settings";
+      settingsTab = "appearance";
+      settingsSearchQuery = "";
+      beginnerAppearanceExpanded = true;
       renderTopAndSidebar();
       renderMain();
       requestAnimationFrame(() => {
@@ -13042,6 +14013,26 @@
       await listen("state-updated", (ev) => {
         state = ev.payload;
         renderAll();
+        enforceSingleAudioLayer();
+      });
+      await listen("video-audio-control", (ev) => {
+        const action = String(ev.payload || "");
+        if (!isNpVideoAudioActive()) return;
+        if (action === "toggle") {
+          toggleNpAwarePlayPause();
+        } else if (action === "pause") {
+          npVideoIframePlaying = false;
+          npVideoLastYtState = 2;
+          sendNpVideoCommand("pauseVideo");
+          renderTransport();
+        } else if (action === "restart") {
+          npVideoIframePos = 0;
+          npVideoIframePlaying = true;
+          npVideoLastYtState = 1;
+          sendNpVideoCommand("seekTo", [0, true]);
+          sendNpVideoCommand("playVideo");
+          renderTransport();
+        }
       });
       await listen("spotify-login-complete", () => {
         $("modal-card")?.classList.remove("modal-card--connect");
@@ -13062,6 +14053,14 @@
           : typeof ev.payload?.is_playing === "boolean"
             ? ev.payload.is_playing
             : state.is_playing;
+        if (isNpVideoAudioActive()) {
+          // Single audio layer guard: ignore native ticks & re-silence if native engine somehow woke up
+          if (tickPlaying) {
+            state.is_playing = true;
+            enforceSingleAudioLayer();
+          }
+          return;
+        }
         if (now >= npVideoIgnoreSyncUntil) {
           state.is_playing = tickPlaying;
         }

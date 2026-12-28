@@ -652,8 +652,17 @@ fn collect_apple_jsonld_tracks(val: &Value, out: &mut Vec<ImportedTrack>) {
 
 fn fetch_apple_music_playlist(url: &str) -> Result<ImportPreview, String> {
     let clean_url = url.trim();
-    if !clean_url.contains("music.apple.com") {
-        return Err("Paste a valid public Apple Music playlist link (music.apple.com/...) or use CSV Import.".to_string());
+    let lower = clean_url.to_ascii_lowercase();
+    let is_valid_apple = lower.starts_with("https://music.apple.com/")
+        && clean_url.len() <= 1024
+        && !clean_url.chars().any(|c| c.is_control() || c.is_whitespace())
+        && !clean_url["https://".len()..]
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .contains('@');
+    if !is_valid_apple {
+        return Err("Paste a valid public Apple Music playlist link (https://music.apple.com/...) or use CSV Import.".to_string());
     }
 
     let html = web_agent()

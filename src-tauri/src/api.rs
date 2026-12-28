@@ -446,10 +446,34 @@ pub fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(target_os = "windows")]
+fn windows_system_exe(rel_path: &str) -> std::path::PathBuf {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    std::path::PathBuf::from(root).join(rel_path)
+}
+
+fn open_shell_uri(uri: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let res = Command::new(windows_system_exe(r"System32\rundll32.exe"))
+        .args(["url.dll,FileProtocolHandler", uri])
+        .spawn();
+
+    #[cfg(target_os = "macos")]
+    let res = Command::new("/usr/bin/open").arg(uri).spawn();
+
+    #[cfg(target_os = "linux")]
+    let res = Command::new("xdg-open").arg(uri).spawn();
+
+    res.map(|_| ()).map_err(|e| e.to_string())
+}
+
 pub fn open_folder_in_file_manager(path: &std::path::Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err("Target path is not an existing directory.".to_string());
+    }
     #[cfg(target_os = "windows")]
     {
-        Command::new("explorer")
+        Command::new(windows_system_exe("explorer.exe"))
             .arg(path)
             .spawn()
             .map_err(|e| format!("Failed to open Explorer: {e}"))?;
@@ -457,7 +481,7 @@ pub fn open_folder_in_file_manager(path: &std::path::Path) -> Result<(), String>
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open")
+        Command::new("/usr/bin/open")
             .arg(path)
             .spawn()
             .map_err(|e| format!("Failed to open Finder: {e}"))?;
@@ -474,18 +498,92 @@ pub fn open_folder_in_file_manager(path: &std::path::Path) -> Result<(), String>
 }
 
 pub fn open_external_url(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    let res = Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn();
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("External URL is empty or exceeds maximum length.".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("https://") && !lower.starts_with("http://") {
+        return Err("Only http:// and https:// URLs may be opened externally.".to_string());
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`'))
+    {
+        return Err("External URL contains invalid characters.".to_string());
+    }
+    open_shell_uri(trimmed)
+}
 
-    #[cfg(target_os = "macos")]
-    let res = Command::new("open").arg(url).spawn();
+fn oauth_html_response(body: &str) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    tiny_http::Response::from_string(body)
+        .with_header(
+            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
+                .unwrap(),
+        )
+        .with_header(
+            tiny_http::Header::from_bytes(&b"Referrer-Policy"[..], &b"no-referrer"[..]).unwrap(),
+        )
+        .with_header(
+            tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-store, max-age=0"[..])
+                .unwrap(),
+        )
+        .with_header(
+            tiny_http::Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap(),
+        )
+        .with_header(
+            tiny_http::Header::from_bytes(&b"X-Frame-Options"[..], &b"DENY"[..]).unwrap(),
+        )
+}
 
-    #[cfg(target_os = "linux")]
-    let res = Command::new("xdg-open").arg(url).spawn();
+pub fn revoke_google_token(token: &str) {
+    let tok = token.trim();
+    if tok.is_empty() {
+        return;
+    }
+    let agent = http_agent();
+    let _ = agent
+        .post("https://oauth2.googleapis.com/revoke")
+        .send_form(&[("token", tok)]);
+}
 
-    res.map(|_| ()).map_err(|e| e.to_string())
+pub fn is_safe_discord_bridge_url(raw: &str) -> bool {
+    let base = raw.trim().trim_end_matches('/');
+    if base.is_empty() || base.len() > 512 {
+        return false;
+    }
+    if base.chars().any(|c| c.is_control() || c.is_whitespace() || c == '@') {
+        return false;
+    }
+    let lower = base.to_ascii_lowercase();
+    let (is_http, rest) = if let Some(r) = lower.strip_prefix("https://") {
+        (false, r)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        (true, r)
+    } else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() {
+        return false;
+    }
+    let host = if authority.starts_with('[') {
+        authority
+            .split(']')
+            .next()
+            .map(|h| format!("{h}]"))
+            .unwrap_or_default()
+    } else {
+        authority.split(':').next().unwrap_or("").to_string()
+    };
+    if host.is_empty() {
+        return false;
+    }
+    if is_http {
+        matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
+    } else {
+        true
+    }
 }
 
 fn extract_query_param(target: &str, key: &str) -> Option<String> {
@@ -503,10 +601,13 @@ fn extract_query_param(target: &str, key: &str) -> Option<String> {
 
 pub fn open_mailto_url(mailto: &str) -> Result<(), String> {
     let trimmed = mailto.trim();
-    if !trimmed.to_lowercase().starts_with("mailto:") {
+    if !trimmed.to_ascii_lowercase().starts_with("mailto:") {
         return Err("Only mailto: links are permitted for issue reports.".to_string());
     }
-    open_external_url(trimmed)
+    if trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Invalid mailto: URI.".to_string());
+    }
+    open_shell_uri(trimmed)
 }
 
 #[derive(Deserialize)]
@@ -569,91 +670,120 @@ pub fn run_oauth_loopback_flow(
     } else {
         base_scope.to_string()
     };
-    let csrf_state = {
-        use std::collections::hash_map::DefaultHasher;
-        use std::hash::{Hash, Hasher};
-        let mut h = DefaultHasher::new();
-        now_unix_secs().hash(&mut h);
-        std::process::id().hash(&mut h);
-        (&redirect_uri as *const String as usize).hash(&mut h);
-        format!("freq_{:016x}", h.finish())
-    };
+    let mut verifier_raw = [0u8; 48];
+    fill_os_random_bytes(&mut verifier_raw);
+    let code_verifier = base64url_no_pad(&verifier_raw);
+    let code_challenge = base64url_no_pad(&sha256_bytes(code_verifier.as_bytes()));
+
+    let mut state_raw = [0u8; 24];
+    fill_os_random_bytes(&mut state_raw);
+    let csrf_state = format!("freq_{}", hex_encode(&state_raw));
 
     let auth_url = format!(
-        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&access_type=offline&prompt=consent",
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent",
         urlencoding::encode(&client_id),
         urlencoding::encode(&redirect_uri),
         urlencoding::encode(&scope),
         urlencoding::encode(&csrf_state),
+        urlencoding::encode(&code_challenge),
     );
 
     open_external_url(&auth_url)?;
 
     let mut connected_tokens: Option<(String, String, u64)> = None;
     let mut exchange_error: Option<String> = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
 
-    for request in server.incoming_requests() {
-        let url_str = request.url().to_string();
-        if url_str.starts_with("/callback") {
-            let returned_state = extract_query_param(&url_str, "state");
-            let auth_code = if returned_state.as_deref() == Some(csrf_state.as_str()) {
-                extract_query_param(&url_str, "code")
-            } else {
-                None
-            };
-
-            if let Some(code) = auth_code {
-                let agent = http_agent();
-                let mut params: Vec<(&str, &str)> = vec![
-                    ("code", code.as_str()),
-                    ("client_id", client_id.as_str()),
-                    ("redirect_uri", redirect_uri.as_str()),
-                    ("grant_type", "authorization_code"),
-                ];
-                if !client_secret.trim().is_empty() {
-                    params.push(("client_secret", client_secret.as_str()));
-                }
-
-                match agent
-                    .post("https://oauth2.googleapis.com/token")
-                    .send_form(&params)
-                    .map_err(|e| format_ureq_err("Google token endpoint error", e))
-                    .and_then(|resp| {
-                        resp.into_json::<TokenResponse>()
-                            .map_err(|e| format!("Invalid token JSON: {e}"))
-                    }) {
-                    Ok(parsed) if !parsed.access_token.trim().is_empty() => {
-                        connected_tokens = Some((
-                            parsed.access_token,
-                            parsed.refresh_token.unwrap_or_default(),
-                            parsed.expires_in.unwrap_or(3600),
-                        ));
-                    }
-                    Ok(_) => {
-                        exchange_error = Some("Google sign-in returned an empty access token".to_string());
-                    }
-                    Err(err) => {
-                        exchange_error = Some(err);
-                    }
-                }
-            } else {
-                exchange_error = Some("Google sign-in did not return an authorization code".to_string());
-            }
-
-            // Strictly serve the 3D concrete & subwoofer page ONLY once the account is connected.
-            const OAUTH_SUCCESS_HTML: &str = include_str!("oauth_callback.html");
-            const OAUTH_ERROR_HTML: &str = "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div><h2 style='margin:0 0 10px;font-size:22px'>FREQ Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:14px'>Your account was not connected. You can close this browser tab and try again from FREQ.</p></div></body></html>";
-
-            let body = if connected_tokens.is_some() {
-                OAUTH_SUCCESS_HTML
-            } else {
-                OAUTH_ERROR_HTML
-            };
-            let resp = tiny_http::Response::from_string(body)
-                .with_header(tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap());
-            let _ = request.respond(resp);
+    loop {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            exchange_error = Some("Google sign-in timed out after 3 minutes.".to_string());
             break;
         }
+        let request = match server.recv_timeout(remaining) {
+            Ok(Some(r)) => r,
+            Ok(None) => {
+                exchange_error = Some("Google sign-in timed out.".to_string());
+                break;
+            }
+            Err(_) => {
+                exchange_error = Some("Google local callback server interrupted.".to_string());
+                break;
+            }
+        };
+
+        let url_str = request.url().to_string();
+        if !url_str.starts_with("/callback") {
+            let _ = request.respond(
+                tiny_http::Response::from_string("FREQ OAuth listener").with_status_code(404),
+            );
+            continue;
+        }
+
+        let returned_err = extract_query_param(&url_str, "error");
+        let returned_state = extract_query_param(&url_str, "state");
+        let auth_code = if returned_err.is_none()
+            && returned_state.as_deref() == Some(csrf_state.as_str())
+        {
+            extract_query_param(&url_str, "code")
+        } else {
+            None
+        };
+
+        if let Some(err_code) = returned_err {
+            exchange_error = Some(format!("Google authorization declined: {err_code}"));
+        } else if returned_state.as_deref() != Some(csrf_state.as_str()) {
+            exchange_error = Some("Google OAuth state mismatch — sign-in aborted for security.".to_string());
+        } else if let Some(code) = auth_code {
+            let agent = http_agent();
+            let mut params: Vec<(&str, &str)> = vec![
+                ("code", code.as_str()),
+                ("client_id", client_id.as_str()),
+                ("redirect_uri", redirect_uri.as_str()),
+                ("grant_type", "authorization_code"),
+                ("code_verifier", code_verifier.as_str()),
+            ];
+            if !client_secret.trim().is_empty() {
+                params.push(("client_secret", client_secret.as_str()));
+            }
+
+            match agent
+                .post("https://oauth2.googleapis.com/token")
+                .send_form(&params)
+                .map_err(|e| format_ureq_err("Google token endpoint error", e))
+                .and_then(|resp| {
+                    resp.into_json::<TokenResponse>()
+                        .map_err(|e| format!("Invalid token JSON: {e}"))
+                }) {
+                Ok(parsed) if !parsed.access_token.trim().is_empty() => {
+                    connected_tokens = Some((
+                        parsed.access_token,
+                        parsed.refresh_token.unwrap_or_default(),
+                        parsed.expires_in.unwrap_or(3600),
+                    ));
+                }
+                Ok(_) => {
+                    exchange_error = Some("Google sign-in returned an empty access token".to_string());
+                }
+                Err(err) => {
+                    exchange_error = Some(err);
+                }
+            }
+        } else {
+            exchange_error = Some("Google sign-in did not return an authorization code".to_string());
+        }
+
+        // Strictly serve the 3D concrete & subwoofer page ONLY once the account is connected.
+        const OAUTH_SUCCESS_HTML: &str = include_str!("oauth_callback.html");
+        const OAUTH_ERROR_HTML: &str = "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='referrer' content='no-referrer'><title>FREQ — Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div><h2 style='margin:0 0 10px;font-size:22px'>FREQ Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:14px'>Your account was not connected. You can close this browser tab and try again from FREQ.</p></div></body></html>";
+
+        let body = if connected_tokens.is_some() {
+            OAUTH_SUCCESS_HTML
+        } else {
+            OAUTH_ERROR_HTML
+        };
+        let _ = request.respond(oauth_html_response(body));
+        break;
     }
 
     let (access_token, refresh_token, expires_in) = match connected_tokens {
@@ -974,6 +1104,86 @@ pub fn add_video_to_youtube_playlist(
         .set("Authorization", &format!("Bearer {access_token}"))
         .send_json(payload)
         .map_err(|e| format_ureq_err("YouTube playlist add failed", e))?;
+    Ok(())
+}
+
+pub fn delete_youtube_playlist(access_token: &str, playlist_id: &str) -> Result<(), String> {
+    let pid = playlist_id.trim();
+    if pid.is_empty() {
+        return Err("Missing playlist ID.".to_string());
+    }
+    let url = format!(
+        "https://www.googleapis.com/youtube/v3/playlists?id={}",
+        urlencoding::encode(pid)
+    );
+    http_agent()
+        .delete(&url)
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .call()
+        .map_err(|e| format_ureq_err("YouTube delete playlist failed", e))?;
+    Ok(())
+}
+
+pub fn remove_youtube_playlist_item(
+    access_token: &str,
+    playlist_id: &str,
+    playlist_item_id: &str,
+    video_id: &str,
+) -> Result<(), String> {
+    let agent = http_agent();
+    let mut target_item_id = playlist_item_id.trim().to_string();
+
+    if !target_item_id.is_empty() {
+        let del_url = format!(
+            "https://www.googleapis.com/youtube/v3/playlistItems?id={}",
+            urlencoding::encode(&target_item_id)
+        );
+        if agent
+            .delete(&del_url)
+            .set("Authorization", &format!("Bearer {access_token}"))
+            .call()
+            .is_ok()
+        {
+            return Ok(());
+        }
+        // Fall through to lookup by playlistId + videoId if cached item id was stale
+        target_item_id.clear();
+    }
+
+    let pid = playlist_id.trim();
+    let vid = video_id.trim();
+    if target_item_id.is_empty() && !pid.is_empty() && !vid.is_empty() {
+        let lookup_url = format!(
+            "https://www.googleapis.com/youtube/v3/playlistItems?part=id&playlistId={}&videoId={}&maxResults=1",
+            urlencoding::encode(pid),
+            urlencoding::encode(vid)
+        );
+        let resp = agent
+            .get(&lookup_url)
+            .set("Authorization", &format!("Bearer {access_token}"))
+            .call()
+            .map_err(|e| format_ureq_err("YouTube playlist item lookup failed", e))?;
+        let val: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| format!("YouTube playlist item lookup parse error: {e}"))?;
+        if let Some(found_id) = val.pointer("/items/0/id").and_then(|v| v.as_str()) {
+            target_item_id = found_id.trim().to_string();
+        }
+    }
+
+    if target_item_id.is_empty() {
+        return Err("Could not locate that song inside the YouTube playlist.".to_string());
+    }
+
+    let del_url = format!(
+        "https://www.googleapis.com/youtube/v3/playlistItems?id={}",
+        urlencoding::encode(&target_item_id)
+    );
+    agent
+        .delete(&del_url)
+        .set("Authorization", &format!("Bearer {access_token}"))
+        .call()
+        .map_err(|e| format_ureq_err("YouTube remove song from playlist failed", e))?;
     Ok(())
 }
 
@@ -4624,11 +4834,7 @@ pub fn run_spotify_oauth_pkce_flow(
         } else {
             "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Spotify Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(239,68,68,0.35)'><h2 style='margin:0 0 8px;font-size:20px'>Spotify Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Spotify was not connected. Check that <code>http://127.0.0.1:43822/callback</code> is registered in your Spotify Developer App and try again from FREQ.</p></div></body></html>"
         };
-        let resp = tiny_http::Response::from_string(body).with_header(
-            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
-                .unwrap(),
-        );
-        let _ = req.respond(resp);
+        let _ = req.respond(oauth_html_response(body));
         break;
     }
 
@@ -4803,9 +5009,11 @@ pub fn dispatch_discord_bot_bridge(
     if base.is_empty() {
         return Err("No FREQ Discord Bot bridge URL configured.".to_string());
     }
-    let lower = base.to_lowercase();
-    if !lower.starts_with("http://") && !lower.starts_with("https://") {
-        return Err("Bot bridge URL must start with http:// or https://".to_string());
+    if !is_safe_discord_bridge_url(base) {
+        return Err(
+            "Bot bridge URL must use https:// (or http://127.0.0.1 / http://localhost for local bridges)."
+                .to_string(),
+        );
     }
     let full = format!("{base}{endpoint}");
     let agent = http_agent();
@@ -4946,11 +5154,7 @@ pub fn run_discord_oauth_pkce_flow(
         } else {
             "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Discord Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(239,68,68,0.35)'><h2 style='margin:0 0 8px;font-size:20px'>Discord Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Make sure <code>http://127.0.0.1:43824/callback</code> is added under OAuth2 Redirects in your Discord Application and try again.</p></div></body></html>"
         };
-        let resp = tiny_http::Response::from_string(body).with_header(
-            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
-                .unwrap(),
-        );
-        let _ = req.respond(resp);
+        let _ = req.respond(oauth_html_response(body));
         break;
     }
 
@@ -5166,11 +5370,7 @@ pub fn run_instagram_oauth_flow(
         } else {
             "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><title>FREQ — Instagram Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0d12;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:440px;padding:28px 32px;border-radius:16px;background:#11161f;border:1px solid rgba(239,68,68,0.35)'><h2 style='margin:0 0 8px;font-size:20px'>Instagram Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:13.5px;line-height:1.5'>Make sure <code>http://127.0.0.1:43826/callback</code> is configured as an OAuth Redirect URI in your Meta App and try again.</p></div></body></html>"
         };
-        let resp = tiny_http::Response::from_string(body).with_header(
-            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
-                .unwrap(),
-        );
-        let _ = req.respond(resp);
+        let _ = req.respond(oauth_html_response(body));
         break;
     }
 
@@ -5183,12 +5383,9 @@ pub fn run_instagram_oauth_flow(
     };
 
     let agent = http_agent();
-    let profile_url = format!(
-        "https://graph.instagram.com/v21.0/me?fields=id,username,name,profile_picture_url&access_token={}",
-        urlencoding::encode(&access_token)
-    );
     let profile: InstagramProfileResponse = agent
-        .get(&profile_url)
+        .get("https://graph.instagram.com/v21.0/me?fields=id,username,name,profile_picture_url")
+        .set("Authorization", &format!("Bearer {access_token}"))
         .call()
         .ok()
         .and_then(|r| r.into_json().ok())

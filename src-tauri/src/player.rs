@@ -829,7 +829,7 @@ fn webview_data_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-fn spawn_local_player_server() -> Result<String, String> {
+fn spawn_local_player_server() -> Result<(String, u16), String> {
     let server = tiny_http::Server::http("127.0.0.1:0")
         .map_err(|e| format!("Failed to start local player server: {e}"))?;
     let port = server
@@ -841,17 +841,83 @@ fn spawn_local_player_server() -> Result<String, String> {
 
     thread::spawn(move || {
         for request in server.incoming_requests() {
-            let content_type = tiny_http::Header::from_bytes(
-                &b"Content-Type"[..],
-                &b"text/html; charset=utf-8"[..],
-            )
-            .unwrap();
-            let resp = tiny_http::Response::from_string(PLAYER_HTML).with_header(content_type);
+            let path = request.url().split('?').next().unwrap_or("");
+            if path != "/player.html" {
+                let _ = request.respond(
+                    tiny_http::Response::from_string("Not found").with_status_code(404),
+                );
+                continue;
+            }
+            let resp = tiny_http::Response::from_string(PLAYER_HTML)
+                .with_header(
+                    tiny_http::Header::from_bytes(
+                        &b"Content-Type"[..],
+                        &b"text/html; charset=utf-8"[..],
+                    )
+                    .unwrap(),
+                )
+                .with_header(
+                    tiny_http::Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..])
+                        .unwrap(),
+                )
+                .with_header(
+                    tiny_http::Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap(),
+                )
+                .with_header(
+                    tiny_http::Header::from_bytes(&b"Referrer-Policy"[..], &b"no-referrer"[..])
+                        .unwrap(),
+                );
             let _ = request.respond(resp);
         }
     });
 
-    Ok(url)
+    Ok((url, port))
+}
+
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    host == domain
+        || (host.len() > domain.len()
+            && host.ends_with(domain)
+            && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+}
+
+fn is_allowed_engine_nav_url(url: &str, local_port: u16) -> bool {
+    let trimmed = url.trim();
+    if trimmed == "about:blank" {
+        return true;
+    }
+    let local_prefix = format!("http://127.0.0.1:{local_port}/");
+    if trimmed.starts_with(&local_prefix) {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or("");
+    const ALLOWED_DOMAINS: &[&str] = &[
+        "youtube.com",
+        "youtu.be",
+        "youtube-nocookie.com",
+        "ytimg.com",
+        "googlevideo.com",
+        "google.com",
+        "googleapis.com",
+        "gstatic.com",
+        "googleusercontent.com",
+        "spotify.com",
+        "scdn.co",
+        "spotifycdn.com",
+    ];
+    ALLOWED_DOMAINS.iter().any(|d| host_matches_domain(host, d))
+}
+
+fn redact_url_for_log(url: &str) -> String {
+    url.split(['?', '#']).next().unwrap_or(url).to_string()
 }
 
 fn sanitize_js_string(s: &str) -> String {
@@ -870,13 +936,14 @@ fn emit_event_stdout(ev: &PlayerEvent) {
 
 pub fn run_engine_process() {
     // Always enforce slim + autoplay flags on the dedicated audio engine WebView2 child process
+    // (preserving Chromium client-side phishing protection for real Google/Spotify login pages)
     std::env::set_var(
         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-        "--autoplay-policy=no-user-gesture-required --disable-extensions --disable-sync --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings --disable-client-side-phishing-detection --renderer-process-limit=1",
+        "--autoplay-policy=no-user-gesture-required --disable-extensions --disable-sync --disable-background-networking --disable-component-update --disable-domain-reliability --no-pings --renderer-process-limit=1",
     );
 
-    let player_url = match spawn_local_player_server() {
-        Ok(url) => url,
+    let (player_url, local_port) = match spawn_local_player_server() {
+        Ok(res) => res,
         Err(e) => {
             emit_event_stdout(&PlayerEvent::DebugLog {
                 category: "ENGINE_ERR".to_string(),
@@ -934,9 +1001,17 @@ pub fn run_engine_process() {
         .with_autoplay(true)
         .with_initialization_script(FALLBACK_BRIDGE_JS)
         .with_navigation_handler(move |url: String| {
+            let safe_log_url = redact_url_for_log(&url);
+            if !is_allowed_engine_nav_url(&url, local_port) {
+                emit_event_stdout(&PlayerEvent::DebugLog {
+                    category: "ENGINE_NAV".to_string(),
+                    message: format!("Blocked untrusted navigation to {safe_log_url}"),
+                });
+                return false;
+            }
             emit_event_stdout(&PlayerEvent::DebugLog {
                 category: "ENGINE_NAV".to_string(),
-                message: format!("Navigating to {url}"),
+                message: format!("Navigating to {safe_log_url}"),
             });
             if nav_awaiting.load(Ordering::Relaxed) {
                 if url.contains("accounts.google.com") || url.contains("accounts.youtube.com") {

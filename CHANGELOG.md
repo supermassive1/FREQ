@@ -4,6 +4,22 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.75] — 2026-12-28
+### Single-Layer Audio Lock, Full-Frame Album Art, Tabbed Settings, Island Life Upgrades & Guide Contrast Overhaul
+* **Strict Single-Layer Audio Routing & Default Official Track Playback (`app.js`, `styles.css`):**
+  * Eliminated audio duplication between the background player and the YouTube video iframe—only one audio layer can ever play at a time, and pausing either layer keeps playback cleanly in sync.
+  * Listening in Album Art or Lyrics mode always defaults to the official studio track stream; switching to Video defaults to Video Audio so audio stays matched to what you are watching.
+* **Uncropped Full-Frame Now Playing Album Art (`app.js`, `styles.css`):**
+  * Upgraded the Now Playing artwork frame to cleanly scale up or down any square or widescreen cover image (`object-fit: contain`) over a soft blurred ambient backdrop so album titles and artwork are never cropped off.
+* **Tabbed & Searchable Settings + Experience Tip Controls (`app.js`, `styles.css`):**
+  * Organized Settings into 5 clean top tabs (**Appearance**, **Playback & Audio**, **Accounts & Integrations**, **Discovery & Experience**, **System & Diagnostics**) with an instant live search bar across all settings.
+  * Dialed back contextual tips into a sleek single-row bar and added a global **Show contextual tips** switch (plus a one-click **Turn off tips** button right on any tip) for both Beginner and Advanced Power User modes.
+* **High-Contrast Guide & Tips Across All 12 Themes (`styles.css`):**
+  * Audited and upgraded the contextual tip bar, Guide & Index of Terms checklist, walkthrough popups, spotlight bar, and experience cards across all 12 themes—especially adding deep frosted high-contrast surfaces on **Island Life** and **Winter Snow** and crisp theme-native surfaces on **Light**, **Apple Music**, **OLED**, **Studio Dark**, and all dark skins.
+* **Launcher Roll-Up Reveal & Island Life Beachfront Details (`app.js`, `styles.css`, `island-life.js`):**
+  * Added a 3-second scenic launcher reveal where the live background plays first before the Launcher Hub smoothly rolls up from the foreground (skippable anytime with Enter/Space).
+  * Added a distant coastal Cessna 172 towing a **"FREQ IS #1"** banner across the Island Life sky, plus a beachfront monkey that picks up a driftwood stick, slowly scratches a quirky hand-drawn **"I ♥ FREQ"** into the sand, winds up, and hurls the stick off to the left into the ocean with a splash and drifting ripples.
+
 ## [v0.4.71] — 2026-12-27
 ### Stream to Discord Live Sync, Silent Local Bot Launcher & Rust Build Fixes
 * **Stream to Discord in Socials & Now Playing (`app.js`, `styles.css`):**
@@ -13,6 +29,10 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 * **Silent Windows Background Bot Launcher (`src-tauri/src/main.rs`):**
   * Automatically checks `127.0.0.1:47291` when streaming is enabled and, if `FREQ Bot` isn't already running, launches `C:\Users\IanPe\Desktop\FREQBot\bot.py` silently in the background (`CREATE_NO_WINDOW`) using Python 3.12 with the bot's working directory so `bot.env` loads cleanly.
   * Terminates any FREQ-spawned bot process cleanly on application exit (`RunEvent::Exit`).
+* **Library Layout, Multi-Artist Playlist Collages & Playlist Editing (`api.rs`, `main.rs`, `app.js`, `styles.css`):**
+  * Moved **Your Artists** above **Your Playlists** in both YouTube Music and Spotify Libraries so artists take top billing.
+  * Replaced single-track inherited playlist artwork with balanced 2×2 (or 2-tile) multi-artist collage covers sampled across the playlist.
+  * Added full playlist management: **Edit Playlist** mode inside any playlist to remove individual songs, rename, or delete the playlist entirely (with confirmation), plus quick delete buttons on Library playlist cards and the sidebar right-click menu.
 * **Rust `E0502` Borrow Fixes (`src-tauri/src/main.rs`):**
   * Resolved three mutable/immutable borrow conflicts in `discord_bot_summon`, `discord_bot_play_selection`, and `discord_bot_control` so Windows release builds compile cleanly.
 

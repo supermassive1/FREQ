@@ -62,9 +62,19 @@
   let nextCoconutDropAt = 8.5;
   let palmShakeTimers = {};
 
-  // Island Monkey state (climbs palms, strolls across the beach, collects sand dollars & messages in a bottle!)
+  // Island Monkey state (climbs palms, strolls across the beach, collects treasures, and writes "I ♥ FREQ" with a stick!)
   let monkey = null;
   let nextMonkeyAt = 6.5;
+  let groundStick = null; // { x, y, rot, scale, pickedUp, respawnTimer }
+  let sandMessage = null; // { strokes, totalLen, drawnLen, alpha, holdTimer, fading, originX, originY, scale }
+  let hasAutoWrittenSandMessage = false;
+  let thrownSticks = [];
+  let floatingSticks = [];
+
+  // Coastal Cessna 172 Banner Plane towing "FREQ IS #1" across the distant sky
+  let bannerPlane = null; // { x, y, dir, speed, scale, wavePhase, bobPhase, strobePhase, isLauncherCameo }
+  let nextBannerPlaneAt = 16;
+  let nextBannerDir = 1;
 
   // Sandcastle + Crab + Baby Sea Turtle state
   let castle = null;
@@ -594,9 +604,9 @@
     // Monkeys stroll across the sand to discover, pick up, and admire them!
     const prevTreasures = beachTreasures;
     const treasureSlots = [
-      { xFrac: 0.21, kind: "sand_dollar", tideDepth: 0.42 },
-      { xFrac: 0.35, kind: "bottle", tideDepth: 0.26 },
-      { xFrac: 0.49, kind: "sand_dollar", tideDepth: 0.56 },
+      { xFrac: 0.27, kind: "sand_dollar", tideDepth: 0.42 },
+      { xFrac: 0.37, kind: "bottle", tideDepth: 0.26 },
+      { xFrac: 0.50, kind: "sand_dollar", tideDepth: 0.56 },
       { xFrac: 0.76, kind: "bottle", tideDepth: 0.32 },
       { xFrac: 0.85, kind: "sand_dollar", tideDepth: 0.48 }
     ];
@@ -823,6 +833,59 @@
       }
     ];
 
+    // 5b. Driftwood stick & left-side "I ♥ FREQ" sand-writing patch right near the two left palm trees
+    const msgScale = Math.max(0.76, Math.min(1.12, scaleFactor * 1.05));
+    const msgOriginX = Math.max(leftBaseX + 34 * s, sw * 0.088);
+    const shoreAtMsg = Math.max(
+      getShoreBaseY(Math.min(sw - 10, msgOriginX)),
+      getShoreBaseY(Math.min(sw - 10, msgOriginX + 140 * msgScale))
+    );
+    const minMsgY = shoreAtMsg + 30;
+    const maxMsgY = Math.max(minMsgY, sh - 54 * msgScale);
+    const desiredMsgY = Math.min(
+      leftBaseY - 30 * msgScale,
+      shoreAtMsg + Math.max(38, (sh - shoreAtMsg) * 0.36)
+    );
+    const msgOriginY = Math.max(minMsgY, Math.min(maxMsgY, desiredMsgY));
+
+    const stickX = Math.max(leftBaseX + 24 * s, msgOriginX - 10 * s);
+    const stickY = Math.min(sh - 26, Math.max(msgOriginY + 26 * msgScale, leftBaseY - 6 * s));
+    const prevStickRespawn = groundStick ? (groundStick.respawnTimer || 0) : 0;
+    groundStick = {
+      x: stickX,
+      y: stickY,
+      rot: -0.26,
+      scale: msgScale,
+      pickedUp: Boolean(monkey && monkey.holdingStick) || prevStickRespawn > 0,
+      respawnTimer: prevStickRespawn
+    };
+
+    if (sandMessage) {
+      const progressFrac = sandMessage.totalLen > 0
+        ? Math.max(0, Math.min(1, sandMessage.drawnLen / sandMessage.totalLen))
+        : 0;
+      const rebuilt = buildSandMessageStrokes(msgOriginX, msgOriginY, msgScale);
+      sandMessage.strokes = rebuilt.strokes;
+      sandMessage.totalLen = rebuilt.totalLen;
+      sandMessage.drawnLen = rebuilt.totalLen * progressFrac;
+      sandMessage.originX = msgOriginX;
+      sandMessage.originY = msgOriginY;
+      sandMessage.scale = msgScale;
+    } else {
+      const built = buildSandMessageStrokes(msgOriginX, msgOriginY, msgScale);
+      sandMessage = {
+        strokes: built.strokes,
+        totalLen: built.totalLen,
+        drawnLen: 0,
+        alpha: 0,
+        holdTimer: 0,
+        fading: false,
+        originX: msgOriginX,
+        originY: msgOriginY,
+        scale: msgScale
+      };
+    }
+
     // 6. Beachfront Sandcastle
     const castleX = sw * 0.64;
     const castleShoreY = getShoreBaseY(castleX);
@@ -966,10 +1029,317 @@
     return sorted[0];
   }
 
+  function buildSandMessageStrokes(originX, originY, sc) {
+    const h = 25 * sc;
+    const tilt = -0.055;
+    const cosT = Math.cos(tilt);
+    const sinT = Math.sin(tilt);
+
+    // Authentically quirky, uneven, hand-scratched-in-the-dirt monkey glyphs!
+    // Each letter has its own goofy tilt, baseline drift, uneven proportions, and wobbly sand-drag path.
+    const glyphs = [
+      {
+        w: 11,
+        gap: 8,
+        dy: 1.6,
+        rot: -0.14,
+        sy: 0.94,
+        isHeart: false,
+        paths: [
+          [[0.08, 0.13], [0.48, 0.06], [0.92, 0.12]],
+          [[0.48, 0.10], [0.54, 0.48], [0.46, 0.91]],
+          [[0.10, 0.93], [0.50, 0.87], [0.90, 0.94]]
+        ]
+      },
+      {
+        w: 25,
+        gap: 9,
+        dy: -1.8,
+        rot: 0.09,
+        sy: 1.08,
+        isHeart: true,
+        paths: [
+          [
+            [0.52, 0.34], [0.42, 0.14], [0.24, 0.05], [0.06, 0.16],
+            [0.02, 0.37], [0.13, 0.61], [0.33, 0.80], [0.49, 0.97],
+            [0.68, 0.78], [0.89, 0.56], [0.98, 0.32], [0.90, 0.11],
+            [0.72, 0.06], [0.58, 0.18], [0.47, 0.39]
+          ]
+        ]
+      },
+      {
+        w: 16,
+        gap: 5.5,
+        dy: 2.2,
+        rot: 0.11,
+        sy: 1.03,
+        isHeart: false,
+        paths: [
+          [[0.22, 0.95], [0.15, 0.52], [0.19, 0.06]],
+          [[0.14, 0.10], [0.54, 0.05], [0.92, 0.14]],
+          [[0.17, 0.50], [0.48, 0.45], [0.76, 0.53]]
+        ]
+      },
+      {
+        w: 18,
+        gap: 5.5,
+        dy: -1.4,
+        rot: -0.09,
+        sy: 1.07,
+        isHeart: false,
+        paths: [
+          [[0.14, 0.94], [0.20, 0.46], [0.16, 0.05]],
+          [[0.16, 0.09], [0.54, 0.04], [0.81, 0.16], [0.86, 0.33], [0.74, 0.48], [0.46, 0.52], [0.17, 0.49]],
+          [[0.44, 0.50], [0.64, 0.72], [0.90, 0.96]]
+        ]
+      },
+      {
+        w: 16,
+        gap: 5.5,
+        dy: 2.4,
+        rot: 0.08,
+        sy: 0.92,
+        isHeart: false,
+        paths: [
+          [[0.22, 0.07], [0.15, 0.50], [0.21, 0.93]],
+          [[0.18, 0.09], [0.52, 0.04], [0.88, 0.12]],
+          [[0.16, 0.50], [0.46, 0.46], [0.75, 0.53]],
+          [[0.18, 0.91], [0.56, 0.96], [0.92, 0.88]]
+        ]
+      },
+      {
+        w: 20,
+        gap: 0,
+        dy: -0.9,
+        rot: -0.10,
+        sy: 1.06,
+        isHeart: false,
+        paths: [
+          [
+            [0.54, 0.06], [0.26, 0.10], [0.09, 0.29], [0.06, 0.54],
+            [0.16, 0.77], [0.36, 0.91], [0.58, 0.93], [0.79, 0.82],
+            [0.92, 0.63], [0.93, 0.40], [0.82, 0.19], [0.64, 0.08],
+            [0.44, 0.09]
+          ],
+          [[0.58, 0.63], [0.79, 0.82], [0.98, 0.99]]
+        ]
+      }
+    ];
+
+    const strokes = [];
+    let cursorX = 0;
+    let totalLen = 0;
+    let strokeSeed = 1;
+
+    for (let gi = 0; gi < glyphs.length; gi++) {
+      const g = glyphs[gi];
+      const gw = g.w * sc;
+      const gh = h * g.sy;
+      const cosG = Math.cos(g.rot);
+      const sinG = Math.sin(g.rot);
+
+      for (const path of g.paths) {
+        strokeSeed += 1;
+        const rawPts = path.map(([u, v]) => {
+          // Rotate each glyph gently around its own center for authentic crooked hand-drawn charm
+          const cx = (u - 0.5) * gw;
+          const cy = (v - 0.5) * gh;
+          const rx = cx * cosG - cy * sinG;
+          const ry = cx * sinG + cy * cosG;
+          const lx = cursorX + gw * 0.5 + rx;
+          const ly = h * 0.5 + g.dy * sc + ry;
+          return {
+            x: originX + lx * cosT - ly * sinT,
+            y: originY + lx * sinT + ly * cosT
+          };
+        });
+
+        // Subdivide & add subtle organic stick-in-sand drag wobble so no line looks digitally straight
+        const pts = [rawPts[0]];
+        for (let i = 1; i < rawPts.length; i++) {
+          const a = rawPts[i - 1];
+          const b = rawPts[i];
+          const d = Math.hypot(b.x - a.x, b.y - a.y);
+          const steps = Math.max(2, Math.min(6, Math.round(d / (5.5 * sc))));
+          const nx = d > 0.01 ? -(b.y - a.y) / d : 0;
+          const ny = d > 0.01 ? (b.x - a.x) / d : 0;
+          for (let k = 1; k <= steps; k++) {
+            const t = k / steps;
+            const env = Math.sin(t * Math.PI);
+            const wobble =
+              (Math.sin(t * 7.4 + strokeSeed * 2.3 + i * 1.9) * 0.72 +
+                Math.cos(t * 13.1 + gi * 3.1 + strokeSeed) * 0.38) *
+              env *
+              sc;
+            pts.push({
+              x: a.x + (b.x - a.x) * t + nx * wobble,
+              y: a.y + (b.y - a.y) * t + ny * wobble
+            });
+          }
+        }
+
+        const segLens = [];
+        let strokeLen = 0;
+        for (let i = 1; i < pts.length; i++) {
+          const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+          segLens.push(d);
+          strokeLen += d;
+        }
+        strokes.push({
+          points: pts,
+          segLens,
+          len: strokeLen,
+          isHeart: g.isHeart,
+          seed: strokeSeed
+        });
+        totalLen += strokeLen;
+      }
+      cursorX += (g.w + g.gap) * sc;
+    }
+
+    return { strokes, totalLen };
+  }
+
+  function sampleSandMessageAt(msg, drawnLen) {
+    if (!msg || !msg.strokes || !msg.strokes.length) return null;
+    let rem = Math.max(0, Math.min(msg.totalLen, drawnLen));
+    for (const st of msg.strokes) {
+      if (rem <= st.len || st === msg.strokes[msg.strokes.length - 1]) {
+        let acc = 0;
+        for (let i = 0; i < st.segLens.length; i++) {
+          const seg = st.segLens[i];
+          if (rem <= acc + seg || i === st.segLens.length - 1) {
+            const frac = seg > 0.0001 ? Math.max(0, Math.min(1, (rem - acc) / seg)) : 1;
+            const p0 = st.points[i];
+            const p1 = st.points[i + 1];
+            return {
+              x: p0.x + (p1.x - p0.x) * frac,
+              y: p0.y + (p1.y - p0.y) * frac,
+              isHeart: st.isHeart
+            };
+          }
+          acc += seg;
+        }
+        const last = st.points[st.points.length - 1];
+        return { x: last.x, y: last.y, isHeart: st.isHeart };
+      }
+      rem -= st.len;
+    }
+    return null;
+  }
+
+  function triggerMonkeyStickWrite(isLauncherCameo = false) {
+    if (!groundStick || !sandMessage) return;
+    const leftTree = palmTrees.find((t) => t.id === "coconut-left") || palmTrees.find((t) => t.isCoconutTree);
+    if (!leftTree) return;
+
+    // Reset sand message so the monkey visibly scratches "I ♥ FREQ" fresh right beside the two left trees
+    sandMessage.drawnLen = 0;
+    sandMessage.alpha = 1;
+    sandMessage.holdTimer = 0;
+    sandMessage.fading = false;
+    groundStick.pickedUp = false;
+    groundStick.respawnTimer = 0;
+    hasAutoWrittenSandMessage = true;
+
+    const startX = Math.max(12, leftTree.baseX - 8);
+    const startY = Math.min(sh - 18, leftTree.baseY - 4);
+    const scale = Math.max(0.84, Math.min(1.06, sw / 1160));
+    monkey = {
+      treeId: leftTree.id,
+      state: "stick_walk",
+      u: 0.04,
+      x: startX,
+      y: startY,
+      targetX: groundStick.x - 10 * scale,
+      targetY: groundStick.y - 2 * scale,
+      timer: 0,
+      climbPhase: 0,
+      walkPhase: 0,
+      stepDustTimer: 0.18,
+      writeDustTimer: 0.08,
+      holdingCoconut: false,
+      holdingStick: false,
+      stickTipX: groundStick.x,
+      stickTipY: groundStick.y,
+      carryingTreasure: null,
+      targetTreasureId: -1,
+      windup: 0,
+      facing: 1,
+      scale,
+      targetGullId: -1,
+      tripsDone: 0,
+      isLauncherCameo: Boolean(isLauncherCameo)
+    };
+  }
+
+  function launchMonkeyStickIntoOcean(m) {
+    const horizonY = getHorizonY();
+    const startX = m.x + m.facing * 8 * m.scale;
+    const startY = m.y - 10 * m.scale;
+    const desiredLeftX = m.x - (140 + Math.random() * 85) * m.scale;
+    const maxLeftSplashX = Math.max(sw * 0.03, Math.min(sw * 0.14, m.x - 70 * m.scale));
+    const splashX = Math.max(sw * 0.02, Math.min(maxLeftSplashX, desiredLeftX));
+    const shoreY = getShoreBaseY(splashX);
+    const splashY = Math.max(horizonY + 38, Math.min(shoreY - 26, horizonY + (shoreY - horizonY) * (0.56 + Math.random() * 0.16)));
+
+    const flightTime = 1.05 + Math.random() * 0.22;
+    const gravity = 430;
+    const vx = (splashX - startX) / flightTime;
+    const vy = (splashY - startY - 0.5 * gravity * flightTime * flightTime) / flightTime;
+
+    thrownSticks.push({
+      x: startX,
+      y: startY,
+      vx,
+      vy,
+      gravity,
+      rot: 0.6,
+      vrot: -13.5,
+      scale: m.scale,
+      splashY,
+      t: 0,
+      maxT: flightTime + 0.2
+    });
+  }
+
+  function spawnBannerPlane(opts = {}) {
+    if (sw <= 0 || sh <= 0) return;
+    // Sleek distant coastal plane scale so it feels far out over the bay, never overbearing
+    const scale = Math.max(0.46, Math.min(0.66, sw / 1860));
+    const dir = opts.dir === -1 || opts.dir === 1 ? opts.dir : nextBannerDir;
+    const horizonY = getHorizonY();
+    const cruiseY = Math.max(38, Math.min(horizonY * 0.46, 114));
+    const startX = opts.immediateEntry
+      ? (dir > 0 ? Math.max(165 * scale, sw * 0.22) : Math.min(sw - 165 * scale, sw * 0.78))
+      : (dir > 0 ? -65 * scale : sw + 65 * scale);
+    bannerPlane = {
+      x: startX,
+      y: cruiseY,
+      dir,
+      speed: Math.max(36, Math.min(54, sw * 0.038)),
+      scale,
+      wavePhase: Math.random() * Math.PI * 2,
+      bobPhase: Math.random() * Math.PI * 2,
+      strobePhase: 0,
+      isLauncherCameo: Boolean(opts.isLauncherCameo)
+    };
+  }
+
   function spawnMonkey(forcedTree = null) {
     if (monkey) return;
     const coconutTrees = palmTrees.filter((t) => t.isCoconutTree);
     if (!coconutTrees.length) return;
+
+    // On first daytime visit (or occasionally once the sand writing has weathered away),
+    // have the monkey grab the stick on the left near the two trees and write "I ♥ FREQ"!
+    if (!forcedTree && groundStick && sandMessage && sandMessage.alpha <= 0.05) {
+      if (!hasAutoWrittenSandMessage || Math.random() < 0.45) {
+        triggerMonkeyStickWrite(false);
+        return;
+      }
+    }
+
     const tree = forcedTree || coconutTrees[Math.floor(Math.random() * coconutTrees.length)];
     const startFromEdge = !forcedTree && Math.random() < 0.45;
     const startX = startFromEdge ? (tree.side === "left" ? -18 : sw + 18) : tree.baseX;
@@ -986,14 +1356,19 @@
       climbPhase: 0,
       walkPhase: 0,
       stepDustTimer: 0.2,
+      writeDustTimer: 0.08,
       holdingCoconut: false,
+      holdingStick: false,
+      stickTipX: startX,
+      stickTipY: startY,
       carryingTreasure: null, // { kind: "sand_dollar" | "bottle" }
       targetTreasureId: -1,
       windup: 0,
       facing: tree.side === "left" ? 1 : -1,
       scale: Math.max(0.84, Math.min(1.06, sw / 1160)),
       targetGullId: -1,
-      tripsDone: 0
+      tripsDone: 0,
+      isLauncherCameo: false
     };
   }
 
@@ -1158,6 +1533,27 @@
       if (c.x > sw + 160) {
         c.x = -160;
         c.y = 26 + Math.random() * Math.max(46, getHorizonY() * 0.54);
+      }
+    }
+
+    // Coastal Cessna 172 towing "FREQ IS #1" banner across the tropical sky
+    if (!bannerPlane) {
+      if (simTime >= nextBannerPlaneAt) {
+        spawnBannerPlane({ dir: nextBannerDir, immediateEntry: false });
+        nextBannerDir *= -1;
+      }
+    } else {
+      bannerPlane.x += bannerPlane.dir * bannerPlane.speed * dt;
+      bannerPlane.wavePhase += dt * 7.6;
+      bannerPlane.bobPhase += dt * 1.85;
+      bannerPlane.strobePhase += dt * 2.4;
+      const tailSpan = 310 * bannerPlane.scale;
+      if (
+        (bannerPlane.dir > 0 && bannerPlane.x - tailSpan > sw + 50) ||
+        (bannerPlane.dir < 0 && bannerPlane.x + tailSpan < -50)
+      ) {
+        bannerPlane = null;
+        nextBannerPlaneAt = simTime + 32 + Math.random() * 20;
       }
     }
 
@@ -1445,8 +1841,36 @@
       }
     }
 
+    // Wash a fresh driftwood stick back ashore after the monkey tosses one into the ocean
+    if (groundStick && groundStick.respawnTimer > 0) {
+      groundStick.respawnTimer -= dt;
+      if (groundStick.respawnTimer <= 0) {
+        groundStick.respawnTimer = 0;
+        if (!monkey || !monkey.holdingStick) {
+          groundStick.pickedUp = false;
+        }
+      }
+    }
+
+    // Gentle weathering timer for the monkey's "I ♥ FREQ" sand message
+    if (sandMessage && sandMessage.alpha > 0 && sandMessage.drawnLen >= sandMessage.totalLen && sandMessage.totalLen > 0) {
+      if (sandMessage.holdTimer > 0) {
+        sandMessage.holdTimer -= dt;
+      } else {
+        sandMessage.fading = true;
+        sandMessage.alpha = Math.max(0, sandMessage.alpha - dt * 0.065);
+        if (sandMessage.alpha <= 0.005) {
+          sandMessage.alpha = 0;
+          sandMessage.drawnLen = 0;
+          sandMessage.fading = false;
+        }
+      }
+    }
+
     // Playful Island Monkey state machine:
-    // Climbs palm -> picks/tosses coconut -> climbs down -> walks across the sand ->
+    // Grabs stick on the left near the two trees -> slowly scratches "I ♥ FREQ" in the dirt/sand ->
+    // admires it -> hurls the stick into the ocean with a splash ->
+    // climbs palm -> picks/tosses coconut -> climbs down -> walks across the sand ->
     // picks up a sand dollar or message in a bottle -> admires it -> carries it to another palm or
     // strolls naturally off into the coastal foliage (NEVER pops out of existence on open sand!)
     if (!monkey) {
@@ -1456,6 +1880,7 @@
     } else {
       const mTree = palmTrees.find((t) => t.id === monkey.treeId) || palmTrees.find((t) => t.isCoconutTree);
       if (!mTree) {
+        if (groundStick && !groundStick.respawnTimer) groundStick.pickedUp = false;
         monkey = null;
       } else {
         const onTrunk =
@@ -1464,13 +1889,24 @@
           monkey.state === "winding" ||
           monkey.state === "cheering" ||
           monkey.state === "descending";
+        const doingStickSequence =
+          monkey.state === "stick_walk" ||
+          monkey.state === "stick_pickup" ||
+          monkey.state === "stick_write" ||
+          monkey.state === "stick_admire" ||
+          monkey.state === "stick_windup" ||
+          monkey.state === "stick_cheer";
 
-        if (isNightRest) {
+        if (isNightRest && !(monkey.isLauncherCameo && doingStickSequence)) {
           if (onTrunk && monkey.state !== "descending") {
             monkey.holdingCoconut = false;
             monkey.state = "descending";
             monkey.timer = 0;
           } else if (!onTrunk && monkey.state !== "exiting_beach") {
+            if (monkey.holdingStick && groundStick) {
+              monkey.holdingStick = false;
+              groundStick.pickedUp = false;
+            }
             monkey.state = "exiting_beach";
             monkey.timer = 0;
             const exitLeft = monkey.x < sw * 0.5;
@@ -1505,7 +1941,118 @@
           return false;
         };
 
-        if (monkey.state === "entering_beach") {
+        if (monkey.state === "stick_walk") {
+          if (!groundStick || !sandMessage) {
+            monkey.state = "entering_beach";
+            monkey.timer = 0;
+          } else {
+            const approachX = groundStick.x - 10 * monkey.scale;
+            const approachY = groundStick.y - 2 * monkey.scale;
+            const arrived = moveMonkeyOnSand(approachX, approachY, 48);
+            if (arrived) {
+              monkey.facing = 1;
+              monkey.state = "stick_pickup";
+              monkey.timer = 0;
+            }
+          }
+        } else if (monkey.state === "stick_pickup") {
+          if (monkey.timer >= 0.62) {
+            if (groundStick) {
+              groundStick.pickedUp = true;
+              spawnSandPuff(groundStick.x, groundStick.y + 2, 5, 0.45);
+            }
+            monkey.holdingStick = true;
+            if (sandMessage) {
+              sandMessage.drawnLen = 0;
+              sandMessage.alpha = 1;
+              sandMessage.holdTimer = 0;
+              sandMessage.fading = false;
+              const startPt = sampleSandMessageAt(sandMessage, 0);
+              if (startPt) {
+                monkey.stickTipX = startPt.x;
+                monkey.stickTipY = startPt.y;
+              }
+            }
+            monkey.state = "stick_write";
+            monkey.timer = 0;
+          }
+        } else if (monkey.state === "stick_write") {
+          if (!sandMessage || sandMessage.totalLen <= 0) {
+            monkey.facing = -1;
+            monkey.state = "stick_windup";
+            monkey.timer = 0;
+            monkey.windup = 0;
+          } else {
+            // Deliberate, unhurried monkey stick-scratching pace so you can watch every wonky letter form
+            const writeSpeed = 42 * (sandMessage.scale || 1);
+            sandMessage.drawnLen = Math.min(sandMessage.totalLen, sandMessage.drawnLen + writeSpeed * dt);
+            sandMessage.alpha = 1;
+            const tip = sampleSandMessageAt(sandMessage, sandMessage.drawnLen);
+            if (tip) {
+              monkey.stickTipX = tip.x;
+              monkey.stickTipY = tip.y;
+              // Keep monkey standing comfortably slightly above-left of the stick tip while scratching
+              const desiredX = tip.x - 11 * monkey.scale;
+              const desiredY = tip.y - 13 * monkey.scale;
+              const minY = getShoreBaseY(Math.max(10, Math.min(sw - 10, desiredX))) + 18;
+              const clampedY = Math.max(minY, Math.min(sh - 16, desiredY));
+              const follow = Math.min(1, dt * 6.5);
+              monkey.x += (desiredX - monkey.x) * follow;
+              monkey.y += (clampedY - monkey.y) * follow;
+              monkey.facing = 1;
+              monkey.walkPhase += dt * 4.8;
+              monkey.writeDustTimer -= dt;
+              if (monkey.writeDustTimer <= 0) {
+                monkey.writeDustTimer = 0.14 + Math.random() * 0.09;
+                spawnSandPuff(tip.x, tip.y, 2, 0.28);
+              }
+            }
+            if (sandMessage.drawnLen >= sandMessage.totalLen) {
+              sandMessage.holdTimer = 115;
+              sandMessage.fading = false;
+              monkey.state = "stick_admire";
+              monkey.timer = 0;
+            }
+          }
+        } else if (monkey.state === "stick_admire") {
+          monkey.climbPhase += dt * 8.6;
+          if (monkey.timer >= 1.15) {
+            monkey.facing = -1;
+            monkey.windup = 0;
+            monkey.state = "stick_windup";
+            monkey.timer = 0;
+          }
+        } else if (monkey.state === "stick_windup") {
+          monkey.facing = -1;
+          monkey.windup = Math.min(1, monkey.timer / 0.56);
+          if (monkey.timer >= 0.60) {
+            monkey.holdingStick = false;
+            launchMonkeyStickIntoOcean(monkey);
+            if (groundStick) {
+              groundStick.pickedUp = true;
+              groundStick.respawnTimer = 24;
+            }
+            monkey.state = "stick_cheer";
+            monkey.timer = 0;
+          }
+        } else if (monkey.state === "stick_cheer") {
+          monkey.climbPhase += dt * 10.5;
+          if (monkey.timer >= 1.1) {
+            monkey.timer = 0;
+            if (isNightRest) {
+              monkey.isLauncherCameo = false;
+              monkey.state = "exiting_beach";
+              monkey.targetX = -34;
+              monkey.targetY = Math.min(sh - 14, mTree.baseY);
+            } else {
+              monkey.isLauncherCameo = false;
+              monkey.treeId = mTree.id;
+              monkey.targetX = mTree.baseX;
+              monkey.targetY = mTree.baseY;
+              monkey.state = "entering_beach";
+            }
+          }
+        } else if (monkey.state === "entering_beach") {
           const arrived = moveMonkeyOnSand(mTree.baseX, mTree.baseY, 54);
           if (arrived) {
             monkey.u = 0.04;
@@ -1638,6 +2185,7 @@
         } else if (monkey.state === "exiting_beach") {
           const arrived = moveMonkeyOnSand(monkey.targetX, monkey.targetY, 52);
           if (arrived || monkey.x < -28 || monkey.x > sw + 28) {
+            if (groundStick) groundStick.pickedUp = false;
             monkey = null;
             nextMonkeyAt = simTime + 11 + Math.random() * 9;
           }
@@ -1670,6 +2218,45 @@
         thrownCoconuts.splice(i, 1);
       } else if (tc.t > tc.maxT || tc.x < -30 || tc.x > sw + 30 || tc.y > sh + 20) {
         thrownCoconuts.splice(i, 1);
+      }
+    }
+
+    // Monkey's tossed driftwood stick spinning out into the ocean bay!
+    for (let i = thrownSticks.length - 1; i >= 0; i--) {
+      const ts = thrownSticks[i];
+      ts.t += dt;
+      ts.vy += ts.gravity * dt;
+      ts.x += ts.vx * dt;
+      ts.y += ts.vy * dt;
+      ts.rot += ts.vrot * dt;
+
+      if (ts.y >= ts.splashY && ts.vy > 0) {
+        spawnWaterSplash(ts.x, ts.splashY, 11);
+        spawnRipple(ts.x, ts.splashY + 1, 24, "rgba(255, 255, 255, 0.72)");
+        floatingSticks.push({
+          x: ts.x,
+          y: ts.splashY,
+          vx: -(4.2 + Math.random() * 3.8),
+          rot: (Math.random() - 0.5) * 0.35,
+          bobPhase: Math.random() * Math.PI * 2,
+          scale: ts.scale * 0.9,
+          age: 0,
+          maxAge: 7.5
+        });
+        thrownSticks.splice(i, 1);
+      } else if (ts.t > ts.maxT || ts.x < -30 || ts.x > sw + 30 || ts.y > sh + 20) {
+        thrownSticks.splice(i, 1);
+      }
+    }
+
+    // Bobbing driftwood sticks gently drifting out in the bay after splashing in
+    for (let i = floatingSticks.length - 1; i >= 0; i--) {
+      const fs = floatingSticks[i];
+      fs.age += dt;
+      fs.x += fs.vx * dt;
+      fs.bobPhase += dt * 3.1;
+      if (fs.age >= fs.maxAge || fs.x > sw + 30 || fs.x < -30) {
+        floatingSticks.splice(i, 1);
       }
     }
 
@@ -2768,6 +3355,12 @@
       c.restore();
     }
 
+    // Driftwood stick resting on the sand near the two left palm trees
+    drawGroundStick(c, solar);
+
+    // Monkey's etched "I ♥ FREQ" sand message near the two left palm trees
+    drawSandMessage(c, solar);
+
     // Translucent waves lapping gently onto the beachfront sand
     const drawShoreWave = (phaseOffset, liftScale, alphaBody, alphaFoam) => {
       const surge = Math.sin(simTime * 0.82 + phaseOffset);
@@ -3169,6 +3762,375 @@
     }
   }
 
+  function drawBannerPlane(c, horizonY, solar) {
+    if (!bannerPlane) return;
+    const p = bannerPlane;
+    const s = p.scale;
+    const dir = p.dir;
+    const g = solar ? solar.golden : 0;
+    const n = solar ? solar.nightness : 0;
+
+    const px = p.x + parallaxX * 2.4;
+    const py = Math.min(horizonY - 22, p.y + Math.sin(p.bobPhase) * 1.8);
+    const pitch = Math.cos(p.bobPhase) * 0.018;
+
+    const bannerW = 196 * s;
+    const bannerH = 30 * s;
+    const tailHookX = px - dir * 24 * s;
+    const tailHookY = py - 1.5 * s;
+    const leadX = tailHookX - dir * 34 * s;
+    const trailX = leadX - dir * bannerW;
+
+    const waveOffset = (distFromLead) => {
+      const t = Math.max(0, Math.min(1, distFromLead / bannerW));
+      const amp = (1.1 + t * 4.4) * s;
+      return (
+        Math.sin(p.wavePhase - t * 8.2) * amp +
+        Math.sin(p.wavePhase * 1.68 - t * 13.5) * (0.65 * t * s)
+      );
+    };
+
+    c.save();
+    // Subtle distant atmospheric haze so the plane sits naturally far back in the sky
+    c.globalAlpha = 0.84;
+
+    // 1. Tow cable + V-bridle + lead spreader bar
+    const leadMidY = py + waveOffset(0);
+    const bridleApexX = leadX + dir * 11 * s;
+    const ropeCol = blendThree([56, 70, 88], [84, 62, 58], [136, 158, 186], g, n, 0.72);
+    c.strokeStyle = ropeCol;
+    c.lineWidth = Math.max(0.9, 1.15 * s);
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(tailHookX, tailHookY);
+    c.quadraticCurveTo((tailHookX + bridleApexX) * 0.5, (tailHookY + leadMidY) * 0.5 + 2.2 * s, bridleApexX, leadMidY);
+    c.moveTo(bridleApexX, leadMidY);
+    c.lineTo(leadX, leadMidY - bannerH * 0.48);
+    c.moveTo(bridleApexX, leadMidY);
+    c.lineTo(leadX, leadMidY + bannerH * 0.48);
+    c.stroke();
+
+    // 2. Rippling coastal banner cloth polygon
+    const segs = 18;
+    const topPts = [];
+    const botPts = [];
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const d = t * bannerW;
+      const bx = leadX - dir * d;
+      const wy = py + waveOffset(d);
+      topPts.push({ x: bx, y: wy - bannerH * 0.5, d });
+      botPts.push({ x: bx, y: wy + bannerH * 0.5, d });
+    }
+
+    // Soft sky shadow behind banner for crisp contrast against bright cumulus clouds
+    c.save();
+    c.fillStyle = blendThree([16, 42, 72], [44, 24, 28], [6, 12, 24], g, n, 0.14);
+    c.beginPath();
+    c.moveTo(topPts[0].x, topPts[0].y + 3 * s);
+    for (let i = 1; i <= segs; i++) c.lineTo(topPts[i].x, topPts[i].y + 3 * s);
+    for (let i = segs; i >= 0; i--) c.lineTo(botPts[i].x, botPts[i].y + 3 * s);
+    c.closePath();
+    c.fill();
+    c.restore();
+
+    // Main warm ivory banner fabric
+    c.fillStyle = blendThree([255, 253, 246], [255, 238, 214], [204, 218, 236], g, n, 0.96);
+    c.beginPath();
+    c.moveTo(topPts[0].x, topPts[0].y);
+    for (let i = 1; i <= segs; i++) c.lineTo(topPts[i].x, topPts[i].y);
+    for (let i = segs; i >= 0; i--) c.lineTo(botPts[i].x, botPts[i].y);
+    c.closePath();
+    c.fill();
+
+    // Subtle fabric fold shading across ripples
+    for (let i = 0; i < segs; i++) {
+      const slope = (topPts[i + 1].y - topPts[i].y) / Math.max(1, Math.abs(topPts[i + 1].x - topPts[i].x));
+      const shade = Math.max(-1, Math.min(1, slope * 2.8));
+      if (Math.abs(shade) < 0.06) continue;
+      c.fillStyle = shade > 0
+        ? `rgba(18, 34, 58, ${(shade * 0.085).toFixed(3)})`
+        : `rgba(255, 255, 255, ${(-shade * 0.18).toFixed(3)})`;
+      c.beginPath();
+      c.moveTo(topPts[i].x, topPts[i].y);
+      c.lineTo(topPts[i + 1].x, topPts[i + 1].y);
+      c.lineTo(botPts[i + 1].x, botPts[i + 1].y);
+      c.lineTo(botPts[i].x, botPts[i].y);
+      c.closePath();
+      c.fill();
+    }
+
+    // Crimson stitched top & bottom banner borders
+    const trimCol = blendThree([214, 38, 52], [218, 56, 48], [176, 54, 72], g, n);
+    c.strokeStyle = trimCol;
+    c.lineWidth = 2.4 * s;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(topPts[0].x, topPts[0].y + 1.1 * s);
+    for (let i = 1; i <= segs; i++) c.lineTo(topPts[i].x, topPts[i].y + 1.1 * s);
+    c.moveTo(botPts[0].x, botPts[0].y - 1.1 * s);
+    for (let i = 1; i <= segs; i++) c.lineTo(botPts[i].x, botPts[i].y - 1.1 * s);
+    c.stroke();
+
+    // Trailing vertical hem + two fluttering crimson tail streamers
+    c.strokeStyle = blendThree([148, 163, 184], [172, 134, 114], [110, 128, 152], g, n, 0.55);
+    c.lineWidth = 1.0 * s;
+    c.beginPath();
+    c.moveTo(topPts[segs].x, topPts[segs].y);
+    c.lineTo(botPts[segs].x, botPts[segs].y);
+    c.stroke();
+
+    const drawTailStreamer = (anchorPt, phaseOff) => {
+      const sLen = 20 * s;
+      const sx1 = anchorPt.x - dir * (sLen * 0.52);
+      const sy1 = anchorPt.y + Math.sin(p.wavePhase * 1.45 + phaseOff) * 3.6 * s;
+      const sx2 = anchorPt.x - dir * sLen;
+      const sy2 = anchorPt.y + Math.sin(p.wavePhase * 1.45 + phaseOff - 1.5) * 5.2 * s;
+      c.strokeStyle = trimCol;
+      c.lineWidth = 2.1 * s;
+      c.beginPath();
+      c.moveTo(anchorPt.x, anchorPt.y);
+      c.quadraticCurveTo(sx1, sy1, sx2, sy2);
+      c.stroke();
+    };
+    drawTailStreamer(topPts[segs], 0.2);
+    drawTailStreamer(botPts[segs], 1.7);
+
+    // Vertical lead spreader pole
+    c.strokeStyle = blendThree([71, 85, 105], [88, 66, 60], [116, 134, 158], g, n);
+    c.lineWidth = 2.4 * s;
+    c.beginPath();
+    c.moveTo(leadX, leadMidY - bannerH * 0.54);
+    c.lineTo(leadX, leadMidY + bannerH * 0.54);
+    c.stroke();
+
+    // 3. Crisp "FREQ IS #1" aerial banner lettering — ALWAYS reads cleanly left-to-right!
+    const textChars = [
+      { ch: "F", w: 0.95, accent: true },
+      { ch: "R", w: 1.02, accent: true },
+      { ch: "E", w: 0.95, accent: true },
+      { ch: "Q", w: 1.12, accent: true },
+      { ch: " ", w: 0.58, accent: false },
+      { ch: "I", w: 0.52, accent: false },
+      { ch: "S", w: 0.95, accent: false },
+      { ch: " ", w: 0.58, accent: false },
+      { ch: "#", w: 1.08, accent: true },
+      { ch: "1", w: 0.85, accent: true }
+    ];
+    const totalUnits = textChars.reduce((acc, item) => acc + item.w, 0);
+    const leftEdgeX = Math.min(leadX, trailX);
+    const padX = 14 * s;
+    const usableW = Math.max(40, bannerW - padX * 2);
+    const crimsonInk = blendThree([212, 30, 46], [206, 44, 42], [198, 52, 68], g, n);
+    const navyInk = blendThree([20, 36, 66], [38, 32, 48], [26, 44, 74], g, n);
+
+    c.font = `800 ${Math.round(17.5 * s)}px "Bahnschrift", "Outfit", "Arial Narrow", system-ui, sans-serif`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+
+    let unitCursor = 0;
+    for (const item of textChars) {
+      const midUnit = unitCursor + item.w * 0.5;
+      unitCursor += item.w;
+      if (item.ch === " ") continue;
+      const cx = leftEdgeX + padX + (midUnit / totalUnits) * usableW;
+      const d = Math.abs(cx - leadX);
+      const cy = py + waveOffset(d) + 0.6 * s;
+      const eps = 3 * s;
+      const dyL = waveOffset(Math.abs(cx - eps - leadX));
+      const dyR = waveOffset(Math.abs(cx + eps - leadX));
+      const tilt = Math.max(-0.15, Math.min(0.15, Math.atan2(dyR - dyL, eps * 2)));
+
+      c.save();
+      c.translate(cx, cy);
+      c.rotate(tilt);
+      c.fillStyle = item.accent ? crimsonInk : navyInk;
+      c.fillText(item.ch, 0, 0);
+      c.restore();
+    }
+
+    // 4. Classic High-Wing Cessna 172 Skyhawk (side profile)
+    c.save();
+    c.translate(px, py);
+    c.rotate(pitch * dir);
+    c.scale(dir * s, s);
+
+    const hullWhite = blendThree([248, 250, 252], [254, 232, 206], [176, 198, 224], g, n);
+    const hullShade = blendThree([204, 216, 228], [218, 184, 158], [112, 134, 162], g, n);
+    const stripeRed = blendThree([220, 38, 52], [216, 56, 48], [176, 54, 70], g, n);
+    const glassCol = blendThree([30, 62, 98], [46, 44, 68], [22, 42, 72], g, n);
+    const strutCol = blendThree([74, 88, 108], [92, 74, 68], [96, 114, 138], g, n);
+
+    // Fixed tricycle landing gear (signature Cessna 172 silhouette)
+    c.strokeStyle = strutCol;
+    c.lineWidth = 1.6;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(1.5, 4.2);
+    c.lineTo(-4.5, 11.2);
+    c.moveTo(14.0, 3.8);
+    c.lineTo(16.8, 10.6);
+    c.stroke();
+
+    // Tires & wheel fairings
+    c.fillStyle = "#1e293b";
+    c.beginPath();
+    c.arc(-4.8, 11.8, 2.2, 0, Math.PI * 2);
+    c.arc(17.1, 11.2, 1.9, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = hullShade;
+    c.beginPath();
+    c.arc(-4.8, 11.8, 0.85, 0, Math.PI * 2);
+    c.arc(17.1, 11.2, 0.7, 0, Math.PI * 2);
+    c.fill();
+
+    // Swept vertical tailfin & rudder
+    c.fillStyle = hullWhite;
+    c.beginPath();
+    c.moveTo(-14.5, -3.0);
+    c.lineTo(-21.8, -14.8);
+    c.lineTo(-26.4, -14.8);
+    c.lineTo(-24.2, -2.0);
+    c.closePath();
+    c.fill();
+
+    // Crimson accent tip on Cessna vertical stabilizer
+    c.fillStyle = stripeRed;
+    c.beginPath();
+    c.moveTo(-19.5, -11.1);
+    c.lineTo(-21.8, -14.8);
+    c.lineTo(-26.4, -14.8);
+    c.lineTo(-25.6, -11.1);
+    c.closePath();
+    c.fill();
+
+    // Fuselage body
+    c.fillStyle = hullWhite;
+    c.beginPath();
+    c.moveTo(23.5, -1.6);
+    c.quadraticCurveTo(22.5, -4.4, 15.5, -4.6);
+    c.lineTo(8.5, -9.8);
+    c.lineTo(-4.2, -9.8);
+    c.lineTo(-15.5, -4.2);
+    c.lineTo(-24.8, -2.4);
+    c.lineTo(-24.8, 0.6);
+    c.lineTo(-8.5, 4.2);
+    c.lineTo(14.5, 4.6);
+    c.quadraticCurveTo(22.5, 4.2, 23.8, 1.6);
+    c.closePath();
+    c.fill();
+
+    // Subtle lower-belly shadow contour
+    c.fillStyle = hullShade;
+    c.beginPath();
+    c.moveTo(-24.4, 0.2);
+    c.lineTo(-8.5, 4.2);
+    c.lineTo(14.5, 4.6);
+    c.quadraticCurveTo(21.8, 4.1, 23.2, 2.0);
+    c.lineTo(14.5, 2.6);
+    c.lineTo(-8.5, 2.2);
+    c.closePath();
+    c.fill();
+
+    // Classic Cessna crimson side cheatline stripe
+    c.strokeStyle = stripeRed;
+    c.lineWidth = 2.0;
+    c.beginPath();
+    c.moveTo(-24.0, -0.8);
+    c.lineTo(22.8, -0.4);
+    c.stroke();
+
+    // Horizontal tailplane
+    c.fillStyle = hullShade;
+    c.beginPath();
+    c.ellipse(-22.2, -2.2, 4.6, 1.35, -0.05, 0, Math.PI * 2);
+    c.fill();
+
+    // Tinted cockpit windshield & cabin windows
+    c.fillStyle = glassCol;
+    c.beginPath();
+    c.moveTo(14.2, -4.1);
+    c.lineTo(8.6, -8.8);
+    c.lineTo(4.0, -8.8);
+    c.lineTo(4.0, -3.7);
+    c.closePath();
+    c.fill();
+    c.beginPath();
+    c.moveTo(2.4, -8.4);
+    c.lineTo(-4.4, -8.0);
+    c.lineTo(-5.2, -3.7);
+    c.lineTo(2.4, -3.7);
+    c.closePath();
+    c.fill();
+
+    // Specular sky reflection glint on windshield
+    c.strokeStyle = "rgba(255, 255, 255, 0.45)";
+    c.lineWidth = 0.95;
+    c.beginPath();
+    c.moveTo(11.4, -4.6);
+    c.lineTo(7.4, -8.2);
+    c.stroke();
+
+    // High-mounted Cessna wing + signature diagonal wing strut
+    c.strokeStyle = strutCol;
+    c.lineWidth = 1.35;
+    c.beginPath();
+    c.moveTo(4.8, -9.2);
+    c.lineTo(1.8, 3.0);
+    c.stroke();
+
+    c.fillStyle = hullWhite;
+    c.beginPath();
+    c.moveTo(11.5, -10.0);
+    c.quadraticCurveTo(3.5, -12.1, -7.2, -10.0);
+    c.lineTo(-7.2, -8.8);
+    c.lineTo(11.5, -8.9);
+    c.closePath();
+    c.fill();
+    c.strokeStyle = hullShade;
+    c.lineWidth = 0.8;
+    c.stroke();
+
+    // Crimson nose spinner cone + spinning propeller blur
+    c.fillStyle = stripeRed;
+    c.beginPath();
+    c.moveTo(23.2, -1.6);
+    c.lineTo(27.0, 0.2);
+    c.lineTo(23.2, 1.9);
+    c.closePath();
+    c.fill();
+
+    const propLen = 7.5 + Math.sin(simTime * 54) * 1.4;
+    c.strokeStyle = blendThree([226, 236, 246], [255, 232, 206], [190, 212, 236], g, n, 0.72);
+    c.lineWidth = 1.65;
+    c.beginPath();
+    c.moveTo(24.9, -propLen);
+    c.lineTo(24.9, propLen);
+    c.stroke();
+
+    // Dusk/Night navigation light & pulsing white wingtip strobe
+    if (n > 0.14 || g > 0.45) {
+      const navGlow = Math.max(n, g * 0.55);
+      c.fillStyle = dir > 0
+        ? `rgba(74, 222, 128, ${(navGlow * 0.92).toFixed(2)})`
+        : `rgba(248, 113, 113, ${(navGlow * 0.92).toFixed(2)})`;
+      c.beginPath();
+      c.arc(2.5, -9.6, 1.6, 0, Math.PI * 2);
+      c.fill();
+
+      const strobe = Math.pow(Math.max(0, Math.sin(p.strobePhase * Math.PI)), 16);
+      if (strobe > 0.15) {
+        c.fillStyle = `rgba(255, 255, 255, ${(strobe * 0.95).toFixed(2)})`;
+        c.beginPath();
+        c.arc(-24.2, -14.8, 2.4 * strobe + 0.9, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    c.restore();
+    c.restore();
+  }
+
   function drawHorizonShip(c, horizonY, solar) {
     if (!horizonShip) return;
     const shipX = horizonShip.xFrac * sw + parallaxX * 2.5;
@@ -3308,6 +4270,129 @@
     c.restore();
   }
 
+  function drawGroundStick(c, solar) {
+    if (!groundStick || groundStick.pickedUp) return;
+    const g = solar ? solar.golden : 0;
+    const n = solar ? solar.nightness : 0;
+    c.save();
+    c.translate(groundStick.x, groundStick.y);
+    c.rotate(groundStick.rot);
+    c.scale(groundStick.scale, groundStick.scale);
+
+    // Soft cast shadow on the sand beneath the driftwood stick
+    c.strokeStyle = blendThree([116, 78, 36], [98, 60, 32], [22, 28, 40], g, n, 0.34);
+    c.lineWidth = 4.2;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(-12, 2.2);
+    c.quadraticCurveTo(0, 0.6, 13, 2.0);
+    c.stroke();
+
+    // Main weathered wooden twig
+    c.strokeStyle = blendThree([110, 68, 36], [104, 60, 34], [62, 54, 48], g, n);
+    c.lineWidth = 3.1;
+    c.beginPath();
+    c.moveTo(-12, 0.5);
+    c.quadraticCurveTo(-1, -1.4, 13, 0.2);
+    c.stroke();
+
+    // Little natural forked side-twig
+    c.lineWidth = 1.9;
+    c.beginPath();
+    c.moveTo(-3, -0.5);
+    c.lineTo(-7.5, -5.2);
+    c.stroke();
+
+    // Sunlit bark ridge highlight
+    c.strokeStyle = blendThree([172, 126, 78], [184, 126, 78], [112, 114, 124], g, n, 0.72);
+    c.lineWidth = 1.1;
+    c.beginPath();
+    c.moveTo(-10, -0.5);
+    c.quadraticCurveTo(-1, -2.1, 11, -0.5);
+    c.stroke();
+
+    c.restore();
+  }
+
+  function drawSandMessage(c, solar) {
+    if (!sandMessage || sandMessage.alpha <= 0.01 || sandMessage.drawnLen <= 0.5) return;
+    const g = solar ? solar.golden : 0;
+    const n = solar ? solar.nightness : 0;
+    const sc = sandMessage.scale || 1;
+    const alpha = sandMessage.alpha;
+
+    const ridgeCol = blendThree([255, 245, 218], [248, 214, 168], [186, 206, 232], g, n, 0.62 * alpha);
+    const grooveOuterCol = blendThree([136, 92, 42], [116, 70, 36], [30, 42, 62], g, n, 0.48 * alpha);
+    const trenchTextCol = blendThree([86, 52, 22], [74, 40, 20], [18, 28, 44], g, n, 0.84 * alpha);
+    const trenchHeartCol = blendThree([148, 56, 38], [142, 54, 38], [140, 74, 88], g, n, 0.84 * alpha);
+
+    const traceDrawnPath = (stroke, limitLen, ox, oy) => {
+      const pts = stroke.points;
+      if (!pts || pts.length < 2 || limitLen <= 0) return;
+      c.beginPath();
+      c.moveTo(pts[0].x + ox, pts[0].y + oy);
+      let acc = 0;
+      for (let i = 0; i < stroke.segLens.length; i++) {
+        const seg = stroke.segLens[i];
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        if (acc + seg <= limitLen) {
+          c.lineTo(p1.x + ox, p1.y + oy);
+          acc += seg;
+        } else {
+          const frac = seg > 0.0001 ? Math.max(0, Math.min(1, (limitLen - acc) / seg)) : 0;
+          c.lineTo(p0.x + (p1.x - p0.x) * frac + ox, p0.y + (p1.y - p0.y) * frac + oy);
+          break;
+        }
+      }
+      c.stroke();
+    };
+
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+
+    let rem = sandMessage.drawnLen;
+    const crumbCol = blendThree([162, 118, 66], [142, 96, 56], [56, 70, 92], g, n, 0.52 * alpha);
+    for (const st of sandMessage.strokes) {
+      if (rem <= 0) break;
+      const drawLen = Math.min(st.len, rem);
+      rem -= st.len;
+
+      // 1. Displaced sunlit sand ridge along the lower-right rim of the groove
+      c.strokeStyle = ridgeCol;
+      c.lineWidth = 2.7 * sc;
+      traceDrawnPath(st, drawLen, 1.45 * sc, 1.65 * sc);
+
+      // 2. Soft shaded groove wall (slightly irregular organic stick trench)
+      c.strokeStyle = grooveOuterCol;
+      c.lineWidth = (4.4 + ((st.seed || 1) % 3) * 0.35) * sc;
+      traceDrawnPath(st, drawLen, 0, 0);
+
+      // 3. Crisp etched center trench (subtle terracotta warmth inside the heart)
+      c.strokeStyle = st.isHeart ? trenchHeartCol : trenchTextCol;
+      c.lineWidth = (st.isHeart ? 2.5 : 2.15) * sc;
+      traceDrawnPath(st, drawLen, 0, 0);
+
+      // 4. Tiny scattered kicked-up sand crumbs along the drawn groove edges
+      let acc = 0;
+      c.fillStyle = crumbCol;
+      for (let i = 1; i < st.points.length; i++) {
+        acc += st.segLens[i - 1] || 0;
+        if (acc > drawLen) break;
+        if ((i + (st.seed || 0)) % 3 !== 0) continue;
+        const pt = st.points[i];
+        const jx = Math.sin(i * 4.1 + (st.seed || 0) * 1.7) * 2.8 * sc;
+        const jy = Math.cos(i * 3.3 + (st.seed || 0) * 2.3) * 2.4 * sc;
+        c.beginPath();
+        c.arc(pt.x + jx, pt.y + jy, (0.75 + ((i + (st.seed || 0)) % 2) * 0.45) * sc, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+
+    c.restore();
+  }
+
   function drawMonkey(c) {
     if (!monkey) return;
     const onTrunk =
@@ -3333,9 +4418,12 @@
       monkey.state === "entering_beach" ||
       monkey.state === "beach_walk" ||
       monkey.state === "beach_carry" ||
-      monkey.state === "exiting_beach";
-    const crouching = monkey.state === "beach_pickup";
-    const admiring = monkey.state === "beach_admire";
+      monkey.state === "exiting_beach" ||
+      monkey.state === "stick_walk";
+    const crouching = monkey.state === "beach_pickup" || monkey.state === "stick_pickup";
+    const writing = monkey.state === "stick_write";
+    const admiring = monkey.state === "beach_admire" || monkey.state === "stick_admire";
+    const cheeringStick = monkey.state === "stick_cheer";
 
     c.save();
     c.translate(drawX, drawY);
@@ -3355,14 +4443,16 @@
       : 0;
     const stride = walking ? Math.sin(monkey.walkPhase) * 5.2 : 0;
     const walkBounce = walking ? Math.abs(Math.sin(monkey.walkPhase)) * 2.6 : 0;
-    const cheerHop = (monkey.state === "cheering" || admiring)
+    const cheerHop = (monkey.state === "cheering" || admiring || cheeringStick)
       ? Math.abs(Math.sin(monkey.climbPhase * 0.7)) * 4.2
       : 0;
-    const crouchDrop = crouching ? 3.8 : 0;
+    const crouchDrop = crouching ? 3.8 : writing ? 2.0 : 0;
 
     c.translate(onTrunk ? 2 : 0, -cheerHop - walkBounce + crouchDrop);
     if (crouching) {
       c.rotate(0.24);
+    } else if (writing) {
+      c.rotate(0.18);
     } else if (walking) {
       c.rotate(0.08);
     }
@@ -3461,21 +4551,35 @@
     c.strokeStyle = "#7c4521";
     c.lineWidth = 3.1;
     c.beginPath();
-    if (monkey.state === "winding") {
-      // Wind-up arm pulling coconut back before tossing!
+    if (monkey.state === "winding" || monkey.state === "stick_windup") {
+      // Wind-up arm pulling coconut or driftwood stick back before hurling it into the ocean!
       const backAng = -0.5 - monkey.windup * 1.45;
       const hx = 2 + Math.cos(backAng) * 11;
       const hy = -4 + Math.sin(backAng) * 11;
       c.moveTo(2, -3);
       c.lineTo(hx, hy);
       c.stroke();
-      if (monkey.holdingCoconut) {
+      if (monkey.state === "stick_windup" && monkey.holdingStick) {
+        c.strokeStyle = "#6e4320";
+        c.lineWidth = 2.5;
+        c.lineCap = "round";
+        c.beginPath();
+        c.moveTo(hx - Math.cos(backAng) * 7, hy - Math.sin(backAng) * 7);
+        c.lineTo(hx + Math.cos(backAng) * 13, hy + Math.sin(backAng) * 13);
+        c.stroke();
+        c.strokeStyle = "#a77647";
+        c.lineWidth = 0.9;
+        c.beginPath();
+        c.moveTo(hx - Math.cos(backAng) * 6, hy - Math.sin(backAng) * 6 - 0.5);
+        c.lineTo(hx + Math.cos(backAng) * 12, hy + Math.sin(backAng) * 12 - 0.5);
+        c.stroke();
+      } else if (monkey.holdingCoconut) {
         c.fillStyle = "#5c3317";
         c.beginPath();
         c.arc(hx, hy, 5.2, 0, Math.PI * 2);
         c.fill();
       }
-    } else if (monkey.state === "cheering") {
+    } else if (monkey.state === "cheering" || cheeringStick) {
       const waveY = -12 + Math.sin(monkey.climbPhase) * 3.5;
       c.moveTo(3, -3);
       c.lineTo(10, waveY);
@@ -3485,13 +4589,59 @@
       c.moveTo(3, -2);
       c.lineTo(10.5, 7.5);
       c.stroke();
+    } else if (writing) {
+      // Reaching forward with driftwood stick scratching "I ♥ FREQ" directly into the sand!
+      const rawDx = (monkey.stickTipX - drawX) / (facing * s);
+      const rawDy = (monkey.stickTipY - drawY) / s - crouchDrop;
+      const cosR = Math.cos(-0.18);
+      const sinR = Math.sin(-0.18);
+      const tipLx = Math.max(4, Math.min(24, rawDx * cosR - rawDy * sinR));
+      const tipLy = Math.max(2, Math.min(22, rawDx * sinR + rawDy * cosR));
+      const handX = 2.5 + (tipLx - 2.5) * 0.48;
+      const handY = -1.5 + (tipLy + 1.5) * 0.42;
+
+      // Monkey arm gripping the stick
+      c.moveTo(2.5, -2.5);
+      c.lineTo(handX, handY);
+      c.stroke();
+
+      // Driftwood stick extending from monkey's paw right down to the active sand groove tip
+      const backX = handX - (tipLx - handX) * 0.34;
+      const backY = handY - (tipLy - handY) * 0.34;
+      c.strokeStyle = "#6e4320";
+      c.lineWidth = 2.4;
+      c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(backX, backY);
+      c.lineTo(tipLx, tipLy);
+      c.stroke();
+      c.strokeStyle = "#a77647";
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.moveTo(backX, backY - 0.5);
+      c.lineTo(tipLx, tipLy - 0.5);
+      c.stroke();
     } else if (admiring) {
-      // Holding the discovered sand dollar or message in a bottle proudly overhead!
+      // Holding the discovered sand dollar, bottle, or driftwood stick proudly overhead!
       const liftY = -13.5 + Math.sin(monkey.climbPhase * 0.9) * 2.0;
       c.moveTo(3, -3);
       c.lineTo(9.5, liftY);
       c.stroke();
-      if (monkey.carryingTreasure) {
+      if (monkey.holdingStick) {
+        c.strokeStyle = "#6e4320";
+        c.lineWidth = 2.4;
+        c.lineCap = "round";
+        c.beginPath();
+        c.moveTo(6.5, liftY + 6.5);
+        c.lineTo(15.5, liftY - 9.5);
+        c.stroke();
+        c.strokeStyle = "#a77647";
+        c.lineWidth = 0.9;
+        c.beginPath();
+        c.moveTo(6.5, liftY + 5.8);
+        c.lineTo(15.5, liftY - 10.2);
+        c.stroke();
+      } else if (monkey.carryingTreasure) {
         c.save();
         c.translate(10.5, liftY - 2.2);
         c.scale(0.86, 0.86);
@@ -3499,13 +4649,21 @@
         c.restore();
       }
     } else if (!onTrunk) {
-      // Swinging arm while walking along the beach (carrying treasure if found!)
-      const hx = monkey.carryingTreasure ? 8.5 : 3 - stride * 0.8;
-      const hy = monkey.carryingTreasure ? -2.5 : 4.5;
+      // Swinging arm while walking along the beach (carrying treasure or driftwood stick!)
+      const hx = (monkey.carryingTreasure || monkey.holdingStick) ? 8.5 : 3 - stride * 0.8;
+      const hy = (monkey.carryingTreasure || monkey.holdingStick) ? -2.5 : 4.5;
       c.moveTo(2.5, -2.5);
       c.lineTo(hx, hy);
       c.stroke();
-      if (monkey.carryingTreasure) {
+      if (monkey.holdingStick) {
+        c.strokeStyle = "#6e4320";
+        c.lineWidth = 2.3;
+        c.lineCap = "round";
+        c.beginPath();
+        c.moveTo(hx - 4, hy - 5);
+        c.lineTo(hx + 9, hy + 8.5);
+        c.stroke();
+      } else if (monkey.carryingTreasure) {
         c.save();
         c.translate(hx + 1.2, hy - 0.5);
         c.rotate(-0.18);
@@ -4118,6 +5276,65 @@
       drawCoconutObj(c, tc.x, tc.y, tc.r, tc.rot);
     }
 
+    // Spinning driftwood stick flying toward the ocean!
+    for (const ts of thrownSticks) {
+      c.save();
+      c.translate(ts.x, ts.y);
+      c.rotate(ts.rot);
+      c.scale(ts.scale, ts.scale);
+      c.strokeStyle = "#6e4320";
+      c.lineWidth = 2.8;
+      c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(-11, 0.5);
+      c.quadraticCurveTo(0, -1.5, 12, 0.2);
+      c.stroke();
+      c.lineWidth = 1.7;
+      c.beginPath();
+      c.moveTo(-3, -0.5);
+      c.lineTo(-7, -4.8);
+      c.stroke();
+      c.strokeStyle = "#a77647";
+      c.lineWidth = 0.95;
+      c.beginPath();
+      c.moveTo(-9, -0.4);
+      c.quadraticCurveTo(0, -2.0, 10, -0.5);
+      c.stroke();
+      c.restore();
+    }
+
+    // Bobbing driftwood sticks drifting gently in the turquoise swells after splashing in
+    for (const fs of floatingSticks) {
+      const fade = fs.age > fs.maxAge - 1.6 ? Math.max(0, (fs.maxAge - fs.age) / 1.6) : 1;
+      const bobY = Math.sin(fs.bobPhase) * 1.5;
+      c.save();
+      c.globalAlpha = 0.92 * fade;
+      c.translate(fs.x, fs.y + bobY);
+      c.rotate(fs.rot + Math.cos(fs.bobPhase) * 0.08);
+      c.scale(fs.scale, fs.scale);
+      // Soft water ripple line around the floating stick
+      c.strokeStyle = "rgba(232, 250, 255, 0.58)";
+      c.lineWidth = 1.1;
+      c.beginPath();
+      c.moveTo(-13, 1.8);
+      c.quadraticCurveTo(0, 2.8, 13, 1.8);
+      c.stroke();
+      c.strokeStyle = "#5c381c";
+      c.lineWidth = 2.6;
+      c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(-10.5, 0);
+      c.quadraticCurveTo(0, -1.2, 11, 0.2);
+      c.stroke();
+      c.strokeStyle = "#9d7044";
+      c.lineWidth = 0.9;
+      c.beginPath();
+      c.moveTo(-8.5, -0.8);
+      c.quadraticCurveTo(0, -1.8, 9, -0.5);
+      c.stroke();
+      c.restore();
+    }
+
     for (const co of fallingCoconuts) {
       c.save();
       c.globalAlpha = co.alpha;
@@ -4170,6 +5387,7 @@
     bgCtx.clearRect(0, 0, sw, sh);
 
     drawSkyAndSun(bgCtx, horizonY, solar);
+    drawBannerPlane(bgCtx, horizonY, solar);
     drawOcean(bgCtx, horizonY, solar);
     drawHorizonShip(bgCtx, horizonY, solar);
     drawMooredBoats(bgCtx, solar);
@@ -4244,6 +5462,9 @@
     attachObserver();
     syncTopBarReadout(true);
     if (weatherRegion) refreshWeather();
+    if (document.body && document.body.classList.contains("launcher-open")) {
+      onLauncherOpen();
+    }
     rafId = requestAnimationFrame(renderFrame);
   }
 
@@ -4266,6 +5487,8 @@
     fallingCoconuts = [];
     thrownCoconuts = [];
     floatingCoconuts = [];
+    thrownSticks = [];
+    floatingSticks = [];
     sandPuffs = [];
     waterRipples = [];
     waterSplashes = [];
@@ -4274,6 +5497,8 @@
     seal = null;
     activeCritter = null;
     monkey = null;
+    bannerPlane = null;
+    if (groundStick) groundStick.pickedUp = false;
     syncTopBarReadout(false);
     if (fgCanvas && fgCtx) {
       fgCtx.clearRect(0, 0, sw, sh);
@@ -4332,6 +5557,13 @@
       if (castle.state === "standing" && !activeCritter) spawnBeachCritter();
       return;
     }
+    // Click near the driftwood stick or left sand writing patch to summon the monkey to write "I ♥ FREQ"
+    if (groundStick && Math.hypot(lx - groundStick.x, ly - groundStick.y) < 58) {
+      if (!monkey || (monkey.state !== "stick_walk" && monkey.state !== "stick_pickup" && monkey.state !== "stick_write")) {
+        triggerMonkeyStickWrite(false);
+      }
+      return;
+    }
     // Click near either coconut palm crown to drop a coconut, or near trunk base to summon the monkey (daytime only!)
     for (const tree of palmTrees) {
       if (!tree.isCoconutTree) continue;
@@ -4345,12 +5577,30 @@
         return;
       }
     }
-    // Click open bay water to summon the harbor seal (daytime only!)
+    // Click open bay water to summon the harbor seal (daytime only!), or upper sky to launch the Cessna banner plane!
     const horizonY = getHorizonY();
+    if (!bannerPlane && ly < horizonY - 12) {
+      spawnBannerPlane({ dir: lx < sw * 0.5 ? 1 : -1, immediateEntry: false });
+      return;
+    }
     if (!solar.animalsRest && !seal && ly > horizonY + 14 && ly < sh * 0.70) {
       spawnSeal(lx, ly);
     }
   });
+
+  function onLauncherOpen() {
+    if (!active) return;
+    ensureCanvas();
+    // Dispatch the Cessna 172 banner plane ("FREQ IS #1") gliding across the upper sky during the 3s launcher intro!
+    if (!bannerPlane) {
+      spawnBannerPlane({ dir: 1, immediateEntry: true, isLauncherCameo: true });
+    }
+    if (!groundStick || !sandMessage) return;
+    // Start the monkey stick-writing "I ♥ FREQ" performance right as the launcher background opens!
+    if (!monkey || (monkey.state !== "stick_walk" && monkey.state !== "stick_pickup" && monkey.state !== "stick_write")) {
+      triggerMonkeyStickWrite(true);
+    }
+  }
 
   window.FreqIslandLife = {
     syncTheme,
@@ -4358,9 +5608,12 @@
     start,
     stop,
     rescan,
+    onLauncherOpen,
     dropCoconut: () => triggerCoconutDrop(null, true),
     triggerCritter: () => spawnBeachCritter(),
     triggerMonkey: () => spawnMonkey(),
+    triggerStickWrite: () => triggerMonkeyStickWrite(false),
+    triggerBannerPlane: () => spawnBannerPlane({ dir: 1, immediateEntry: true }),
     getSolarState,
     setCycleOffsetSec: (sec) => {
       cycleOffsetSec = Number(sec) || 0;

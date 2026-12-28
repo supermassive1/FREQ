@@ -13,10 +13,11 @@ mod updater;
 
 use api::{
     add_video_to_youtube_playlist, clean_artist_name, create_youtube_playlist,
-    ensure_valid_access_token, extract_artist_from_title, fetch_artist_graph_zero_quota,
-    fetch_artist_info, fetch_channel_tracks, fetch_community_playlists, fetch_liked_music,
-    fetch_listenbrainz_fresh_releases, fetch_playlist_tracks, fetch_video_comments_with_fallback,
-    infer_genres_from_metadata, is_record_label_channel, rename_youtube_playlist,
+    delete_youtube_playlist, ensure_valid_access_token, extract_artist_from_title,
+    fetch_artist_graph_zero_quota, fetch_artist_info, fetch_channel_tracks,
+    fetch_community_playlists, fetch_liked_music, fetch_listenbrainz_fresh_releases,
+    fetch_playlist_tracks, fetch_video_comments_with_fallback, infer_genres_from_metadata,
+    is_record_label_channel, remove_youtube_playlist_item, rename_youtube_playlist,
     resolve_track_genres, search_music_ranked, ArtistInfo, SearchDropdownResult,
     TrackCommentsResponse, fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists,
     now_unix_secs, open_folder_in_file_manager, open_mailto_url, rate_youtube_video,
@@ -368,6 +369,8 @@ struct BackendState {
     selected_playlist_id: Option<String>,
     current_idx: usize,
     is_playing: bool,
+    video_audio_active: bool,
+    loaded_native_video_id: String,
     position_sec: f32,
     listened_sec: f32,
     scrobbled_this_track: bool,
@@ -2510,9 +2513,16 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
             guard.is_playing = false;
             guard.status = format!("Resolving YouTube ID for '{} — {}'...", t.artist, t.title);
             Some((t.artist, t.title, guard.store.yt_auth.clone(), guard.is_signed_in()))
+        } else if guard.video_audio_active {
+            // Single audio layer: YouTube Video Audio owns playback; keep native engine silent
+            guard.is_playing = false;
+            guard.player.pause();
+            guard.status = format!("Video Audio: {} — {}", t.artist, t.title);
+            None
         } else {
             guard.is_playing = true;
             let vol = guard.store.volume;
+            guard.loaded_native_video_id = t.video_id.clone();
             guard.player.load_video(&t.video_id, vol);
             guard.status = format!("Streaming: {} — {}", t.artist, t.title);
             None
@@ -2564,10 +2574,17 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
                                 guard.tracks[idx].thumbnail_url = thumb;
                             }
                             guard.current_idx = idx;
-                            guard.is_playing = true;
-                            let vol = guard.store.volume;
-                            guard.player.load_video(&video_id, vol);
-                            guard.status = format!("Streaming: {artist} — {title}");
+                            if guard.video_audio_active {
+                                guard.is_playing = false;
+                                guard.player.pause();
+                                guard.status = format!("Video Audio: {artist} — {title}");
+                            } else {
+                                guard.is_playing = true;
+                                let vol = guard.store.volume;
+                                guard.loaded_native_video_id = video_id.clone();
+                                guard.player.load_video(&video_id, vol);
+                                guard.status = format!("Streaming: {artist} — {title}");
+                            }
                         }
                     }
                     emit_snapshot(&app, &state);
@@ -2954,8 +2971,14 @@ fn save_youtube_oauth_credentials(
 
 #[tauri::command]
 fn sign_out_google(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let token_to_revoke: String;
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        token_to_revoke = if !guard.store.yt_auth.refresh_token.trim().is_empty() {
+            guard.store.yt_auth.refresh_token.clone()
+        } else {
+            guard.store.yt_auth.access_token.clone()
+        };
         let default_cid = storage::default_yt_client_id();
         let default_csec = storage::default_yt_client_secret();
         if !default_cid.is_empty() && !default_csec.is_empty() {
@@ -2974,6 +2997,11 @@ fn sign_out_google(app: AppHandle, state: State<'_, SharedState>) -> Result<(), 
         guard.selected_playlist_id = None;
         let _ = guard.store.save();
         guard.status = "Signed out of YouTube Music.".to_string();
+    }
+    if !token_to_revoke.trim().is_empty() {
+        thread::spawn(move || {
+            api::revoke_google_token(&token_to_revoke);
+        });
     }
     emit_snapshot(&app, &state);
     Ok(())
@@ -3323,6 +3351,105 @@ fn delete_spotify_playlist(
     }
     emit_snapshot(&app, &state);
     emit_toast(&app, "Playlist removed".to_string(), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn rename_spotify_playlist(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playlist_id: String,
+    new_title: String,
+) -> Result<(), String> {
+    let clean = new_title.trim().to_string();
+    if clean.is_empty() {
+        return Err("Playlist name cannot be empty.".to_string());
+    }
+    let mut found = false;
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        for pl in &mut guard.store.spotify_playlists {
+            if pl.id == playlist_id {
+                pl.title = clean.clone();
+                found = true;
+            }
+        }
+        if found {
+            let _ = guard.store.save();
+            guard.status = format!("Renamed playlist to '{clean}'.");
+        }
+    }
+    if !found {
+        return Err("Spotify playlist not found.".to_string());
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(&app, format!("Renamed playlist to '{clean}'."), false);
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_track_from_spotify_playlist(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playlist_id: String,
+    track_id: Option<String>,
+    track_title: Option<String>,
+    track_artist: Option<String>,
+    track_index: Option<usize>,
+) -> Result<(), String> {
+    let tid = track_id.unwrap_or_default().trim().to_string();
+    let ttitle = track_title.unwrap_or_default().trim().to_string();
+    let tartist = track_artist.unwrap_or_default().trim().to_string();
+    let mut removed_title = String::new();
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if let Some(pl) = guard.store.spotify_playlists.iter_mut().find(|p| p.id == playlist_id) {
+            let pos = if let Some(idx) = track_index.filter(|&i| i < pl.tracks.len()) {
+                let candidate = &pl.tracks[idx];
+                let id_ok = tid.is_empty() || candidate.id == tid;
+                let title_ok = ttitle.is_empty() || candidate.title.eq_ignore_ascii_case(&ttitle);
+                if id_ok && title_ok {
+                    Some(idx)
+                } else {
+                    pl.tracks.iter().position(|t| {
+                        (!tid.is_empty() && t.id == tid)
+                            || (!ttitle.is_empty()
+                                && t.title.eq_ignore_ascii_case(&ttitle)
+                                && (tartist.is_empty() || t.artist.eq_ignore_ascii_case(&tartist)))
+                    })
+                }
+            } else {
+                pl.tracks.iter().position(|t| {
+                    (!tid.is_empty() && t.id == tid)
+                        || (!ttitle.is_empty()
+                            && t.title.eq_ignore_ascii_case(&ttitle)
+                            && (tartist.is_empty() || t.artist.eq_ignore_ascii_case(&tartist)))
+                })
+            };
+
+            if let Some(i) = pos {
+                let removed = pl.tracks.remove(i);
+                removed_title = removed.title.clone();
+                if !removed.thumbnail_url.is_empty() && pl.cover_url == removed.thumbnail_url {
+                    pl.cover_url = pl
+                        .tracks
+                        .iter()
+                        .find(|t| !t.thumbnail_url.trim().is_empty())
+                        .map(|t| t.thumbnail_url.clone())
+                        .unwrap_or_default();
+                }
+            }
+        }
+        if !removed_title.is_empty() {
+            let _ = guard.store.save();
+            guard.status = format!("Removed '{removed_title}' from playlist.");
+        }
+    }
+    if removed_title.is_empty() {
+        return Err("Track not found in playlist.".to_string());
+    }
+    emit_snapshot(&app, &state);
+    emit_toast(&app, format!("Removed '{removed_title}' from playlist."), false);
     Ok(())
 }
 
@@ -3808,17 +3935,56 @@ fn play_or_inject_track(
 }
 
 #[tauri::command]
-fn toggle_play_pause(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+fn set_video_audio_mode(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    active: bool,
+    resume_native: Option<bool>,
+    seek_sec: Option<f32>,
+) -> Result<(), String> {
     let need_select = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
-        if guard.tracks.is_empty() {
-            return Ok(());
-        }
-        let track = guard.current_track();
-        guard.is_playing = !guard.is_playing;
-        if guard.is_playing {
-            if !track.video_id.trim().is_empty() {
-                guard.player.play();
+        guard.video_audio_active = active;
+        if active {
+            // Video iframe is the sole audio layer — unconditionally pause the native engine
+            guard.is_playing = false;
+            guard.player.pause();
+            if let Some(sec) = seek_sec {
+                if sec.is_finite() && sec >= 0.0 {
+                    guard.position_sec = sec;
+                }
+            }
+            let track = guard.current_track();
+            if !track.title.is_empty() {
+                guard.status = format!("Video Audio: {} — {}", track.artist, track.title);
+            }
+            None
+        } else if resume_native.unwrap_or(false) && !guard.tracks.is_empty() {
+            // Returning to official native track audio
+            let track = guard.current_track();
+            let vid = track.video_id.trim().to_string();
+            let vol = guard.store.volume;
+            let seek_clamped = seek_sec
+                .filter(|s| s.is_finite() && *s >= 0.0)
+                .map(|s| s.max(0.0));
+            if !vid.is_empty() {
+                if guard.loaded_native_video_id != vid {
+                    guard.loaded_native_video_id = vid.clone();
+                    guard.player.load_video(&vid, vol);
+                    if let Some(s) = seek_clamped {
+                        guard.position_sec = s;
+                        if s > 1.0 {
+                            guard.player.seek_to(s);
+                        }
+                    }
+                } else {
+                    if let Some(s) = seek_clamped {
+                        guard.position_sec = s;
+                        guard.player.seek_to(s);
+                    }
+                    guard.player.play();
+                }
+                guard.is_playing = true;
                 guard.status = format!("Playing: {} — {}", track.artist, track.title);
                 None
             } else {
@@ -3826,7 +3992,13 @@ fn toggle_play_pause(app: AppHandle, state: State<'_, SharedState>) -> Result<()
                 Some(guard.current_idx)
             }
         } else {
+            guard.is_playing = false;
             guard.player.pause();
+            if let Some(sec) = seek_sec {
+                if sec.is_finite() && sec >= 0.0 {
+                    guard.position_sec = sec;
+                }
+            }
             guard.status = "Paused".to_string();
             None
         }
@@ -3840,8 +4012,112 @@ fn toggle_play_pause(app: AppHandle, state: State<'_, SharedState>) -> Result<()
 }
 
 #[tauri::command]
+fn set_playback_playing(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playing: bool,
+    seek_sec: Option<f32>,
+) -> Result<(), String> {
+    let need_select = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.tracks.is_empty() {
+            return Ok(());
+        }
+        if !playing || guard.video_audio_active {
+            guard.is_playing = false;
+            guard.player.pause();
+            if let Some(sec) = seek_sec {
+                if sec.is_finite() && sec >= 0.0 {
+                    guard.position_sec = sec;
+                }
+            }
+            if !guard.video_audio_active {
+                guard.status = "Paused".to_string();
+            }
+            None
+        } else {
+            let track = guard.current_track();
+            let vid = track.video_id.trim().to_string();
+            let vol = guard.store.volume;
+            if !vid.is_empty() {
+                if guard.loaded_native_video_id != vid {
+                    guard.loaded_native_video_id = vid.clone();
+                    guard.player.load_video(&vid, vol);
+                } else {
+                    guard.player.play();
+                }
+                if let Some(sec) = seek_sec {
+                    if sec.is_finite() && sec >= 0.0 {
+                        guard.position_sec = sec;
+                        guard.player.seek_to(sec);
+                    }
+                }
+                guard.is_playing = true;
+                guard.status = format!("Playing: {} — {}", track.artist, track.title);
+                None
+            } else {
+                guard.is_playing = false;
+                Some(guard.current_idx)
+            }
+        }
+    };
+    if let Some(idx) = need_select {
+        select_track_internal(app, state.inner().clone(), idx);
+    } else {
+        emit_snapshot(&app, &state);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_play_pause(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
+    let (need_select, route_video) = {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.tracks.is_empty() {
+            return Ok(());
+        }
+        if guard.video_audio_active {
+            guard.is_playing = false;
+            guard.player.pause();
+            (None, true)
+        } else {
+            let track = guard.current_track();
+            guard.is_playing = !guard.is_playing;
+            if guard.is_playing {
+                if !track.video_id.trim().is_empty() {
+                    if guard.loaded_native_video_id != track.video_id {
+                        let vol = guard.store.volume;
+                        guard.loaded_native_video_id = track.video_id.clone();
+                        guard.player.load_video(&track.video_id, vol);
+                    } else {
+                        guard.player.play();
+                    }
+                    guard.status = format!("Playing: {} — {}", track.artist, track.title);
+                    (None, false)
+                } else {
+                    guard.is_playing = false;
+                    (Some(guard.current_idx), false)
+                }
+            } else {
+                guard.player.pause();
+                guard.status = "Paused".to_string();
+                (None, false)
+            }
+        }
+    };
+    if route_video {
+        let _ = app.emit("video-audio-control", "toggle");
+    } else if let Some(idx) = need_select {
+        select_track_internal(app, state.inner().clone(), idx);
+    } else {
+        emit_snapshot(&app, &state);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn next_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
-    let next_idx = {
+    let (next_idx, route_video_restart) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         if guard.tracks.is_empty() {
             return Ok(());
@@ -3850,17 +4126,26 @@ fn next_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), Strin
             guard.position_sec = 0.0;
             guard.listened_sec = 0.0;
             guard.scrobbled_this_track = false;
-            guard.is_playing = true;
-            guard.player.seek_to(0.0);
-            guard.player.play();
-            None
+            if guard.video_audio_active {
+                guard.is_playing = false;
+                guard.player.pause();
+                (None, true)
+            } else {
+                guard.is_playing = true;
+                guard.player.seek_to(0.0);
+                guard.player.play();
+                (None, false)
+            }
         } else if guard.shuffle {
-            Some((guard.current_idx + 2) % guard.tracks.len())
+            (Some((guard.current_idx + 2) % guard.tracks.len()), false)
         } else {
-            Some((guard.current_idx + 1) % guard.tracks.len())
+            (Some((guard.current_idx + 1) % guard.tracks.len()), false)
         }
     };
-    if let Some(idx) = next_idx {
+    if route_video_restart {
+        let _ = app.emit("video-audio-control", "restart");
+        emit_snapshot(&app, &state);
+    } else if let Some(idx) = next_idx {
         select_track_internal(app, state.inner().clone(), idx);
     } else {
         emit_snapshot(&app, &state);
@@ -3915,7 +4200,7 @@ fn set_volume(state: State<'_, SharedState>, volume: f32, persist: Option<bool>)
 }
 
 fn toggle_play_pause_internal(app: AppHandle, state: SharedState) {
-    let need_select = {
+    let (need_select, route_video) = {
         let mut guard = match state.lock() {
             Ok(g) => g,
             Err(_) => return,
@@ -3923,24 +4208,38 @@ fn toggle_play_pause_internal(app: AppHandle, state: SharedState) {
         if guard.tracks.is_empty() {
             return;
         }
-        let track = guard.current_track();
-        guard.is_playing = !guard.is_playing;
-        if guard.is_playing {
-            if !track.video_id.trim().is_empty() {
-                guard.player.play();
-                guard.status = format!("Playing: {} — {}", track.artist, track.title);
-                None
-            } else {
-                guard.is_playing = false;
-                Some(guard.current_idx)
-            }
-        } else {
+        if guard.video_audio_active {
+            guard.is_playing = false;
             guard.player.pause();
-            guard.status = "Paused".to_string();
-            None
+            (None, true)
+        } else {
+            let track = guard.current_track();
+            guard.is_playing = !guard.is_playing;
+            if guard.is_playing {
+                if !track.video_id.trim().is_empty() {
+                    if guard.loaded_native_video_id != track.video_id {
+                        let vol = guard.store.volume;
+                        guard.loaded_native_video_id = track.video_id.clone();
+                        guard.player.load_video(&track.video_id, vol);
+                    } else {
+                        guard.player.play();
+                    }
+                    guard.status = format!("Playing: {} — {}", track.artist, track.title);
+                    (None, false)
+                } else {
+                    guard.is_playing = false;
+                    (Some(guard.current_idx), false)
+                }
+            } else {
+                guard.player.pause();
+                guard.status = "Paused".to_string();
+                (None, false)
+            }
         }
     };
-    if let Some(idx) = need_select {
+    if route_video {
+        let _ = app.emit("video-audio-control", "toggle");
+    } else if let Some(idx) = need_select {
         select_track_internal(app, state, idx);
     } else {
         emit_snapshot(&app, &state);
@@ -3948,19 +4247,24 @@ fn toggle_play_pause_internal(app: AppHandle, state: SharedState) {
 }
 
 fn pause_playback_internal(app: AppHandle, state: SharedState) {
+    let mut route_video = false;
     if let Ok(mut guard) = state.lock() {
         if guard.tracks.is_empty() {
             return;
         }
+        route_video = guard.video_audio_active;
         guard.is_playing = false;
         guard.player.pause();
         guard.status = "Paused".to_string();
+    }
+    if route_video {
+        let _ = app.emit("video-audio-control", "pause");
     }
     emit_snapshot(&app, &state);
 }
 
 fn next_track_internal(app: AppHandle, state: SharedState) {
-    let next_idx = {
+    let (next_idx, route_video_restart) = {
         let mut guard = match state.lock() {
             Ok(g) => g,
             Err(_) => return,
@@ -3972,17 +4276,26 @@ fn next_track_internal(app: AppHandle, state: SharedState) {
             guard.position_sec = 0.0;
             guard.listened_sec = 0.0;
             guard.scrobbled_this_track = false;
-            guard.is_playing = true;
-            guard.player.seek_to(0.0);
-            guard.player.play();
-            None
+            if guard.video_audio_active {
+                guard.is_playing = false;
+                guard.player.pause();
+                (None, true)
+            } else {
+                guard.is_playing = true;
+                guard.player.seek_to(0.0);
+                guard.player.play();
+                (None, false)
+            }
         } else if guard.shuffle {
-            Some((guard.current_idx + 2) % guard.tracks.len())
+            (Some((guard.current_idx + 2) % guard.tracks.len()), false)
         } else {
-            Some((guard.current_idx + 1) % guard.tracks.len())
+            (Some((guard.current_idx + 1) % guard.tracks.len()), false)
         }
     };
-    if let Some(idx) = next_idx {
+    if route_video_restart {
+        let _ = app.emit("video-audio-control", "restart");
+        emit_snapshot(&app, &state);
+    } else if let Some(idx) = next_idx {
         select_track_internal(app, state, idx);
     } else {
         emit_snapshot(&app, &state);
@@ -4902,6 +5215,150 @@ fn rename_playlist(
 }
 
 #[tauri::command]
+async fn delete_playlist(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playlist_id: String,
+) -> Result<(), String> {
+    let pid = playlist_id.trim().to_string();
+    if pid.is_empty() {
+        return Err("Missing playlist ID.".to_string());
+    }
+    let (mut auth, signed_in, deleted_title) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        let title = guard
+            .playlists
+            .iter()
+            .find(|p| p.id == pid)
+            .map(|p| p.title.clone())
+            .unwrap_or_else(|| "Playlist".to_string());
+        (guard.store.yt_auth.clone(), guard.is_signed_in(), title)
+    };
+    if !signed_in {
+        return Err("Connect your Google account to delete YouTube playlists.".to_string());
+    }
+    let prev_tok = auth.access_token.clone();
+    let prev_exp = auth.expires_at_unix;
+    let pid_for_api = pid.clone();
+    let (res, updated_auth) = tauri::async_runtime::spawn_blocking(move || {
+        let r = ensure_valid_access_token(&mut auth)
+            .and_then(|token| delete_youtube_playlist(&token, &pid_for_api));
+        (r, auth)
+    })
+    .await
+    .map_err(|e| format!("Could not delete playlist: {e}"))?;
+
+    if updated_auth.access_token != prev_tok || updated_auth.expires_at_unix != prev_exp {
+        if let Ok(mut guard) = state.lock() {
+            guard.store.yt_auth = updated_auth;
+            let _ = guard.store.save();
+        }
+    }
+
+    res?;
+
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        guard.playlists.retain(|p| p.id != pid);
+        if guard.selected_playlist_id.as_deref() == Some(pid.as_str()) {
+            guard.selected_playlist_id = None;
+        }
+        for f in &mut guard.store.playlist_folders {
+            f.playlist_ids.retain(|id| id != &pid);
+        }
+        guard.status = format!("Deleted playlist '{deleted_title}'.");
+        let _ = guard.store.save();
+    }
+    emit_snapshot(&app, state.inner());
+    emit_toast(&app, format!("Deleted playlist '{deleted_title}'."), false);
+    Ok(())
+}
+
+#[tauri::command]
+async fn remove_track_from_playlist(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    playlist_id: String,
+    playlist_item_id: Option<String>,
+    video_id: Option<String>,
+    track_title: Option<String>,
+) -> Result<(), String> {
+    let pid = playlist_id.trim().to_string();
+    let item_id = playlist_item_id.unwrap_or_default().trim().to_string();
+    let vid = video_id.unwrap_or_default().trim().to_string();
+    let label = track_title
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if pid.is_empty() {
+        return Err("Missing playlist ID.".to_string());
+    }
+    if item_id.is_empty() && vid.is_empty() {
+        return Err("Missing track identifier.".to_string());
+    }
+    let (mut auth, signed_in) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        (guard.store.yt_auth.clone(), guard.is_signed_in())
+    };
+    if !signed_in {
+        return Err("Connect your Google account to edit YouTube playlists.".to_string());
+    }
+    let prev_tok = auth.access_token.clone();
+    let prev_exp = auth.expires_at_unix;
+    let pid_api = pid.clone();
+    let item_api = item_id.clone();
+    let vid_api = vid.clone();
+    let (res, updated_auth) = tauri::async_runtime::spawn_blocking(move || {
+        let r = ensure_valid_access_token(&mut auth).and_then(|token| {
+            remove_youtube_playlist_item(&token, &pid_api, &item_api, &vid_api)
+        });
+        (r, auth)
+    })
+    .await
+    .map_err(|e| format!("Could not remove track from playlist: {e}"))?;
+
+    if updated_auth.access_token != prev_tok || updated_auth.expires_at_unix != prev_exp {
+        if let Ok(mut guard) = state.lock() {
+            guard.store.yt_auth = updated_auth;
+            let _ = guard.store.save();
+        }
+    }
+
+    res?;
+
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        for pl in &mut guard.playlists {
+            if pl.id == pid {
+                pl.item_count = pl.item_count.saturating_sub(1);
+            }
+        }
+        if guard.selected_playlist_id.as_deref() == Some(pid.as_str()) {
+            let remove_pos = guard.tracks.iter().position(|t| {
+                (!item_id.is_empty() && t.id == item_id)
+                    || (!vid.is_empty() && t.video_id == vid)
+            });
+            if let Some(pos) = remove_pos {
+                guard.tracks.remove(pos);
+                if guard.tracks.is_empty() {
+                    guard.current_idx = 0;
+                } else if guard.current_idx >= guard.tracks.len() {
+                    guard.current_idx = guard.tracks.len() - 1;
+                }
+            }
+        }
+    }
+    emit_snapshot(&app, state.inner());
+    let msg = if label.is_empty() {
+        "Removed song from playlist.".to_string()
+    } else {
+        format!("Removed '{label}' from playlist.")
+    };
+    emit_toast(&app, msg, false);
+    Ok(())
+}
+
+#[tauri::command]
 fn create_playlist_with_current_track(
     app: AppHandle,
     state: State<'_, SharedState>,
@@ -5652,6 +6109,8 @@ fn main() {
         selected_playlist_id: None,
         current_idx: 0,
         is_playing: false,
+        video_audio_active: false,
+        loaded_native_video_id: String::new(),
         position_sec: 0.0,
         listened_sec: 0.0,
         scrobbled_this_track: false,
@@ -5707,13 +6166,23 @@ fn main() {
                         PlayerEvent::State { playing, current_time, duration } => {
                             let mut need_dur_lyrics_resync = false;
                             let mut should_scrobble = None;
+                            let mut suppress_native_tick = false;
                             if let Ok(mut guard) = state_bg.lock() {
-                                let prev_pos = guard.position_sec;
-                                guard.is_playing = playing;
-                                if current_time >= 0.0 {
-                                    guard.position_sec = current_time;
-                                    if playing && current_time > prev_pos && (current_time - prev_pos) < 3.0 {
-                                        guard.listened_sec += current_time - prev_pos;
+                                if guard.video_audio_active {
+                                    // Video iframe owns playback — silence any stray native audio immediately
+                                    if playing {
+                                        guard.player.pause();
+                                    }
+                                    guard.is_playing = false;
+                                    suppress_native_tick = true;
+                                } else {
+                                    let prev_pos = guard.position_sec;
+                                    guard.is_playing = playing;
+                                    if current_time >= 0.0 {
+                                        guard.position_sec = current_time;
+                                        if playing && current_time > prev_pos && (current_time - prev_pos) < 3.0 {
+                                            guard.listened_sec += current_time - prev_pos;
+                                        }
                                     }
                                 }
                                 if duration > 1.0 && !guard.tracks.is_empty() {
@@ -5773,14 +6242,16 @@ fn main() {
                                     should_scrobble = Some((t.title, need_genre_lookup));
                                 }
                             }
-                            let _ = app_handle.emit(
-                                "playback-tick",
-                                serde_json::json!({
-                                    "playing": playing,
-                                    "position_sec": current_time,
-                                    "duration_sec": duration
-                                }),
-                            );
+                            if !suppress_native_tick {
+                                let _ = app_handle.emit(
+                                    "playback-tick",
+                                    serde_json::json!({
+                                        "playing": playing,
+                                        "position_sec": current_time,
+                                        "duration_sec": duration
+                                    }),
+                                );
+                            }
                             if need_dur_lyrics_resync {
                                 trigger_lyrics_fetch(app_handle.clone(), Arc::clone(&state_bg), true);
                             }
@@ -5797,7 +6268,7 @@ fn main() {
                                     Ok(g) => g,
                                     Err(_) => continue,
                                 };
-                                if guard.tracks.is_empty() {
+                                if guard.video_audio_active || guard.tracks.is_empty() {
                                     None
                                 } else if guard.repeat_one {
                                     Some(guard.current_idx)
@@ -5884,11 +6355,14 @@ fn main() {
                             ));
                             if code == 101 || code == 150 || code == 153 {
                                 if let Ok(mut guard) = state_bg.lock() {
-                                    let t = guard.current_track();
-                                    if !t.video_id.trim().is_empty() {
-                                        let vol = guard.store.volume;
-                                        guard.status = format!("Embed restricted ({code}) — switching to YouTube Music fallback...");
-                                        guard.player.load_fallback(&t.video_id, vol);
+                                    if !guard.video_audio_active {
+                                        let t = guard.current_track();
+                                        if !t.video_id.trim().is_empty() {
+                                            let vol = guard.store.volume;
+                                            guard.loaded_native_video_id = t.video_id.clone();
+                                            guard.status = format!("Embed restricted ({code}) — switching to YouTube Music fallback...");
+                                            guard.player.load_fallback(&t.video_id, vol);
+                                        }
                                     }
                                 }
                                 emit_snapshot(&app_handle, &state_bg);
@@ -5965,12 +6439,16 @@ fn main() {
             import_spotify_playlist_from_url,
             import_spotify_playlist_from_csv,
             delete_spotify_playlist,
+            rename_spotify_playlist,
+            remove_track_from_spotify_playlist,
             toggle_spotify_like,
             record_spotify_play,
             open_session_login,
             close_session_login,
             select_track,
             play_or_inject_track,
+            set_video_audio_mode,
+            set_playback_playing,
             toggle_play_pause,
             next_track,
             prev_track,
@@ -5984,6 +6462,8 @@ fn main() {
             rate_track,
             add_current_to_playlist,
             rename_playlist,
+            delete_playlist,
+            remove_track_from_playlist,
             create_playlist_with_current_track,
             reload_lyrics,
             update_settings,
@@ -6978,7 +7458,14 @@ fn update_social_preferences(
             s.discord_bot_token = tok.trim().to_string();
         }
         if let Some(url) = patch.discord_bot_bridge_url {
-            s.discord_bot_bridge_url = url.trim().to_string();
+            let trimmed = url.trim().to_string();
+            if !trimmed.is_empty() && !api::is_safe_discord_bridge_url(&trimmed) {
+                return Err(
+                    "Bot bridge URL must use https:// (or http://127.0.0.1 / http://localhost)."
+                        .to_string(),
+                );
+            }
+            s.discord_bot_bridge_url = trimmed;
         }
         if let Some(sync) = patch.discord_sync_playback {
             s.discord_sync_playback = sync;
@@ -7004,8 +7491,8 @@ fn save_instagram_story_card(
         return Err("Story image payload exceeded the 12 MB safety limit.".to_string());
     }
     let bytes = decode_base64_standard(&png_base64)?;
-    if bytes.len() < 128 {
-        return Err("Generated Story image was empty.".to_string());
+    if bytes.len() < 128 || !bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Err("Generated Story image was empty or not a valid PNG.".to_string());
     }
     let dir = FreqProfileStore::stories_dir_path()?;
     let safe_stem: String = filename
@@ -7576,43 +8063,40 @@ fn ensure_local_discord_bot() -> Result<String, String> {
             *slot = None;
         }
 
-        let primary_dir = PathBuf::from(r"C:\Users\IanPe\Desktop\FREQBot");
-        let bot_dir = if primary_dir.join("bot.py").exists() {
-            primary_dir
-        } else if let Ok(up) = std::env::var("USERPROFILE") {
-            let fallback_dir = PathBuf::from(up).join("Desktop").join("FREQBot");
-            if fallback_dir.join("bot.py").exists() {
-                fallback_dir
-            } else {
-                primary_dir
-            }
-        } else {
-            primary_dir
-        };
+        let bot_dir = std::env::var("USERPROFILE")
+            .map(|up| PathBuf::from(up).join("Desktop").join("FREQBot"))
+            .map_err(|_| "Could not resolve %USERPROFILE% for local FREQBot folder.".to_string())?;
 
         let bot_script = bot_dir.join("bot.py");
-        if !bot_script.exists() {
+        if !bot_script.is_file() {
             return Err(format!(
                 "Local FREQ Bot script not found at {}.",
                 bot_script.display()
             ));
         }
 
-        let python_exe = std::env::var("LOCALAPPDATA")
-            .ok()
-            .map(|la| {
-                PathBuf::from(la)
-                    .join("Programs")
-                    .join("Python")
-                    .join("Python312")
-                    .join("python.exe")
-            })
-            .filter(|p| p.exists())
-            .unwrap_or_else(|| PathBuf::from("python"));
+        let mut python_candidates: Vec<PathBuf> = Vec::new();
+        if let Ok(la) = std::env::var("LOCALAPPDATA") {
+            let py_base = PathBuf::from(la).join("Programs").join("Python");
+            for ver in ["Python312", "Python313", "Python311", "Python310"] {
+                python_candidates.push(py_base.join(ver).join("python.exe"));
+            }
+        }
+        if let Ok(sys_root) = std::env::var("SystemRoot") {
+            python_candidates.push(PathBuf::from(sys_root).join("py.exe"));
+        }
+
+        let python_exe = python_candidates
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or_else(|| {
+                "Python 3 was not found in a standard install path (%LOCALAPPDATA%\\Programs\\Python\\Python312\\python.exe)."
+                    .to_string()
+            })?;
 
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let child = Command::new(&python_exe)
-            .arg("bot.py")
+            .arg(&bot_script)
             .current_dir(&bot_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

@@ -306,7 +306,12 @@ mod win_installer {
         PathBuf::from(local).join("Programs").join("FREQ")
     }
 
-    fn run_hidden(program: &str, args: &[&str]) {
+    fn system32_exe(rel_path: &str) -> PathBuf {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        PathBuf::from(root).join("System32").join(rel_path)
+    }
+
+    fn run_hidden(program: &Path, args: &[&str]) {
         let _ = Command::new(program)
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
@@ -314,6 +319,16 @@ mod win_installer {
     }
 
     fn create_shortcut(lnk_path: &Path, target: &Path, icon: &Path) {
+        let lnk_s = lnk_path.to_string_lossy();
+        let target_s = target.to_string_lossy();
+        let work_s = target.parent().unwrap_or_else(|| Path::new("")).to_string_lossy();
+        let icon_s = icon.to_string_lossy();
+        if [lnk_s.as_ref(), target_s.as_ref(), work_s.as_ref(), icon_s.as_ref()]
+            .iter()
+            .any(|s| s.chars().any(|c| matches!(c, '\r' | '\n' | '\0')))
+        {
+            return;
+        }
         let ps = format!(
             "$ws = New-Object -ComObject WScript.Shell; \
              $s = $ws.CreateShortcut('{}'); \
@@ -322,18 +337,20 @@ mod win_installer {
              $s.IconLocation = '{},0'; \
              $s.Description = 'FREQ Launcher & Desktop Music Player'; \
              $s.Save()",
-            lnk_path.to_string_lossy().replace('\'', "''"),
-            target.to_string_lossy().replace('\'', "''"),
-            target.parent().unwrap_or_else(|| Path::new("")).to_string_lossy().replace('\'', "''"),
-            icon.to_string_lossy().replace('\'', "''"),
+            lnk_s.replace('\'', "''"),
+            target_s.replace('\'', "''"),
+            work_s.replace('\'', "''"),
+            icon_s.replace('\'', "''"),
         );
-        run_hidden("powershell.exe", &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps]);
+        let ps_exe = system32_exe(r"WindowsPowerShell\v1.0\powershell.exe");
+        run_hidden(&ps_exe, &["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps]);
     }
 
     fn stop_other_freq_processes() {
         let my_pid = std::process::id();
         let pid_filter = format!("PID ne {my_pid}");
-        run_hidden("taskkill.exe", &["/F", "/FI", &pid_filter, "/IM", "freq.exe"]);
+        let taskkill = system32_exe("taskkill.exe");
+        run_hidden(&taskkill, &["/F", "/FI", &pid_filter, "/IM", "freq.exe"]);
     }
 
     fn perform_uninstall() {
@@ -347,8 +364,9 @@ mod win_installer {
             let sm = PathBuf::from(appdata).join("Microsoft").join("Windows").join("Start Menu").join("Programs").join("FREQ");
             let _ = fs::remove_dir_all(sm);
         }
+        let reg_exe = system32_exe("reg.exe");
         run_hidden(
-            "reg.exe",
+            &reg_exe,
             &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FREQ", "/f"],
         );
         let _ = fs::remove_file(dir.join("freq.exe"));
@@ -445,14 +463,15 @@ mod win_installer {
         let uninst_cmd = format!("\"{}\" --uninstall", uninst_path.to_string_lossy());
         let ico_str = ico_path.to_string_lossy().to_string();
         let dir_str = dir.to_string_lossy().to_string();
-        run_hidden("reg.exe", &["add", reg_key, "/v", "DisplayName", "/d", "FREQ", "/f"]);
-        run_hidden("reg.exe", &["add", reg_key, "/v", "DisplayVersion", "/d", VERSION, "/f"]);
-        run_hidden("reg.exe", &["add", reg_key, "/v", "Publisher", "/d", "FREQ Audio", "/f"]);
-        run_hidden("reg.exe", &["add", reg_key, "/v", "DisplayIcon", "/d", &ico_str, "/f"]);
-        run_hidden("reg.exe", &["add", reg_key, "/v", "InstallLocation", "/d", &dir_str, "/f"]);
-        run_hidden("reg.exe", &["add", reg_key, "/v", "UninstallString", "/d", &uninst_cmd, "/f"]);
-        run_hidden("reg.exe", &["add", reg_key, "/v", "NoModify", "/t", "REG_DWORD", "/d", "1", "/f"]);
-        run_hidden("reg.exe", &["add", reg_key, "/v", "NoRepair", "/t", "REG_DWORD", "/d", "1", "/f"]);
+        let reg_exe = system32_exe("reg.exe");
+        run_hidden(&reg_exe, &["add", reg_key, "/v", "DisplayName", "/d", "FREQ", "/f"]);
+        run_hidden(&reg_exe, &["add", reg_key, "/v", "DisplayVersion", "/d", VERSION, "/f"]);
+        run_hidden(&reg_exe, &["add", reg_key, "/v", "Publisher", "/d", "FREQ Audio", "/f"]);
+        run_hidden(&reg_exe, &["add", reg_key, "/v", "DisplayIcon", "/d", &ico_str, "/f"]);
+        run_hidden(&reg_exe, &["add", reg_key, "/v", "InstallLocation", "/d", &dir_str, "/f"]);
+        run_hidden(&reg_exe, &["add", reg_key, "/v", "UninstallString", "/d", &uninst_cmd, "/f"]);
+        run_hidden(&reg_exe, &["add", reg_key, "/v", "NoModify", "/t", "REG_DWORD", "/d", "1", "/f"]);
+        run_hidden(&reg_exe, &["add", reg_key, "/v", "NoRepair", "/t", "REG_DWORD", "/d", "1", "/f"]);
         thread::sleep(Duration::from_millis(700));
         if CANCELLED.load(Ordering::SeqCst) { return; }
 

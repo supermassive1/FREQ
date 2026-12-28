@@ -910,12 +910,258 @@ impl FreqProfileStore {
         }
     }
 
+    fn dpapi_encode_b64(bytes: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+        let mut i = 0;
+        while i < bytes.len() {
+            let b0 = bytes[i];
+            let b1 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+            let b2 = if i + 2 < bytes.len() { bytes[i + 2] } else { 0 };
+            out.push(TABLE[(b0 >> 2) as usize] as char);
+            out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+            if i + 1 < bytes.len() {
+                out.push(TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            if i + 2 < bytes.len() {
+                out.push(TABLE[(b2 & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            i += 3;
+        }
+        out
+    }
+
+    fn dpapi_decode_b64(input: &str) -> Option<Vec<u8>> {
+        let mut out = Vec::with_capacity((input.len() * 3) / 4);
+        let mut buf: u32 = 0;
+        let mut bits: u8 = 0;
+        for b in input.bytes() {
+            let val = match b {
+                b'A'..=b'Z' => b - b'A',
+                b'a'..=b'z' => b - b'a' + 26,
+                b'0'..=b'9' => b - b'0' + 52,
+                b'+' => 62,
+                b'/' => 63,
+                b'=' | b'\n' | b'\r' | b' ' | b'\t' => continue,
+                _ => return None,
+            };
+            buf = (buf << 6) | (val as u32);
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push(((buf >> bits) & 0xff) as u8);
+            }
+        }
+        Some(out)
+    }
+
+    /// Encrypts a secret string bound to the current Windows user account using DPAPI
+    /// (`CryptProtectData` with `CRYPTPROTECT_UI_FORBIDDEN`). Non-Windows platforms return the
+    /// value unchanged and rely on 0o600 user-only file permissions.
+    fn protect_secret_for_disk(raw: &str) -> String {
+        if raw.is_empty() || raw.starts_with("dpapi:v1:") {
+            return raw.to_string();
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::ffi::c_void;
+            const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x01;
+
+            #[repr(C)]
+            struct DataBlob {
+                cb_data: u32,
+                pb_data: *mut u8,
+            }
+
+            #[link(name = "crypt32")]
+            extern "system" {
+                fn CryptProtectData(
+                    p_data_in: *const DataBlob,
+                    sz_data_descr: *const u16,
+                    p_optional_entropy: *const DataBlob,
+                    pv_reserved: *mut c_void,
+                    p_prompt_struct: *mut c_void,
+                    dw_flags: u32,
+                    p_data_out: *mut DataBlob,
+                ) -> i32;
+            }
+
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+            }
+
+            let bytes = raw.as_bytes();
+            if bytes.len() <= 1_048_576 {
+                let in_blob = DataBlob {
+                    cb_data: bytes.len() as u32,
+                    pb_data: bytes.as_ptr() as *mut u8,
+                };
+                let mut out_blob = DataBlob {
+                    cb_data: 0,
+                    pb_data: std::ptr::null_mut(),
+                };
+                let ok = unsafe {
+                    CryptProtectData(
+                        &in_blob,
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        CRYPTPROTECT_UI_FORBIDDEN,
+                        &mut out_blob,
+                    )
+                };
+                if ok != 0 && !out_blob.pb_data.is_null() && out_blob.cb_data > 0 {
+                    let encrypted = unsafe {
+                        std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec()
+                    };
+                    unsafe {
+                        LocalFree(out_blob.pb_data as *mut c_void);
+                    }
+                    return format!("dpapi:v1:{}", Self::dpapi_encode_b64(&encrypted));
+                }
+            }
+        }
+        raw.to_string()
+    }
+
+    /// Decrypts a `dpapi:v1:` secret on load. Returns `(plaintext, needs_migration)` where
+    /// `needs_migration` is true if a non-empty secret was still stored in legacy plaintext on Windows.
+    fn unprotect_secret_from_disk(stored: &str) -> (String, bool) {
+        if stored.is_empty() {
+            return (String::new(), false);
+        }
+        let Some(b64) = stored.strip_prefix("dpapi:v1:") else {
+            #[cfg(target_os = "windows")]
+            return (stored.to_string(), true);
+            #[cfg(not(target_os = "windows"))]
+            return (stored.to_string(), false);
+        };
+        #[cfg(target_os = "windows")]
+        {
+            use std::ffi::c_void;
+            const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x01;
+
+            #[repr(C)]
+            struct DataBlob {
+                cb_data: u32,
+                pb_data: *mut u8,
+            }
+
+            #[link(name = "crypt32")]
+            extern "system" {
+                fn CryptUnprotectData(
+                    p_data_in: *const DataBlob,
+                    ppsz_data_descr: *mut *mut u16,
+                    p_optional_entropy: *const DataBlob,
+                    pv_reserved: *mut c_void,
+                    p_prompt_struct: *mut c_void,
+                    dw_flags: u32,
+                    p_data_out: *mut DataBlob,
+                ) -> i32;
+            }
+
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+            }
+
+            let Some(mut cipher) = Self::dpapi_decode_b64(b64) else {
+                return (String::new(), false);
+            };
+            if cipher.is_empty() || cipher.len() > 2_097_152 {
+                return (String::new(), false);
+            }
+            let in_blob = DataBlob {
+                cb_data: cipher.len() as u32,
+                pb_data: cipher.as_mut_ptr(),
+            };
+            let mut out_blob = DataBlob {
+                cb_data: 0,
+                pb_data: std::ptr::null_mut(),
+            };
+            let ok = unsafe {
+                CryptUnprotectData(
+                    &in_blob,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    CRYPTPROTECT_UI_FORBIDDEN,
+                    &mut out_blob,
+                )
+            };
+            if ok != 0 && !out_blob.pb_data.is_null() {
+                let plain = unsafe {
+                    std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize).to_vec()
+                };
+                unsafe {
+                    LocalFree(out_blob.pb_data as *mut c_void);
+                }
+                return (String::from_utf8(plain).unwrap_or_default(), false);
+            }
+            return (String::new(), false);
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = b64;
+            (String::new(), false)
+        }
+    }
+
+    fn decrypt_all_secrets(&mut self) -> bool {
+        let mut migrated = false;
+        let fields: [&mut String; 10] = [
+            &mut self.yt_auth.access_token,
+            &mut self.yt_auth.refresh_token,
+            &mut self.yt_auth.client_secret,
+            &mut self.spotify_auth.access_token,
+            &mut self.spotify_auth.refresh_token,
+            &mut self.github_token,
+            &mut self.social_state.instagram_access_token,
+            &mut self.social_state.discord_access_token,
+            &mut self.social_state.discord_refresh_token,
+            &mut self.social_state.discord_bot_token,
+        ];
+        for f in fields {
+            let (plain, needs_mig) = Self::unprotect_secret_from_disk(f);
+            *f = plain;
+            if needs_mig {
+                migrated = true;
+            }
+        }
+        migrated
+    }
+
+    fn clone_with_protected_secrets(&self) -> Self {
+        let mut copy = self.clone();
+        copy.yt_auth.access_token = Self::protect_secret_for_disk(&copy.yt_auth.access_token);
+        copy.yt_auth.refresh_token = Self::protect_secret_for_disk(&copy.yt_auth.refresh_token);
+        copy.yt_auth.client_secret = Self::protect_secret_for_disk(&copy.yt_auth.client_secret);
+        copy.spotify_auth.access_token = Self::protect_secret_for_disk(&copy.spotify_auth.access_token);
+        copy.spotify_auth.refresh_token = Self::protect_secret_for_disk(&copy.spotify_auth.refresh_token);
+        copy.github_token = Self::protect_secret_for_disk(&copy.github_token);
+        copy.social_state.instagram_access_token = Self::protect_secret_for_disk(&copy.social_state.instagram_access_token);
+        copy.social_state.discord_access_token = Self::protect_secret_for_disk(&copy.social_state.discord_access_token);
+        copy.social_state.discord_refresh_token = Self::protect_secret_for_disk(&copy.social_state.discord_refresh_token);
+        copy.social_state.discord_bot_token = Self::protect_secret_for_disk(&copy.social_state.discord_bot_token);
+        copy
+    }
+
     pub fn load() -> Self {
         let mut store: Self = Self::store_path()
             .ok()
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+
+        // Transparently decrypt Windows DPAPI-protected credentials and flag legacy plaintext profiles for upgrade.
+        let secrets_migrated = store.decrypt_all_secrets();
 
         let resolved_cid = default_yt_client_id();
         let resolved_csec = default_yt_client_secret();
@@ -987,7 +1233,7 @@ impl FreqProfileStore {
         }
 
         store.rebuild_genre_counts();
-        if cleaned_any || oauth_migrated || experience_seeded {
+        if cleaned_any || oauth_migrated || experience_seeded || secrets_migrated {
             let _ = store.save();
         }
 
@@ -996,15 +1242,27 @@ impl FreqProfileStore {
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::store_path()?;
-        let data = serde_json::to_string(self).map_err(|e| e.to_string())?;
+        let protected = self.clone_with_protected_secrets();
+        let data = serde_json::to_string(&protected).map_err(|e| e.to_string())?;
         let tmp_path = path.with_extension("json.tmp");
         if fs::write(&tmp_path, &data).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+            }
             if fs::rename(&tmp_path, &path).is_ok() {
                 return Ok(());
             }
             let _ = fs::remove_file(&tmp_path);
         }
-        fs::write(path, data).map_err(|e| e.to_string())
+        fs::write(&path, data).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
     }
 
     pub fn record_play(

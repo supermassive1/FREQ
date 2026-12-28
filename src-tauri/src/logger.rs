@@ -75,8 +75,8 @@ fn process_context() -> String {
 }
 
 fn resolve_log_path() -> PathBuf {
-    if let Ok(cwd) = std::env::current_dir() {
-        let logs_dir = cwd.join("logs");
+    if let Some(proj) = ProjectDirs::from("io", "FREQ", "FREQ") {
+        let logs_dir = proj.data_dir().join("logs");
         if fs::create_dir_all(&logs_dir).is_ok() {
             return logs_dir.join("freq.log");
         }
@@ -89,12 +89,7 @@ fn resolve_log_path() -> PathBuf {
             }
         }
     }
-    if let Some(proj) = ProjectDirs::from("io", "FREQ", "FREQ") {
-        let logs_dir = proj.data_dir().join("logs");
-        let _ = fs::create_dir_all(&logs_dir);
-        return logs_dir.join("freq.log");
-    }
-    PathBuf::from("freq.log")
+    std::env::temp_dir().join("freq.log")
 }
 
 fn ensure_file_open(truncate: bool) -> Option<PathBuf> {
@@ -221,8 +216,26 @@ fn redact_sensitive(input: &str) -> String {
         "refresh_token=",
         "client_secret=",
         "code=",
+        "\"access_token\":\"",
+        "\"access_token\": \"",
+        "\"refresh_token\":\"",
+        "\"refresh_token\": \"",
+        "\"client_secret\":\"",
+        "\"client_secret\": \"",
+        "\"discord_bot_token\":\"",
+        "\"github_token\":\"",
+        "\"token\":\"",
         "Bearer ",
+        "Bot ",
+        "Authorization: ",
+        "Cookie: ",
+        "Set-Cookie: ",
         "GOCSPX-",
+        "ghp_",
+        "gho_",
+        "github_pat_",
+        "ya29.",
+        "1//",
     ] {
         let mut cursor = 0;
         while cursor < out.len() {
@@ -231,14 +244,16 @@ fn redact_sensitive(input: &str) -> String {
             };
             let start = cursor + rel_pos + marker.len();
             let end = out[start..]
-                .find(|c: char| c.is_whitespace() || c == '&' || c == '"' || c == '\'' || c == ',')
+                .find(|c: char| {
+                    c.is_whitespace() || c == '&' || c == '"' || c == '\'' || c == ',' || c == '}' || c == ';'
+                })
                 .map(|off| start + off)
                 .unwrap_or(out.len());
-            if &out[start..end] != "[REDACTED]" {
+            if end > start && &out[start..end] != "[REDACTED]" {
                 out.replace_range(start..end, "[REDACTED]");
                 cursor = start + "[REDACTED]".len();
             } else {
-                cursor = end;
+                cursor = end.max(start);
             }
         }
     }
