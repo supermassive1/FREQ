@@ -6037,10 +6037,17 @@ fn main() {
             refresh_discord_voice_channels,
             discord_bot_summon,
             discord_bot_play_selection,
-            discord_bot_control
+            discord_bot_control,
+            ensure_local_discord_bot,
+            stop_local_discord_bot
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running FREQ Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building FREQ Tauri application")
+        .run(|_app_handle, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                stop_local_discord_bot_child();
+            }
+        });
 }
 
 #[tauri::command]
@@ -7422,13 +7429,12 @@ fn discord_bot_play_selection(
         s.discord_bot_queue = deduped.clone();
         s.discord_bot_paused = false;
         let out = (
-        (
             s.discord_bot_bridge_url.clone(),
             s.discord_bot_token.clone(),
             s.discord_active_guild_id.clone(),
             s.discord_active_channel_id.clone(),
             s.discord_active_channel_name.clone(),
-        )
+        );
         let _ = guard.store.save();
         out
     };
@@ -7494,12 +7500,11 @@ fn discord_bot_control(
             _ => return Err("Unknown Discord bot control action.".to_string()),
         }
         let out = (
-        (
             s.discord_bot_bridge_url.clone(),
             s.discord_bot_token.clone(),
             s.discord_active_guild_id.clone(),
             s.discord_active_channel_id.clone(),
-        )
+        );
         let _ = guard.store.save();
         out
     };
@@ -7524,6 +7529,111 @@ fn discord_bot_control(
             );
         });
     }
+    Ok(())
+}
+
+static LOCAL_DISCORD_BOT_CHILD: std::sync::OnceLock<Mutex<Option<std::process::Child>>> =
+    std::sync::OnceLock::new();
+
+fn local_discord_bot_slot() -> &'static Mutex<Option<std::process::Child>> {
+    LOCAL_DISCORD_BOT_CHILD.get_or_init(|| Mutex::new(None))
+}
+
+fn is_local_discord_bot_port_open() -> bool {
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 47291));
+    std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
+}
+
+fn stop_local_discord_bot_child() {
+    if let Ok(mut slot) = local_discord_bot_slot().lock() {
+        if let Some(mut child) = slot.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[tauri::command]
+fn ensure_local_discord_bot() -> Result<String, String> {
+    if is_local_discord_bot_port_open() {
+        return Ok("already_running".to_string());
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::path::PathBuf;
+        use std::process::{Command, Stdio};
+
+        let mut slot = local_discord_bot_slot()
+            .lock()
+            .map_err(|e| e.to_string())?;
+
+        if let Some(child) = slot.as_mut() {
+            if let Ok(None) = child.try_wait() {
+                return Ok("starting".to_string());
+            }
+            *slot = None;
+        }
+
+        let primary_dir = PathBuf::from(r"C:\Users\IanPe\Desktop\FREQBot");
+        let bot_dir = if primary_dir.join("bot.py").exists() {
+            primary_dir
+        } else if let Ok(up) = std::env::var("USERPROFILE") {
+            let fallback_dir = PathBuf::from(up).join("Desktop").join("FREQBot");
+            if fallback_dir.join("bot.py").exists() {
+                fallback_dir
+            } else {
+                primary_dir
+            }
+        } else {
+            primary_dir
+        };
+
+        let bot_script = bot_dir.join("bot.py");
+        if !bot_script.exists() {
+            return Err(format!(
+                "Local FREQ Bot script not found at {}.",
+                bot_script.display()
+            ));
+        }
+
+        let python_exe = std::env::var("LOCALAPPDATA")
+            .ok()
+            .map(|la| {
+                PathBuf::from(la)
+                    .join("Programs")
+                    .join("Python")
+                    .join("Python312")
+                    .join("python.exe")
+            })
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| PathBuf::from("python"));
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let child = Command::new(&python_exe)
+            .arg("bot.py")
+            .current_dir(&bot_dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Could not launch local FREQ Bot ({}): {e}", python_exe.display()))?;
+
+        *slot = Some(child);
+        return Ok("spawned".to_string());
+    }
+
+    #[cfg(not(windows))]
+    {
+        Ok("external".to_string())
+    }
+}
+
+#[tauri::command]
+fn stop_local_discord_bot() -> Result<(), String> {
+    stop_local_discord_bot_child();
     Ok(())
 }
 

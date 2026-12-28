@@ -4,6 +4,18 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.71] — 2026-12-27
+### Stream to Discord Live Sync, Silent Local Bot Launcher & Rust Build Fixes
+* **Stream to Discord in Socials & Now Playing (`app.js`, `styles.css`):**
+  * Added a dedicated **Live Stream to Discord** control card at the top of the **Socials** Discord section, plus a compact quick-toggle beside Instagram in the **Now Playing** window (keeping the bottom player bar uncluttered).
+  * Connects directly over `ws://127.0.0.1:47291` to your local `FREQ Bot` (`bot.py`), syncing play/track changes (`video_id`, `url`, `query`, `stream_url`), pause, resume, stop, and volume/mute adjustments in real time.
+  * Automatically mutes local WebView audio while streaming to Discord to prevent double-audio echo and restores your previous local volume cleanly when toggled off.
+* **Silent Windows Background Bot Launcher (`src-tauri/src/main.rs`):**
+  * Automatically checks `127.0.0.1:47291` when streaming is enabled and, if `FREQ Bot` isn't already running, launches `C:\Users\IanPe\Desktop\FREQBot\bot.py` silently in the background (`CREATE_NO_WINDOW`) using Python 3.12 with the bot's working directory so `bot.env` loads cleanly.
+  * Terminates any FREQ-spawned bot process cleanly on application exit (`RunEvent::Exit`).
+* **Rust `E0502` Borrow Fixes (`src-tauri/src/main.rs`):**
+  * Resolved three mutable/immutable borrow conflicts in `discord_bot_summon`, `discord_bot_play_selection`, and `discord_bot_control` so Windows release builds compile cleanly.
+
 ## [v0.4.70] — 2026-12-27
 ### Socials Hub, Guided Experience Levels, Beginner Walkthroughs & Deep Reliability Audit
 * **Three-Tier Experience Preference (`installer/src/main.rs`, `storage.rs`, `main.rs`, `app.js`, `styles.css`):**

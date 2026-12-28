@@ -93,6 +93,453 @@
   let socialIgHandleTimer = null;
   let activeModalCleanup = null;
 
+  // Local FREQ Discord Voice Bot WebSocket Streamer (ws://127.0.0.1:47291)
+  const DISCORD_WS_URL = "ws://127.0.0.1:47291";
+  const discordStream = {
+    enabled: false,
+    status: "off", // "off" | "connecting" | "standby" | "live" | "error"
+    inVoice: false,
+    ws: null,
+    reconnectTimer: null,
+    statusTimer: null,
+    volTimer: null,
+    retryCount: 0,
+    lastTrackSig: "",
+    lastPlayState: null,
+    lastSentVol: null,
+    pendingVol: null,
+    prevLocalVol: 0.75,
+    botVol: 0.75,
+    mutedPrevBotVol: 0.75,
+    notifiedNeedJoin: false,
+  };
+
+  function clearDiscordStreamTimers() {
+    if (discordStream.reconnectTimer) {
+      clearTimeout(discordStream.reconnectTimer);
+      discordStream.reconnectTimer = null;
+    }
+    if (discordStream.statusTimer) {
+      clearTimeout(discordStream.statusTimer);
+      discordStream.statusTimer = null;
+    }
+    if (discordStream.volTimer) {
+      clearTimeout(discordStream.volTimer);
+      discordStream.volTimer = null;
+    }
+  }
+
+  function getDiscordStreamUiMeta() {
+    const st = discordStream.enabled ? discordStream.status : "off";
+    if (st === "connecting") {
+      return {
+        stateClass: "is-connecting",
+        title: "Connecting to local FREQ Bot (ws://127.0.0.1:47291)… Click to cancel",
+        statusText: "Connecting to local FREQ Bot (ws://127.0.0.1:47291)…",
+        btnLabel: "Cancel Connection"
+      };
+    }
+    if (st === "live") {
+      return {
+        stateClass: "is-live",
+        title: "Streaming to Discord (local audio muted) · Click to stop",
+        statusText: "Live in Discord voice · Local audio muted to prevent echo",
+        btnLabel: "Stop Streaming"
+      };
+    }
+    if (st === "standby") {
+      return {
+        stateClass: "is-standby",
+        title: "FREQ Bot connected — run /join in Discord first · Click to stop",
+        statusText: "Bot connected — run /join in a Discord voice channel",
+        btnLabel: "Stop Streaming"
+      };
+    }
+    if (st === "error") {
+      return {
+        stateClass: "is-error",
+        title: "FREQ Bot unreachable on ws://127.0.0.1:47291 · Click to disconnect",
+        statusText: "FREQ Bot unreachable on ws://127.0.0.1:47291 — check bot.py",
+        btnLabel: "Disconnect"
+      };
+    }
+    return {
+      stateClass: "",
+      title: "Stream to Discord (local FREQ Bot)",
+      statusText: "Ready — streams playback & volume to local FREQ Bot (ws://127.0.0.1:47291)",
+      btnLabel: "Stream to Discord"
+    };
+  }
+
+  function renderDiscordStreamButton() {
+    const meta = getDiscordStreamUiMeta();
+    const stateClasses = ["is-connecting", "is-standby", "is-live", "is-error"];
+
+    const npBtn = $("np-stream-discord");
+    if (npBtn) {
+      npBtn.classList.remove(...stateClasses);
+      if (meta.stateClass) npBtn.classList.add(meta.stateClass);
+      npBtn.setAttribute("aria-pressed", discordStream.enabled ? "true" : "false");
+      npBtn.title = meta.title;
+    }
+
+    const card = $("socials-discord-stream-card");
+    if (card) {
+      card.classList.remove(...stateClasses);
+      if (meta.stateClass) card.classList.add(meta.stateClass);
+    }
+    const statusEl = $("socials-discord-stream-status");
+    if (statusEl) statusEl.textContent = meta.statusText;
+    const toggleBtn = $("socials-btn-discord-stream");
+    if (toggleBtn) {
+      toggleBtn.textContent = meta.btnLabel;
+      toggleBtn.setAttribute("aria-pressed", discordStream.enabled ? "true" : "false");
+      toggleBtn.classList.toggle("is-active", discordStream.enabled);
+    }
+  }
+
+  function sendDiscordWs(payload) {
+    const ws = discordStream.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function buildDiscordPlayPayload(track) {
+    if (!track) return null;
+    const disp = typeof formatTrackDisplay === "function" ? formatTrackDisplay(track) : { title: track.title, artist: track.artist };
+    const title = String(disp.title || track.title || "").trim();
+    const artist = String(disp.artist || track.artist || "").trim();
+    const vid = String(track.video_id || "").trim();
+    if (vid) {
+      return { action: "play", video_id: vid, title: title || artist || vid };
+    }
+    const streamUrl = String(track.stream_url || "").trim();
+    if (streamUrl) {
+      return { action: "play", stream_url: streamUrl };
+    }
+    const url = String(track.url || "").trim();
+    if (url && /^https?:\/\//i.test(url)) {
+      return { action: "play", url };
+    }
+    const q = [artist, title].filter(Boolean).join(" - ").trim();
+    if (q) {
+      return { action: "play", query: q };
+    }
+    return null;
+  }
+
+  function discordTrackSignature(track) {
+    if (!track) return "";
+    return String(track.video_id || track.id || track.spotify_uri || `${track.artist || ""}::${track.title || ""}`).trim();
+  }
+
+  function sendDiscordVolumeNow(vol) {
+    const clamped = Math.max(0, Math.min(2, Number(vol) || 0));
+    const rounded = Math.round(clamped * 100) / 100;
+    if (discordStream.lastSentVol === rounded) return;
+    if (sendDiscordWs({ action: "volume", volume: rounded })) {
+      discordStream.lastSentVol = rounded;
+    }
+  }
+
+  function queueDiscordVolume(vol, immediate = false) {
+    const clamped = Math.max(0, Math.min(1, Number(vol) || 0));
+    discordStream.botVol = clamped;
+    if (clamped > 0.005) discordStream.mutedPrevBotVol = clamped;
+    if (!discordStream.enabled || !discordStream.ws || discordStream.ws.readyState !== WebSocket.OPEN) return;
+    if (immediate) {
+      if (discordStream.volTimer) {
+        clearTimeout(discordStream.volTimer);
+        discordStream.volTimer = null;
+      }
+      discordStream.pendingVol = null;
+      sendDiscordVolumeNow(clamped);
+      return;
+    }
+    discordStream.pendingVol = clamped;
+    if (!discordStream.volTimer) {
+      discordStream.volTimer = setTimeout(() => {
+        discordStream.volTimer = null;
+        if (discordStream.pendingVol === null) return;
+        const v = discordStream.pendingVol;
+        discordStream.pendingVol = null;
+        sendDiscordVolumeNow(v);
+      }, 80);
+    }
+  }
+
+  function scheduleDiscordStatusPoll() {
+    if (discordStream.statusTimer) {
+      clearTimeout(discordStream.statusTimer);
+      discordStream.statusTimer = null;
+    }
+    if (!discordStream.enabled || discordStream.inVoice) return;
+    discordStream.statusTimer = setTimeout(() => {
+      discordStream.statusTimer = null;
+      if (!discordStream.enabled || discordStream.inVoice) return;
+      if (!document.hidden) {
+        sendDiscordWs({ action: "status" });
+      }
+      scheduleDiscordStatusPoll();
+    }, 5000);
+  }
+
+  function syncDiscordStreamFromTransport(hasTrack, track, isPlayingNow) {
+    if (!discordStream.enabled || !discordStream.ws || discordStream.ws.readyState !== WebSocket.OPEN) return;
+    if (!discordStream.inVoice) return;
+
+    if (!hasTrack || !track) {
+      if (discordStream.lastTrackSig) {
+        sendDiscordWs({ action: "stop" });
+        discordStream.lastTrackSig = "";
+        discordStream.lastPlayState = false;
+      }
+      return;
+    }
+
+    const sig = discordTrackSignature(track);
+    if (sig !== discordStream.lastTrackSig) {
+      if (isPlayingNow) {
+        const payload = buildDiscordPlayPayload(track);
+        if (payload && sendDiscordWs(payload)) {
+          discordStream.lastTrackSig = sig;
+          discordStream.lastPlayState = true;
+        }
+      } else {
+        discordStream.lastTrackSig = "";
+        discordStream.lastPlayState = false;
+      }
+      return;
+    }
+
+    if (discordStream.lastPlayState !== isPlayingNow) {
+      if (isPlayingNow) {
+        if (sendDiscordWs({ action: "resume" })) {
+          discordStream.lastPlayState = true;
+        }
+      } else if (sendDiscordWs({ action: "pause" })) {
+        discordStream.lastPlayState = false;
+      }
+    }
+  }
+
+  function handleDiscordWsMessage(rawData) {
+    let msg = null;
+    try {
+      msg = JSON.parse(String(rawData || "{}"));
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
+    const st = String(msg.status || "").toLowerCase();
+
+    if (st === "ok" && typeof msg.in_voice === "boolean") {
+      const wasInVoice = discordStream.inVoice;
+      discordStream.inVoice = msg.in_voice;
+      discordStream.status = msg.in_voice ? "live" : "standby";
+      renderDiscordStreamButton();
+      if (msg.in_voice) {
+        discordStream.notifiedNeedJoin = false;
+        if (discordStream.statusTimer) {
+          clearTimeout(discordStream.statusTimer);
+          discordStream.statusTimer = null;
+        }
+        sendDiscordVolumeNow(discordStream.botVol);
+        const t = currentTrack();
+        const hasTrack = Boolean(t && (t.video_id || t.title));
+        const playingNow = isSpotifyMode() ? spPlaying : (isNpVideoAudioActive() ? npVideoIframePlaying : !!state?.is_playing);
+        if (!wasInVoice) {
+          discordStream.lastTrackSig = "";
+          discordStream.lastPlayState = null;
+          showToast("Streaming to Discord (local audio muted).", false);
+        }
+        syncDiscordStreamFromTransport(hasTrack, t, playingNow);
+      } else {
+        if (!discordStream.notifiedNeedJoin) {
+          discordStream.notifiedNeedJoin = true;
+          showToast("FREQ Bot connected — run /join in Discord first.", false);
+        }
+        scheduleDiscordStatusPoll();
+      }
+      return;
+    }
+
+    if (st === "playing") {
+      discordStream.inVoice = true;
+      discordStream.status = "live";
+      renderDiscordStreamButton();
+      return;
+    }
+
+    if (st === "error") {
+      const errText = String(msg.message || "FREQ Bot error").trim();
+      if (/join/i.test(errText)) {
+        discordStream.inVoice = false;
+        discordStream.status = "standby";
+        discordStream.lastTrackSig = "";
+        discordStream.lastPlayState = null;
+        renderDiscordStreamButton();
+        scheduleDiscordStatusPoll();
+      }
+      showToast(errText, true);
+    }
+  }
+
+  function connectDiscordStreamWs() {
+    if (!discordStream.enabled) return;
+    if (discordStream.ws) {
+      try { discordStream.ws.close(); } catch {}
+      discordStream.ws = null;
+    }
+    discordStream.status = "connecting";
+    renderDiscordStreamButton();
+
+    let ws;
+    try {
+      ws = new WebSocket(DISCORD_WS_URL);
+    } catch {
+      discordStream.status = "error";
+      renderDiscordStreamButton();
+      showToast("Could not open WebSocket to local FREQ Bot.", true);
+      return;
+    }
+    discordStream.ws = ws;
+
+    ws.onopen = () => {
+      if (!discordStream.enabled || discordStream.ws !== ws) {
+        try { ws.close(); } catch {}
+        return;
+      }
+      discordStream.retryCount = 0;
+      discordStream.lastSentVol = null;
+      sendDiscordWs({ action: "status" });
+    };
+
+    ws.onmessage = (ev) => {
+      if (!discordStream.enabled || discordStream.ws !== ws) return;
+      handleDiscordWsMessage(ev.data);
+    };
+
+    ws.onerror = () => {
+      // Handled cleanly in onclose so we never double-schedule retries.
+    };
+
+    ws.onclose = () => {
+      if (discordStream.ws === ws) discordStream.ws = null;
+      if (!discordStream.enabled) return;
+      discordStream.inVoice = false;
+      discordStream.lastTrackSig = "";
+      discordStream.lastPlayState = null;
+      if (discordStream.retryCount < 6) {
+        discordStream.retryCount += 1;
+        discordStream.status = "connecting";
+        renderDiscordStreamButton();
+        const delayMs = Math.min(3000, 900 + discordStream.retryCount * 350);
+        discordStream.reconnectTimer = setTimeout(() => {
+          discordStream.reconnectTimer = null;
+          connectDiscordStreamWs();
+        }, delayMs);
+      } else {
+        discordStream.status = "error";
+        renderDiscordStreamButton();
+        showToast("FREQ Bot did not respond on ws://127.0.0.1:47291. Check bot.py and try again.", true);
+      }
+    };
+  }
+
+  function disableDiscordStream({ silent = false } = {}) {
+    if (!discordStream.enabled && !discordStream.ws) return;
+    discordStream.enabled = false;
+    discordStream.status = "off";
+    discordStream.inVoice = false;
+    discordStream.retryCount = 0;
+    discordStream.lastTrackSig = "";
+    discordStream.lastPlayState = null;
+    discordStream.lastSentVol = null;
+    discordStream.pendingVol = null;
+    discordStream.notifiedNeedJoin = false;
+    clearDiscordStreamTimers();
+
+    const ws = discordStream.ws;
+    discordStream.ws = null;
+    if (ws) {
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ action: "stop" }));
+        }
+        ws.close();
+      } catch {}
+    }
+
+    const restoreVol = Math.max(0.05, Math.min(1, Number(discordStream.prevLocalVol) || 0.75));
+    if (state) state.volume = restoreVol;
+    spSyncVolume(restoreVol);
+    invoke?.("set_volume", { volume: restoreVol, persist: false }).catch(() => {});
+    renderDiscordStreamButton();
+    renderTransport();
+    if (!silent) {
+      showToast("Stopped streaming to Discord. Local audio restored.", false);
+    }
+  }
+
+  async function toggleDiscordStream() {
+    if (discordStream.enabled) {
+      disableDiscordStream();
+      return;
+    }
+
+    const curVol = Number(state?.volume ?? 0.75);
+    discordStream.prevLocalVol = curVol > 0.005 ? curVol : 0.75;
+    discordStream.botVol = discordStream.prevLocalVol;
+    discordStream.mutedPrevBotVol = discordStream.prevLocalVol;
+    discordStream.enabled = true;
+    discordStream.status = "connecting";
+    discordStream.inVoice = false;
+    discordStream.retryCount = 0;
+    discordStream.lastTrackSig = "";
+    discordStream.lastPlayState = null;
+    discordStream.lastSentVol = null;
+    discordStream.notifiedNeedJoin = false;
+    renderDiscordStreamButton();
+
+    // Mute local WebView audio while streaming to Discord so there is no double-audio echo
+    spSyncVolume(0);
+    invoke?.("set_volume", { volume: 0, persist: false }).catch(() => {});
+    renderTransport();
+
+    // Silently launch local bot.py via Tauri if port 47291 is not already open
+    try {
+      const spawnRes = await invoke?.("ensure_local_discord_bot");
+      if (spawnRes === "spawned") {
+        showToast("Starting local FREQ Bot in background…", false);
+      }
+    } catch (err) {
+      showToast(String(err || "Could not start local FREQ Bot; attempting direct WebSocket connect…"), true);
+    }
+
+    if (discordStream.enabled) {
+      connectDiscordStreamWs();
+    }
+  }
+
+  window.addEventListener("beforeunload", () => {
+    if (discordStream.enabled || discordStream.ws) {
+      clearDiscordStreamTimers();
+      try {
+        if (discordStream.ws && discordStream.ws.readyState === WebSocket.OPEN) {
+          discordStream.ws.send(JSON.stringify({ action: "stop" }));
+        }
+        discordStream.ws?.close();
+      } catch {}
+      discordStream.ws = null;
+    }
+  });
+
   // Experience Preference (Beginner | Average | Power)
   const EXP_DISMISSED_STORAGE_KEY = "freq_dismissed_exp_tips_v1";
   const GUIDE_LEARNED_STORAGE_KEY = "freq_learned_guide_terms_v1";
@@ -2783,7 +3230,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.70";
+    const curVer = state.version || "0.4.71";
     const hasUpdate = !!(info && info.available);
 
     bar.classList.toggle("has-update", hasUpdate && !inProgress && !errMsg);
@@ -3372,9 +3819,11 @@
       if (stageOpen) closeLyricsStage();
     }
     syncHomeWelcomeLive(hasTrack ? t : null, posSec, isPlayingNow, spotifyMode);
+    syncDiscordStreamFromTransport(hasTrack, hasTrack ? t : null, isPlayingNow);
+    renderDiscordStreamButton();
 
-    const volVal = state.volume ?? 0.75;
-    spSyncVolume(volVal);
+    const volVal = discordStream.enabled ? discordStream.botVol : (state.volume ?? 0.75);
+    spSyncVolume(discordStream.enabled ? 0 : volVal);
     if (!isDraggingVolume) {
       $("vol-slider").value = String(volVal);
     }
@@ -6383,6 +6832,10 @@
                   <button type="button" class="np-mini-btn np-chip-btn np-ig-btn" id="np-share-instagram" aria-label="Share to Instagram Story" title="Share to Instagram Story">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
                   </button>
+                  <button type="button" class="np-mini-btn np-chip-btn np-dc-btn ${getDiscordStreamUiMeta().stateClass}" id="np-stream-discord" aria-label="Stream to Discord" aria-pressed="${discordStream.enabled ? "true" : "false"}" title="${esc(getDiscordStreamUiMeta().title)}">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.38-.45.87-.61 1.25a18.27 18.27 0 0 0-5.48 0c-.16-.39-.41-.87-.62-1.25a.08.08 0 0 0-.08-.04 19.74 19.74 0 0 0-4.89 1.52.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 5.99 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.23-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.07.07 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.07.07 0 0 1 .08.01c.12.1.25.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.65-1.87.89a.08.08 0 0 0-.04.11c.36.7.77 1.37 1.22 2a.08.08 0 0 0 .08.03 19.83 19.83 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42Z"/></svg>
+                    <span class="discord-stream-dot" aria-hidden="true"></span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -6421,6 +6874,7 @@
       $("np-sp-like")?.addEventListener("click", () => spToggleLike(spCurrentTrack()));
       $("np-artist-info")?.addEventListener("click", () => openArtistInfo(disp.artist || t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || ""));
       $("np-share-instagram")?.addEventListener("click", () => openInstagramQuickShareModal(t));
+      $("np-stream-discord")?.addEventListener("click", () => toggleDiscordStream());
       if (npMediaTab === "lyrics") {
         bindNpInlineLyricsEvents($("np-inline-lyrics-list"));
         updateNpInlineLyrics(true);
@@ -6650,6 +7104,10 @@
                   <button type="button" class="np-mini-btn np-chip-btn np-ig-btn" id="np-share-instagram" aria-label="Share to Instagram Story" title="Share to Instagram Story">
                     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
                   </button>
+                  <button type="button" class="np-mini-btn np-chip-btn np-dc-btn ${getDiscordStreamUiMeta().stateClass}" id="np-stream-discord" aria-label="Stream to Discord" aria-pressed="${discordStream.enabled ? "true" : "false"}" title="${esc(getDiscordStreamUiMeta().title)}">
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M20.32 4.37a19.8 19.8 0 0 0-4.89-1.52.07.07 0 0 0-.08.04c-.21.38-.45.87-.61 1.25a18.27 18.27 0 0 0-5.48 0c-.16-.39-.41-.87-.62-1.25a.08.08 0 0 0-.08-.04 19.74 19.74 0 0 0-4.89 1.52.07.07 0 0 0-.03.03C.53 9.05-.32 13.58.1 18.06a.08.08 0 0 0 .03.06 19.9 19.9 0 0 0 5.99 3.03.08.08 0 0 0 .08-.03c.46-.63.87-1.3 1.23-2a.08.08 0 0 0-.04-.11 13.1 13.1 0 0 1-1.87-.89.08.08 0 0 1-.01-.13c.13-.09.25-.19.37-.29a.07.07 0 0 1 .08-.01c3.93 1.79 8.18 1.79 12.06 0a.07.07 0 0 1 .08.01c.12.1.25.2.37.29a.08.08 0 0 1-.01.13c-.6.35-1.22.65-1.87.89a.08.08 0 0 0-.04.11c.36.7.77 1.37 1.22 2a.08.08 0 0 0 .08.03 19.83 19.83 0 0 0 6-3.03.08.08 0 0 0 .03-.06c.5-5.18-.84-9.68-3.55-13.66a.06.06 0 0 0-.03-.03ZM8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.96 2.42-2.16 2.42Zm7.97 0c-1.18 0-2.16-1.08-2.16-2.42 0-1.33.96-2.42 2.16-2.42 1.21 0 2.18 1.1 2.16 2.42 0 1.34-.95 2.42-2.16 2.42Z"/></svg>
+                    <span class="discord-stream-dot" aria-hidden="true"></span>
+                  </button>
                 </div>
               ` : ""}
             </div>
@@ -6777,6 +7235,9 @@
     });
     $("np-share-instagram")?.addEventListener("click", () => {
       if (t) openInstagramQuickShareModal(t);
+    });
+    $("np-stream-discord")?.addEventListener("click", () => {
+      toggleDiscordStream();
     });
     $("np-reauth-comments")?.addEventListener("click", () => {
       commentsCache = {};
@@ -9721,7 +10182,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.70")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.71")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -9873,7 +10334,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.70",
+            version: state.version || "0.4.71",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -9906,7 +10367,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.70"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.71"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -11201,6 +11662,24 @@
             ` : ""}
           </div>
 
+          ${(() => {
+            const dsMeta = getDiscordStreamUiMeta();
+            return `
+              <div id="socials-discord-stream-card" class="dc-live-stream-card ${dsMeta.stateClass}">
+                <div class="dc-live-stream-meta">
+                  <div class="dc-live-stream-title-row">
+                    <span class="dc-live-stream-dot" id="socials-discord-stream-dot" aria-hidden="true"></span>
+                    <h4>Live Stream to Discord (Local FREQ Bot)</h4>
+                  </div>
+                  <p id="socials-discord-stream-status" class="dc-live-stream-sub">${esc(dsMeta.statusText)}</p>
+                </div>
+                <button type="button" id="socials-btn-discord-stream" class="btn-discord dc-live-stream-toggle ${discordStream.enabled ? "is-active" : ""}" aria-pressed="${discordStream.enabled ? "true" : "false"}">
+                  ${esc(dsMeta.btnLabel)}
+                </button>
+              </div>
+            `;
+          })()}
+
           ${!socials.discord_connected ? `
             <div class="dc-connect-panel">
               <p class="settings-desc" style="margin-bottom:14px">
@@ -11560,6 +12039,10 @@
     });
 
     // Wire Discord Account & FREQ Bot controls
+    $("socials-btn-discord-stream")?.addEventListener("click", () => {
+      toggleDiscordStream();
+    });
+
     $("btn-dc-copy-uri")?.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(socials.discord_redirect_uri);
@@ -12078,7 +12561,15 @@
     $("mini-now-playing").onclick = () => { if (currentTrack()) openLyricsStage(); };
 
 
-    $("btn-mute")?.addEventListener("click", () => invoke("toggle_mute"));
+    $("btn-mute")?.addEventListener("click", () => {
+      if (discordStream.enabled) {
+        const nextVol = discordStream.botVol > 0.005 ? 0 : (discordStream.mutedPrevBotVol || 0.75);
+        queueDiscordVolume(nextVol, true);
+        renderTransport();
+        return;
+      }
+      invoke("toggle_mute");
+    });
     const volSlider = $("vol-slider");
     let volThrottleTimer = null;
     let pendingVolVal = null;
@@ -12087,6 +12578,10 @@
       if (pendingVolVal === null) return;
       const v = pendingVolVal;
       pendingVolVal = null;
+      if (discordStream.enabled) {
+        queueDiscordVolume(v, false);
+        return;
+      }
       spSyncVolume(v);
       invoke("set_volume", { volume: v, persist: false });
     };
@@ -12098,6 +12593,11 @@
       }
       pendingVolVal = null;
       const val = Number(volSlider.value);
+      if (discordStream.enabled) {
+        queueDiscordVolume(val, true);
+        renderTransport();
+        return;
+      }
       if (state) state.volume = val;
       spSyncVolume(val);
       invoke("set_volume", { volume: val, persist: true });
@@ -12107,10 +12607,14 @@
     volSlider.addEventListener("change", commitFinalVolume);
     volSlider.oninput = (e) => {
       const val = Number(e.target.value);
-      if (state) state.volume = val;
-      spSyncVolume(val);
       const pctEl = $("vol-pct");
       if (pctEl) pctEl.textContent = `${Math.round(val * 100)}%`;
+      if (discordStream.enabled) {
+        queueDiscordVolume(val, false);
+        return;
+      }
+      if (state) state.volume = val;
+      spSyncVolume(val);
       pendingVolVal = val;
       if (!volThrottleTimer) {
         volThrottleTimer = setTimeout(flushLiveVolume, 36);
