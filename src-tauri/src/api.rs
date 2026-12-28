@@ -6537,38 +6537,22 @@ pub fn fetch_release_tracks(
     let agent = metadata_agent();
     let clean_artist = clean_artist_name(artist_name);
     let clean_title = release_title.trim();
+    let target_norm = normalize_disco_artist(&clean_artist);
+    let target_rel = normalize_release_title_key(clean_title);
 
-    // 1. iTunes Lookup by verified collectionId (fast, complete, zero auth)
-    let mut resolved_it_id = itunes_collection_id;
-    if resolved_it_id == 0 && deezer_album_id == 0 && !clean_artist.is_empty() && !clean_title.is_empty() {
-        let target_norm = normalize_disco_artist(&clean_artist);
-        let target_rel = normalize_release_title_key(clean_title);
-        let search_url = format!(
-            "https://itunes.apple.com/search?term={}&entity=album&limit=5",
-            urlencoding::encode(&format!("{clean_artist} {clean_title}"))
-        );
-        if let Ok(resp) = agent.get(&search_url).call() {
-            if let Ok(val) = resp.into_json::<serde_json::Value>() {
-                if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
-                    for item in arr {
-                        let a = item.get("artistName").and_then(|v| v.as_str()).unwrap_or("");
-                        let t = item.get("collectionName").and_then(|v| v.as_str()).unwrap_or("");
-                        if (artist_matches_strict(a, &target_norm) || artist_is_collaborator_credit(a, &target_norm))
-                            && normalize_release_title_key(t) == target_rel
-                        {
-                            resolved_it_id = item.get("collectionId").and_then(|v| v.as_u64()).unwrap_or(0);
-                            if resolved_it_id > 0 {
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
+    let title_matches = |cand: &str| -> bool {
+        let c = normalize_release_title_key(cand);
+        if c.is_empty() || target_rel.is_empty() {
+            return false;
         }
-    }
+        c == target_rel || c.starts_with(&target_rel) || target_rel.starts_with(&c)
+    };
 
-    if resolved_it_id > 0 {
-        let url = format!("https://itunes.apple.com/lookup?id={resolved_it_id}&entity=song");
+    let fetch_itunes_by_id = |cid: u64| -> Vec<DiscographyTrack> {
+        if cid == 0 {
+            return Vec::new();
+        }
+        let url = format!("https://itunes.apple.com/lookup?id={cid}&entity=song");
         if let Ok(resp) = agent.get(&url).call() {
             if let Ok(val) = resp.into_json::<serde_json::Value>() {
                 if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
@@ -6602,7 +6586,7 @@ pub fn fetch_release_tracks(
                         ));
                     }
                     rows.sort_by_key(|(d, n, _)| (*d, *n));
-                    let tracks: Vec<DiscographyTrack> = rows
+                    return rows
                         .into_iter()
                         .enumerate()
                         .map(|(i, (_, _, mut t))| {
@@ -6612,21 +6596,21 @@ pub fn fetch_release_tracks(
                             t
                         })
                         .collect();
-                    if !tracks.is_empty() {
-                        return Ok(tracks);
-                    }
                 }
             }
         }
-    }
+        Vec::new()
+    };
 
-    // 2. Deezer Album Tracks fallback
-    if deezer_album_id > 0 {
-        let url = format!("https://api.deezer.com/album/{deezer_album_id}/tracks?limit=60");
+    let fetch_deezer_by_id = |aid: u64| -> Vec<DiscographyTrack> {
+        if aid == 0 {
+            return Vec::new();
+        }
+        let url = format!("https://api.deezer.com/album/{aid}/tracks?limit=100");
         if let Ok(resp) = agent.get(&url).call() {
             if let Ok(val) = resp.into_json::<serde_json::Value>() {
                 if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
-                    let tracks: Vec<DiscographyTrack> = arr
+                    return arr
                         .iter()
                         .enumerate()
                         .filter_map(|(i, item)| {
@@ -6649,15 +6633,87 @@ pub fn fetch_release_tracks(
                             })
                         })
                         .collect();
-                    if !tracks.is_empty() {
-                        return Ok(tracks);
+                }
+            }
+        }
+        Vec::new()
+    };
+
+    // 1. Direct iTunes Lookup by verified collectionId
+    if itunes_collection_id > 0 {
+        let tracks = fetch_itunes_by_id(itunes_collection_id);
+        if !tracks.is_empty() {
+            return Ok(tracks);
+        }
+    }
+
+    // 2. Direct Deezer Album Tracks by verified albumId
+    if deezer_album_id > 0 {
+        let tracks = fetch_deezer_by_id(deezer_album_id);
+        if !tracks.is_empty() {
+            return Ok(tracks);
+        }
+    }
+
+    // 3. Cross-reference iTunes Search by Artist + Album Title
+    if !clean_artist.is_empty() && !clean_title.is_empty() {
+        let search_url = format!(
+            "https://itunes.apple.com/search?term={}&entity=album&limit=10",
+            urlencoding::encode(&format!("{clean_artist} {clean_title}"))
+        );
+        if let Ok(resp) = agent.get(&search_url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        let a = item.get("artistName").and_then(|v| v.as_str()).unwrap_or("");
+                        let t = item.get("collectionName").and_then(|v| v.as_str()).unwrap_or("");
+                        if (artist_matches_strict(a, &target_norm) || artist_is_collaborator_credit(a, &target_norm))
+                            && title_matches(t)
+                        {
+                            let cid = item.get("collectionId").and_then(|v| v.as_u64()).unwrap_or(0);
+                            if cid > 0 && cid != itunes_collection_id {
+                                let tracks = fetch_itunes_by_id(cid);
+                                if !tracks.is_empty() {
+                                    return Ok(tracks);
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    // 3. MusicBrainz Release Tracklist fallback (validated UUID only)
+    // 4. Cross-reference Deezer Album Search by Artist + Album Title
+    if !clean_artist.is_empty() && !clean_title.is_empty() {
+        let search_url = format!(
+            "https://api.deezer.com/search/album?q={}&limit=10",
+            urlencoding::encode(&format!("{clean_artist} {clean_title}"))
+        );
+        if let Ok(resp) = agent.get(&search_url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
+                    for item in arr {
+                        let a = item.pointer("/artist/name").and_then(|v| v.as_str()).unwrap_or("");
+                        let t = item.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                        if (artist_matches_strict(a, &target_norm) || artist_is_collaborator_credit(a, &target_norm))
+                            && title_matches(t)
+                        {
+                            let aid = item.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+                            if aid > 0 && aid != deezer_album_id {
+                                let tracks = fetch_deezer_by_id(aid);
+                                if !tracks.is_empty() {
+                                    return Ok(tracks);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. MusicBrainz Release Tracklist fallback (validated UUID only)
     if is_valid_mbid(mb_release_group_id) {
         let rg_url = format!(
             "https://musicbrainz.org/ws/2/release?release-group={}&inc=recordings&fmt=json&limit=3",
