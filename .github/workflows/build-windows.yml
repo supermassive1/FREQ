@@ -27,7 +27,7 @@ jobs:
       run:
         shell: powershell
     env:
-      CARGO_INCREMENTAL: "1"
+      CARGO_INCREMENTAL: "0"
       CARGO_TERM_COLOR: "always"
     steps:
       - name: Checkout repository
