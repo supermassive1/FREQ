@@ -822,9 +822,15 @@ img.yt-letterbox-crop {
   opacity: 0;
   transition: opacity 0.18s ease;
 }
-.media-card:hover .card-play-overlay,
-.media-card.active .card-play-overlay {
+.media-card:hover .card-play-overlay {
   opacity: 1;
+}
+.media-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+.media-card.active .card-title {
+  color: var(--accent-hover, var(--accent));
 }
 .card-play-circle {
   width: 44px;
@@ -10516,4 +10522,199 @@ body[data-theme="AppleMusic"] .disco-skeleton-line {
 }
 .np-queue-header h3 .freq-nav-link {
   font-weight: inherit;
+}
+/* ================= FREQ v0.5.1 PATCH STYLES ================= */
+body[data-theme="StudioDark"] .scrub-fill {
+  background: linear-gradient(90deg, #ff4e58, #fb7185);
+}
+body[data-theme="Spotify"] .scrub-fill {
+  background: linear-gradient(90deg, #1db954, #4ade80);
+}
+body[data-theme="AppleMusic"] .scrub-fill {
+  background: linear-gradient(90deg, #fa243c, #fb7185);
+}
+body.has-custom-scrub .scrub-fill {
+  background: var(--custom-scrub-color) !important;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.16);
+}
+
+.scrub-color-studio {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  margin-top: 8px;
+}
+.scrub-color-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.scrub-color-input {
+  width: 36px;
+  height: 32px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  cursor: pointer;
+}
+.scrub-swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.scrub-preset-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.scrub-preset-dot:hover {
+  transform: scale(1.12);
+  border-color: #ffffff;
+}
+.scrub-preset-dot.is-active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.scrub-color-code {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+}
+
+.settings-update-prompt-box {
+  margin: 12px 0 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--accent);
+  background: var(--surface-active, rgba(56, 189, 248, 0.1));
+}
+.settings-update-prompt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.settings-update-prompt-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+.settings-update-notes-scroll {
+  max-height: 190px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border-subtle);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+body[data-theme="Light"] .settings-update-notes-scroll,
+body[data-theme="AppleMusic"] .settings-update-notes-scroll {
+  background: rgba(15, 23, 42, 0.04);
+}
+.settings-update-notes-scroll ul {
+  margin: 4px 0 6px 18px;
+  padding: 0;
+}
+.settings-update-notes-scroll li {
+  margin-bottom: 4px;
+}
+
+.unmatched-import-list {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0 16px;
+  padding-right: 4px;
+}
+.unmatched-import-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+}
+.unmatched-import-meta {
+  min-width: 0;
+  flex: 1;
+}
+.unmatched-import-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.unmatched-import-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.unmatched-artist-link {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.unmatched-artist-link:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+.lastfm-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(213, 16, 7, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.32);
+}
+.lastfm-pill-badge.is-live {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+body[data-theme="Light"] .lastfm-pill-badge {
+  color: #b91c1c;
+}
+body[data-theme="Light"] .lastfm-pill-badge.is-live {
+  color: #047857;
 }

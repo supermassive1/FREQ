@@ -36,6 +36,13 @@ pub struct ImportPreview {
     pub note: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnmatchedImportItem {
+    pub artist: String,
+    pub title: String,
+    pub verified_artist: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ImportProgressEvent {
     pub phase: String,
@@ -49,6 +56,8 @@ pub struct ImportProgressEvent {
     pub playlist_id: String,
     pub done: bool,
     pub error: Option<String>,
+    #[serde(default)]
+    pub unmatched_tracks: Vec<UnmatchedImportItem>,
 }
 
 pub fn prioritize_tracks(tracks: Vec<ImportedTrack>, priority_focus: &str) -> Vec<ImportedTrack> {

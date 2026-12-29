@@ -25,6 +25,7 @@ pub struct UpdateInfo {
     pub sha256sums_api_url: String,
     pub has_sha256sums: bool,
     pub status_note: String,
+    pub release_notes: String,
 }
 
 /// Compact, zero-dependency streaming FIPS 180-4 SHA-256 hasher for verifying release binaries.
@@ -204,6 +205,7 @@ fn parse_sha256sums_for_asset(manifest: &str, target_asset: &str) -> Option<Stri
 struct GhRelease {
     tag_name: String,
     html_url: Option<String>,
+    body: Option<String>,
     assets: Option<Vec<GhAsset>>,
 }
 
@@ -347,6 +349,7 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
                 sha256sums_api_url: String::new(),
                 has_sha256sums: false,
                 status_note: "No published GitHub Releases found yet (or private repo needs a GitHub token in Settings).".to_string(),
+                release_notes: String::new(),
             });
         }
         Err(e) => return Err(format!("Update check failed: {e}")),
@@ -363,6 +366,7 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
         .trim_start_matches('V')
         .to_string();
 
+    let release_notes = rel.body.unwrap_or_default().trim().to_string();
     let assets = rel.assets.unwrap_or_default();
     let selected = select_release_asset(&assets);
     let sha_asset = assets
@@ -407,6 +411,7 @@ pub fn check_for_github_update(saved_token: &str) -> Result<UpdateInfo, String> 
         sha256sums_url,
         sha256sums_api_url,
         has_sha256sums,
+        release_notes,
         status_note: if available {
             format!("FREQ v{latest_clean} is ready to download (SHA-256 verified).")
         } else if parse_semver(&latest_clean) > parse_semver(env!("CARGO_PKG_VERSION")) && !has_sha256sums {

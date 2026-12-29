@@ -2604,6 +2604,96 @@ struct RawYtVideoCandidate {
     title: String,
     raw_channel: String,
     duration_sec: u32,
+    view_count: u64,
+    is_official_artist_badge: bool,
+}
+
+fn parse_yt_view_count_str(raw: &str) -> u64 {
+    let low = raw.trim().to_lowercase().replace(',', "");
+    if low.is_empty() {
+        return 0;
+    }
+    let token = low
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_end_matches("views")
+        .trim();
+    if let Some(num_s) = token.strip_suffix('b') {
+        num_s.parse::<f64>().map(|v| (v * 1_000_000_000.0) as u64).unwrap_or(0)
+    } else if let Some(num_s) = token.strip_suffix('m') {
+        num_s.parse::<f64>().map(|v| (v * 1_000_000.0) as u64).unwrap_or(0)
+    } else if let Some(num_s) = token.strip_suffix('k') {
+        num_s.parse::<f64>().map(|v| (v * 1_000.0) as u64).unwrap_or(0)
+    } else {
+        let digits: String = low.chars().filter(|c| c.is_ascii_digit()).collect();
+        digits.parse::<u64>().unwrap_or(0)
+    }
+}
+
+pub fn canonical_base_song_title(raw_title: &str) -> String {
+    let mut base = strip_title_parentheticals(raw_title);
+    let low = base.to_lowercase();
+    for sep in [" - ", " – ", " — "] {
+        if let Some(pos) = low.find(sep) {
+            let suffix = &low[pos + sep.len()..];
+            if [
+                "remix", "vip", "edit", "mix", "live", "acoustic", "instrumental",
+                "remaster", "remastered", "version", "dub", "bootleg", "rework",
+                "flip", "sped up", "slowed", "radio edit", "extended",
+            ]
+            .iter()
+            .any(|kw| suffix.contains(kw))
+            {
+                base = base[..pos].to_string();
+                break;
+            }
+        }
+    }
+    for feat_marker in [" feat. ", " feat ", " ft. ", " ft "] {
+        if let Some(pos) = base.to_lowercase().find(feat_marker) {
+            base = base[..pos].to_string();
+        }
+    }
+    norm_match_text(&base)
+}
+
+pub fn deduplicate_and_cap_base_songs(tracks: Vec<TrackItem>, max_per_base_song: usize) -> Vec<TrackItem> {
+    let cap = max_per_base_song.max(1);
+    let mut seen_vids: HashSet<String> = HashSet::new();
+    let mut seen_exact_sig: HashSet<String> = HashSet::new();
+    let mut base_counts: HashMap<String, usize> = HashMap::new();
+    let mut out: Vec<TrackItem> = Vec::with_capacity(tracks.len());
+
+    for t in tracks {
+        let vid = t.video_id.trim().to_string();
+        if !vid.is_empty() && !seen_vids.insert(vid) {
+            continue;
+        }
+        let art_norm = norm_match_text(&clean_artist_name(&t.artist));
+        let full_tit_norm = norm_match_text(&t.title);
+        if !full_tit_norm.is_empty() {
+            let exact_sig = format!("{art_norm}::{full_tit_norm}");
+            if !seen_exact_sig.insert(exact_sig) {
+                continue;
+            }
+        }
+        let base_tit = canonical_base_song_title(&t.title);
+        if !base_tit.is_empty() {
+            let base_key = if art_norm.is_empty() {
+                base_tit
+            } else {
+                format!("{art_norm}::{base_tit}")
+            };
+            let cnt = base_counts.entry(base_key).or_insert(0);
+            if *cnt >= cap {
+                continue;
+            }
+            *cnt += 1;
+        }
+        out.push(t);
+    }
+    out
 }
 
 fn collect_raw_yt_video_candidates(
@@ -2632,12 +2722,27 @@ fn collect_raw_yt_video_candidates(
                         .unwrap_or_default();
                     let dur_str = vr.get("lengthText").map(yt_text_field).unwrap_or_default();
                     let duration_sec = yt_parse_duration_str(&dur_str);
+                    let vc_str = vr
+                        .get("viewCountText")
+                        .or_else(|| vr.get("shortViewCountText"))
+                        .map(yt_text_field)
+                        .unwrap_or_default();
+                    let view_count = parse_yt_view_count_str(&vc_str);
+                    let badges_dump = vr
+                        .get("ownerBadges")
+                        .map(|b| b.to_string().to_lowercase())
+                        .unwrap_or_default();
+                    let is_official_artist_badge = badges_dump.contains("official artist")
+                        || badges_dump.contains("music_note")
+                        || badges_dump.contains("artist_channel");
                     if !title.is_empty() {
                         out.push(RawYtVideoCandidate {
                             video_id: vid.to_string(),
                             title,
                             raw_channel,
                             duration_sec,
+                            view_count,
+                            is_official_artist_badge,
                         });
                     }
                 }
@@ -2713,6 +2818,9 @@ fn is_junk_track_candidate(cand_title: &str, cand_channel: &str, expected_title:
         "tier list", "ranking", "worst to best", "shorts",
         "demo", "cover", "live", "live at", "live in", "live from", "concert", "festival",
         "remix", "instrumental", "acoustic", "orchestral", "8 bit", "chiptune", "lullaby", "mashup",
+        "originally performed", "originally by", "made famous by", "in the style of",
+        "tribute", "tribute to", "karaoke version", "instrumental version", "type beat",
+        "reprise", "parody", "ai cover", "sound alike", "soundalike", "performed by",
     ];
 
     for kw in DISQUALIFIERS {
@@ -2724,10 +2832,23 @@ fn is_junk_track_candidate(cand_title: &str, cand_channel: &str, expected_title:
     false
 }
 
+fn view_count_score_bonus(view_count: u64) -> i32 {
+    if view_count == 0 {
+        return 0;
+    }
+    if view_count < 1_500 {
+        return -25;
+    }
+    let lg = (view_count as f64).log10();
+    (((lg - 2.7) * 12.0).round() as i32).clamp(0, 72)
+}
+
 fn score_track_candidate(
     cand_title: &str,
     cand_raw_channel: &str,
     cand_dur: u32,
+    cand_views: u64,
+    cand_official_badge: bool,
     clean_artist: &str,
     clean_title: &str,
     clean_album: &str,
@@ -2781,9 +2902,12 @@ fn score_track_candidate(
 
     if is_topic {
         score += 130;
+    } else if cand_official_badge {
+        score += 95;
     } else if ch_low.ends_with("vevo") || ch_low.contains("official") || is_record_label_channel(cand_raw_channel) {
         score += 45;
     }
+    score += view_count_score_bonus(cand_views);
 
     // Require strong title alignment (tolerant of edition/feat. parentheticals)
     if !n_title.is_empty() {
@@ -2876,6 +3000,35 @@ pub fn resolve_video_id_prefetch(
     expected_dur: u32,
 ) -> Option<(String, String)> {
     resolve_video_id_for_track_ex(None, artist, title, album, expected_dur, true).ok()
+}
+
+/// Re-resolves a track from scratch while excluding `exclude_vid` so "Swap with Official Audio" replaces bad uploads.
+pub fn resolve_video_id_for_swap(
+    token: Option<&str>,
+    artist: &str,
+    title: &str,
+    album: &str,
+    exclude_vid: &str,
+) -> Result<(String, String), String> {
+    let found = resolve_video_id_for_track_uncached_inner(
+        token,
+        artist,
+        title,
+        album,
+        0,
+        false,
+        exclude_vid.trim(),
+    )?;
+    let n_art = norm_cache_token(&clean_artist_name(artist));
+    let n_tit = norm_cache_token(title);
+    let n_alb = norm_cache_token(album);
+    if !n_art.is_empty() && !n_tit.is_empty() {
+        if let Ok(mut guard) = resolved_video_cache().lock() {
+            guard.insert(format!("{n_art}|{n_tit}|{n_alb}"), found.clone());
+            guard.insert(format!("{n_art}|{n_tit}|"), found.clone());
+        }
+    }
+    Ok(found)
 }
 
 fn resolve_video_id_for_track_ex(
@@ -2982,6 +3135,26 @@ fn resolve_video_id_for_track_uncached(
     expected_dur: u32,
     is_background_prefetch: bool,
 ) -> Result<(String, String), String> {
+    resolve_video_id_for_track_uncached_inner(
+        token,
+        artist,
+        title,
+        album,
+        expected_dur,
+        is_background_prefetch,
+        "",
+    )
+}
+
+fn resolve_video_id_for_track_uncached_inner(
+    token: Option<&str>,
+    artist: &str,
+    title: &str,
+    album: &str,
+    expected_dur: u32,
+    is_background_prefetch: bool,
+    exclude_vid: &str,
+) -> Result<(String, String), String> {
     let clean_artist = clean_artist_name(artist);
     let clean_artist = if clean_artist.is_empty() { artist.trim() } else { clean_artist.as_str() };
     let clean_title = title.trim();
@@ -3013,6 +3186,9 @@ fn resolve_video_id_for_track_uncached(
     let mut best_zq: Option<(i32, u32, String, String)> = None;
     let mut best_relaxed: Option<(i32, String, String)> = None;
     let mut seen = HashSet::new();
+    if !exclude_vid.is_empty() {
+        seen.insert(exclude_vid.to_string());
+    }
 
     for q in &zq_queries {
         for cand in search_raw_yt_candidates_zero_quota(q) {
@@ -3023,6 +3199,8 @@ fn resolve_video_id_for_track_uncached(
                 &cand.title,
                 &cand.raw_channel,
                 cand.duration_sec,
+                cand.view_count,
+                cand.is_official_artist_badge,
                 clean_artist,
                 clean_title,
                 clean_album,
@@ -3038,6 +3216,8 @@ fn resolve_video_id_for_track_uncached(
                     &cand.title,
                     &cand.raw_channel,
                     cand.duration_sec,
+                    cand.view_count,
+                    cand.is_official_artist_badge,
                     clean_artist,
                     clean_title,
                     clean_album,
@@ -3099,8 +3279,9 @@ fn resolve_video_id_for_track_uncached(
                 }
 
                 let mut dur_map: HashMap<String, u32> = HashMap::new();
+                let mut view_map: HashMap<String, u64> = HashMap::new();
                 let det_url = format!(
-                    "https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id={}",
+                    "https://www.googleapis.com/youtube/v3/videos?part=contentDetails,statistics&id={}",
                     ids.join(",")
                 );
                 if let Ok(dresp) = http_agent()
@@ -3117,8 +3298,16 @@ fn resolve_video_id_for_track_uncached(
                                     .and_then(|c| c.get("duration"))
                                     .and_then(|x| x.as_str())
                                     .unwrap_or("");
+                                let views = v
+                                    .get("statistics")
+                                    .and_then(|s| s.get("viewCount"))
+                                    .and_then(|x| {
+                                        x.as_u64().or_else(|| x.as_str().and_then(|s| s.parse::<u64>().ok()))
+                                    })
+                                    .unwrap_or(0);
                                 if !id.is_empty() {
                                     dur_map.insert(id.to_string(), parse_iso8601_duration_secs(iso));
+                                    view_map.insert(id.to_string(), views);
                                 }
                             }
                         }
@@ -3129,13 +3318,19 @@ fn resolve_video_id_for_track_uncached(
                     let Some(vid) = it.id.video_id.filter(|s| s.len() == 11) else {
                         continue;
                     };
+                    if !exclude_vid.is_empty() && vid == exclude_vid {
+                        continue;
+                    }
                     let cand_title = it.snippet.title;
                     let cand_ch = it.snippet.channel_title.unwrap_or_default();
                     let cand_dur = dur_map.get(&vid).copied().unwrap_or(0);
+                    let cand_views = view_map.get(&vid).copied().unwrap_or(0);
                     if let Some(sc) = score_track_candidate(
                         &cand_title,
                         &cand_ch,
                         cand_dur,
+                        cand_views,
+                        false,
                         clean_artist,
                         clean_title,
                         clean_album,
@@ -3182,11 +3377,14 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
     if effective_seed.is_empty() {
         effective_seed = "youtube music mix".to_string();
     }
-    let zq = search_tracks_zero_quota(&effective_seed, 22);
+    let zq = search_tracks_zero_quota(&effective_seed, 28);
     if !zq.is_empty() {
-        let filtered = filter_tracks_for_genre_coherence(zq, &effective_seed, None, 2);
-        if !filtered.is_empty() {
-            return Ok(filtered.into_iter().take(16).collect());
+        let filtered = deduplicate_and_cap_base_songs(
+            filter_tracks_for_genre_coherence(zq, &effective_seed, None, 2),
+            2,
+        );
+        if filtered.len() >= 10 {
+            return Ok(filtered.into_iter().take(15).collect());
         }
     }
 
@@ -3242,11 +3440,14 @@ pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackI
         })
         .collect();
 
-    let tracks = filter_tracks_for_genre_coherence(raw_tracks, &effective_seed, None, 2);
+    let tracks = deduplicate_and_cap_base_songs(
+        filter_tracks_for_genre_coherence(raw_tracks, &effective_seed, None, 2),
+        2,
+    );
     if tracks.is_empty() {
         return Err("No genre-matched tracks returned.".to_string());
     }
-    Ok(tracks.into_iter().take(16).collect())
+    Ok(tracks.into_iter().take(15).collect())
 }
 
 pub fn fetch_channel_tracks(token: &str, channel_id: &str, channel_name: &str) -> Result<Vec<TrackItem>, String> {
@@ -4343,6 +4544,7 @@ fn track_matches_artist_name(tr: &TrackItem, target_artist: &str) -> bool {
     }
 }
 
+#[allow(dead_code)]
 fn decode_basic_html_entities(input: &str) -> String {
     input
         .replace("&amp;", "&")
@@ -4479,92 +4681,17 @@ pub fn split_artist_collaborators(raw: &str) -> Vec<String> {
     }
 }
 
-/// Queries Music-Map.com (GNOD relational artist map) for proximity-ordered similar artists.
-/// Zero YouTube quota, strictly deduplicated, and tolerant of timeouts/missing artists.
-fn fetch_music_map_similar_artists(agent: &ureq::Agent, clean_artist: &str) -> Vec<String> {
-    let trimmed = clean_artist.trim();
-    if trimmed.len() < 2 {
-        return Vec::new();
-    }
-    let slug: String = trimmed
-        .to_lowercase()
-        .split_whitespace()
-        .map(|w| urlencoding::encode(w).into_owned())
-        .collect::<Vec<_>>()
-        .join("+");
-    if slug.is_empty() {
-        return Vec::new();
-    }
-    let url = format!("https://www.music-map.com/{slug}");
-    let body = match agent
-        .get(&url)
-        .set("Accept", "text/html,application/xhtml+xml")
-        .call()
-    {
-        Ok(resp) => resp.into_string().unwrap_or_default(),
-        Err(_) => return Vec::new(),
-    };
-    if body.is_empty() {
-        return Vec::new();
-    }
-
-    // Music-Map renders related artists inside <div id="gnodMap"> as <a ... class="S" ...>Artist</a>
-    // ordered by proximity. Anchor s0 is the queried seed artist.
-    let search_slice = if let Some(idx) = body.find("id=\"gnodMap\"") {
-        &body[idx..]
-    } else if let Some(idx) = body.find("id='gnodMap'") {
-        &body[idx..]
-    } else {
-        body.as_str()
-    };
-
-    let seed_low = trimmed.to_lowercase();
-    let mut out: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut cursor = search_slice;
-
-    while let Some(a_start) = cursor.find("<a ") {
-        let after_a = &cursor[a_start..];
-        let Some(tag_end) = after_a.find('>') else {
-            break;
-        };
-        let open_tag = &after_a[..tag_end];
-        let rest = &after_a[tag_end + 1..];
-        let Some(close_a) = rest.find("</a>") else {
-            break;
-        };
-        let is_map_node = open_tag.contains("class=\"S\"")
-            || open_tag.contains("class='S'")
-            || open_tag.contains("class=S ")
-            || open_tag.contains("class=S>");
-        if is_map_node {
-            let raw_text = decode_basic_html_entities(&rest[..close_a]);
-            let name = clean_artist_name(&raw_text);
-            let low = name.to_lowercase();
-            if name.len() >= 2
-                && low != seed_low
-                && !low.contains("various artists")
-                && seen.insert(low)
-            {
-                out.push(name);
-                if out.len() >= 16 {
-                    break;
-                }
-            }
-        }
-        cursor = &rest[close_a + 4..];
-        if cursor.starts_with("</div>") && !out.is_empty() {
-            break;
-        }
-    }
-
-    out
+/// Queries Last.fm `artist.getSimilar` for listener-overlap peer artists (zero YouTube quota).
+fn fetch_lastfm_similar_artist_names(clean_artist: &str) -> Vec<String> {
+    crate::lastfm::fetch_similar_artists_with_scores("", clean_artist, 20)
+        .into_iter()
+        .map(|(name, _score)| name)
+        .collect()
 }
 
 /// Resolves real scene peers, band affiliations, and sub-genres from MusicBrainz,
-/// ListenBrainz collaborative listener graphs, Music-Map relational proximity maps,
-/// and Deezer's related-artists graph, then verifies playable tracks & community playlists
-/// on YouTube with ZERO YouTube Data API quota.
+/// Last.fm & ListenBrainz collaborative listener graphs, and Deezer related-artist graphs,
+/// then verifies playable tracks & community playlists on YouTube with ZERO YouTube Data API quota.
 pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
     let clean_seed = clean_artist_name(seed_artist);
     if clean_seed.is_empty() || clean_seed.eq_ignore_ascii_case("YouTube Music") {
@@ -4580,11 +4707,11 @@ pub fn fetch_artist_graph_zero_quota(seed_artist: &str) -> CachedArtistGraph {
             (mbid, genres, affiliated, lb_similar)
         });
         let dz_handle = s.spawn(|| fetch_deezer_related_artists(agent, &clean_seed));
-        let mm_handle = s.spawn(|| fetch_music_map_similar_artists(agent, &clean_seed));
+        let lfm_handle = s.spawn(|| fetch_lastfm_similar_artist_names(&clean_seed));
         (
             mb_handle.join().unwrap_or_default(),
             dz_handle.join().unwrap_or_default(),
-            mm_handle.join().unwrap_or_default(),
+            lfm_handle.join().unwrap_or_default(),
         )
     });
 

@@ -1,18 +1,45 @@
-## v0.4.95
-- Embedded Google OAuth credentials in release builds for out-of-the-box sign-in on fresh installs.
-
 # FREQ Release Notes
 
 All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.5.1] - 2026-12-29
+### Last.fm Scrobbling, Lyrics Waterfall, Verified Track Scoring & Custom Scrub Bar Colors
+- **Last.fm Scrobbling Integration:** Native desktop Last.fm authentication, live Now Playing updates, automatic 30-second scrobble submission, offline retry queue, and similar-artist graph integration.
+- **Lyrics Fix & Lazy Multi-Provider Waterfall:** Fixed LRCLIB lookups with structured track/artist queries and proper error reporting, plus a zero-overhead on-demand fallback chain (LRCLIB -> Lastwave -> LyricsPlus).
+- **Verified Track Scoring & Swap with Official Audio:** Blocked karaoke/cover/instrumental clones, prioritized `- Topic` and official artist channels weighted by YouTube play counts, and added one-click **Swap with Official Audio** to clean up saved playlists.
+- **Custom Scrub Bar Colors & Listen Again Sync:** Added theme-matched default scrub bar colors with a live custom color picker and reset option in Settings -> Themes, plus instant in-place Listen Again active card sync with hover-only play buttons.
+- **Smarter Suggested Mixes, No-Repeat Radio & Import Unmatched Summary:** Expanded Suggested Mixes to 10-15 tracks with a strict 2-version cap per base song, prevented duplicate track playback unless Repeat or a playlist is active, added an unmatched-tracks modal with verified artist profile links after imports, and added release notes with a direct **Update now?** prompt in Settings.
+
+## [v0.5.0] - 2026-12-29
+### Steady Home Timer, Strict Artist Top Tracks & Mouse 4/5 Navigation
+- **Steady Home Rotation & Auto Now Playing:** Stabilized Home carousel timers without layout jumps and automatically opened Now Playing when launching strict verified Artist Top Tracks.
+- **Back / Forward & Mouse 4/5 Navigation:** Added full browser-style Back/Forward view history wired to top-bar navigation buttons and hardware Mouse 4 / Mouse 5 thumb buttons.
+
+## [v0.4.99] - 2026-12-29
+### Lyrics Resync Loop Fix, Memory Stability & Smooth Home Carousels
+- **Fixed Infinite Lyrics Duration Resync Loop:** Prevented repeated background lyrics re-fetches when stream durations differed slightly from catalog metadata.
+- **Heap Stability & Carousel Polish:** Eliminated memory churn and flicker across Home recommendation carousels.
+
+## [v0.4.98] - 2026-12-29
+### OAuth Build Verification & Updater Hardening
+- **Verified Embedded Google OAuth Sign-In:** Hardened CI secret validation and clean release compilation for seamless out-of-the-box Google account sign-in.
+
+## [v0.4.95] - 2026-12-29
+### Out-of-the-Box Google Sign-In
+- **Embedded Release OAuth Credentials:** Baked Google OAuth desktop client credentials into official Windows release builds for immediate one-click YouTube Music sign-in.
 ## [v0.4.94] - 2026-12-28
 ### Offloaded Blocking Tauri Commands & Background Saves
 - Moved search_dropdown, get_local_weather, and get_track_comments to async fn.
 - Offloaded dismiss_release_notes disk save off SharedState lock.
 
-## [v0.4.93] \u2014 2026-12-28\n### Removed Video Tab & Added Built-In Performance Trace\n- **Removed Now Playing Video Tab:** FREQ is now strictly audio-first (Album Art + Lyrics), eliminating dual-audio layer sync and embedded video overhead.\n- **Built-In Startup & Click Perf Trace:** Added an always-on cold-boot ring buffer (`Ctrl+Shift+D` or **Copy Perf Trace** in Settings/Help) capturing `longtask` stalls, `invoke()` round-trips, snapshot render costs, and click-to-paint latency.\n\n## [v0.4.92] — 2026-12-28
+## [v0.4.93] — 2026-12-28
+### Removed Video Tab & Added Built-In Performance Trace
+- **Removed Now Playing Video Tab:** FREQ is now strictly audio-first (Album Art + Lyrics), eliminating dual-audio layer sync and embedded video overhead.
+- **Built-In Startup & Click Perf Trace:** Added an always-on cold-boot ring buffer (`Ctrl+Shift+D` or **Copy Perf Trace** in Settings/Help) capturing `longtask` stalls, `invoke()` round-trips, snapshot render costs, and click-to-paint latency.
+
+## [v0.4.92] — 2026-12-28
 ### Instant UI Response for Track Switching
 - **In-Place Now Playing & Discography DOM Updates:** Eliminated full-page `#main-view` tear-downs when clicking between album or queue tracks, preserving mounted album artwork and updating active row markers, action handlers, and metadata in-place.
 - **Zero-Churn Discography Drawer Switching:** Reused active Discography album queues via `select_track` instead of re-uploading full track arrays or clearing cached video IDs.

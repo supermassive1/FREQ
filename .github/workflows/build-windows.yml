@@ -40,6 +40,8 @@ jobs:
         env:
           FREQ_YT_CLIENT_ID: ${{ secrets.FREQ_YT_CLIENT_ID }}
           FREQ_YT_CLIENT_SECRET: ${{ secrets.FREQ_YT_CLIENT_SECRET }}
+          FREQ_LASTFM_API_KEY: ${{ secrets.FREQ_LASTFM_API_KEY }}
+          FREQ_LASTFM_API_SECRET: ${{ secrets.FREQ_LASTFM_API_SECRET }}
         run: |
           $ErrorActionPreference = "Stop"
           rustc --version

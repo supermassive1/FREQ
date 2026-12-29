@@ -419,6 +419,22 @@ pub struct SocialConnectionsState {
     pub discord_rich_presence: bool,
     #[serde(default)]
     pub discord_bot_queue: Vec<DiscordQueuedTrack>,
+    #[serde(default)]
+    pub lastfm_connected: bool,
+    #[serde(default)]
+    pub lastfm_username: String,
+    #[serde(default)]
+    pub lastfm_session_key: String,
+    #[serde(default)]
+    pub lastfm_pending_token: String,
+    #[serde(default = "default_true")]
+    pub lastfm_scrobbling_enabled: bool,
+    #[serde(default)]
+    pub lastfm_api_key: String,
+    #[serde(default)]
+    pub lastfm_api_secret: String,
+    #[serde(default)]
+    pub lastfm_pending_scrobbles: Vec<crate::lastfm::PendingLastfmScrobble>,
 }
 
 fn default_ig_style() -> String {
@@ -460,6 +476,14 @@ impl Default for SocialConnectionsState {
             discord_sync_playback: true,
             discord_rich_presence: true,
             discord_bot_queue: Vec::new(),
+            lastfm_connected: false,
+            lastfm_username: String::new(),
+            lastfm_session_key: String::new(),
+            lastfm_pending_token: String::new(),
+            lastfm_scrobbling_enabled: true,
+            lastfm_api_key: String::new(),
+            lastfm_api_secret: String::new(),
+            lastfm_pending_scrobbles: Vec::new(),
         }
     }
 }
@@ -558,6 +582,8 @@ pub struct FreqProfileStore {
     pub experience_onboarding_done: bool,
     #[serde(default)]
     pub learned_guide_terms: Vec<String>,
+    #[serde(default)]
+    pub custom_scrub_color: String,
 }
 
 impl Default for FreqProfileStore {
@@ -614,6 +640,7 @@ impl Default for FreqProfileStore {
             experience_level: ExperienceLevel::Average,
             experience_onboarding_done: false,
             learned_guide_terms: Vec::new(),
+            custom_scrub_color: String::new(),
         }
     }
 }
@@ -791,7 +818,7 @@ impl FreqProfileStore {
         let mut lines: Vec<String> = Vec::with_capacity(self.library_artists.len() + 6);
         lines.push("# FREQ Local Artist Reference List".to_string());
         lines.push("# Auto-maintained and strictly deduplicated from your playlists and liked tracks.".to_string());
-        lines.push("# Used to cross-reference Music-Map, ListenBrainz, Deezer, and MusicBrainz for Explore & Community Playlists.".to_string());
+        lines.push("# Used to cross-reference Last.fm, ListenBrainz, Deezer, and MusicBrainz for Explore & Community Playlists.".to_string());
         lines.push("# You can resync from this file anytime in Settings -> Artist Reference & Discovery Sync.".to_string());
         lines.push(String::new());
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();

@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.4.94) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.1) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.4.94) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.1) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -810,8 +810,8 @@
       term: "Local Artist Reference (artists.txt)",
       category: "Discovery",
       level: "Power",
-      desc: "A strictly deduplicated local text list of artists from your playlists used to cross-reference Music-Map for Explore suggestions and Community Playlists.",
-      behindSummary: "Behind Local Artist Reference, FREQ maintains a clean, deduplicated artists.txt file on your computer built from your playlists. That file powers Music-Map cross-referencing so Explore and Community Playlists stay faithful to your real library.",
+      desc: "A strictly deduplicated local text list of artists from your playlists used to cross-reference Last.fm and scene graphs for Explore suggestions and Community Playlists.",
+      behindSummary: "Behind Local Artist Reference, FREQ maintains a clean, deduplicated artists.txt file on your computer built from your playlists. That file powers Last.fm and scene graph cross-referencing so Explore and Community Playlists stay faithful to your real library.",
       tryLabel: "Artist Sync",
       tryAction: () => {
         activeTab = "settings";
@@ -1619,7 +1619,7 @@
           {
             id: "pwr-explore-map",
             title: "Steer discovery with local artists.txt",
-            body: "Resync your local Music-Map artist graph in Settings if suggestions ever drift.",
+            body: "Resync your local Last.fm & scene artist graph in Settings if suggestions ever drift.",
             actionLabel: "Artist Sync",
             action: () => {
               activeTab = "settings";
@@ -2852,6 +2852,80 @@
     document.documentElement.style.setProperty("--user-font", fontCssStack(clean));
   }
 
+  const THEME_DEFAULT_SCRUB_COLORS = {
+    Ambient: "#38bdf8",
+    Oled: "#10b981",
+    StudioDark: "#ff4e58",
+    Light: "#c2410c",
+    Spotify: "#1db954",
+    AppleMusic: "#fa243c",
+    FreqStudio: "#f59e0b",
+    WinterSnow: "#7dd3fc",
+    IslandLife: "#38bdf8",
+    Kazaa: "#f97316",
+    LimeWire: "#84cc16",
+    Napster: "#3b82f6",
+  };
+
+  const SCRUB_PRESET_SWATCHES = [
+    "#38bdf8",
+    "#10b981",
+    "#1db954",
+    "#f59e0b",
+    "#ff4e58",
+    "#a855f7",
+    "#ec4899",
+    "#84cc16",
+  ];
+
+  function getThemeDefaultScrubHex(themeId) {
+    return THEME_DEFAULT_SCRUB_COLORS[themeId] || "#38bdf8";
+  }
+
+  function applyCustomScrubColor(rawHex) {
+    const clean = String(rawHex || "").trim();
+    if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(clean)) {
+      document.documentElement.style.setProperty("--custom-scrub-color", clean);
+      document.body?.classList.add("has-custom-scrub");
+    } else {
+      document.documentElement.style.removeProperty("--custom-scrub-color");
+      document.body?.classList.remove("has-custom-scrub");
+    }
+  }
+
+  function makeTrackMatchSig(artist, title) {
+    const a = String(artist || "").toLowerCase().replace(/- topic/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+    const t = String(title || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    return t ? `${a}::${t}` : "";
+  }
+
+  function isTrackCurrentlyActive(candidate) {
+    const cur = currentTrack();
+    if (!cur || !candidate) return false;
+    const curVid = String(cur.video_id || "").trim();
+    const candVid = String(candidate.video_id || "").trim();
+    if (curVid && candVid && curVid === candVid) return true;
+    const curSig = makeTrackMatchSig(cur.artist, cur.title);
+    const candSig = makeTrackMatchSig(candidate.artist, candidate.title);
+    return Boolean(curSig && candSig && curSig === candSig);
+  }
+
+  function syncHomeActiveCardsInPlace() {
+    if (activeTab !== "home" || !state?.home) return;
+    const laList = state.home.listen_again || [];
+    document.querySelectorAll("[data-play-la]").forEach((el) => {
+      const idx = Number(el.dataset.playLa);
+      const item = laList[idx];
+      el.classList.toggle("active", Boolean(item && isTrackCurrentlyActive(item)));
+    });
+    const qpList = state.home.quick_picks || [];
+    document.querySelectorAll("[data-play-qp]").forEach((el) => {
+      const idx = Number(el.dataset.playQp);
+      const item = qpList[idx];
+      el.classList.toggle("active", Boolean(item && isTrackCurrentlyActive(item)));
+    });
+  }
+
   const $ = (id) => document.getElementById(id);
 
   function esc(str) {
@@ -4025,6 +4099,7 @@
     syncLauncherThemeClass();
     recordRetroThemeVisit(activeTheme, false);
     applyUniversalFont(state.ui_font || "");
+    applyCustomScrubColor(state.custom_scrub_color || "");
     const activeWeatherRegion = state.weather_region || "";
     syncLiveThemesLazy(activeTheme, activeWeatherRegion);
     $("app-version").textContent = `v${state.version}`;
@@ -4220,7 +4295,7 @@
     $("sb-suggested")?.addEventListener("click", () => {
       const t = currentTrack();
       const seed = t?.artist ? resolveTrackArtist(t.artist, t.title).artist : ((state.taste_seeds && state.taste_seeds[0]) || "Synthwave");
-      openGenreView(`Suggested (${seed})`, `${seed} mix official audio`, currentOriginTab || "library", "AUTO PLAYLIST", "suggested");
+      openGenreView(`Suggested (${seed})`, `${seed} official audio`, currentOriginTab || "library", "AUTO PLAYLIST", "suggested");
     });
     plWrap.querySelectorAll("[data-folder-toggle]").forEach((el) => {
       el.addEventListener("click", (e) => {
@@ -5370,7 +5445,7 @@
             const { artist: displayArtist } = resolveTrackArtist(t.artist, t.title);
             return renderCard(
               { thumb: t.thumbnail_url, title: t.title, sub: `Song • ${displayArtist}` },
-              { active: curVid && t.video_id === curVid, attrs: `data-play-la="${i}"` }
+              { active: isTrackCurrentlyActive(t), attrs: `data-play-la="${i}"` }
             );
           }).join(""),
           "Listen again"
@@ -5457,14 +5532,28 @@
 
     main.querySelectorAll("[data-play-la]").forEach((el) => {
       el.addEventListener("click", () => {
-        const track = h.listen_again[Number(el.dataset.playLa)];
-        if (track) invoke("play_or_inject_track", { track });
+        const idx = Number(el.dataset.playLa);
+        const track = h.listen_again[idx];
+        if (!track) return;
+        main.querySelectorAll("[data-play-la]").forEach((c) => c.classList.toggle("active", c === el));
+        main.querySelectorAll("[data-play-qp]").forEach((r) => {
+          const qpItem = h.quick_picks[Number(r.dataset.playQp)];
+          r.classList.toggle("active", Boolean(qpItem && makeTrackMatchSig(qpItem.artist, qpItem.title) === makeTrackMatchSig(track.artist, track.title)));
+        });
+        invoke("play_or_inject_track", { track });
       });
     });
     main.querySelectorAll("[data-play-qp]").forEach((el) => {
       el.addEventListener("click", () => {
-        const track = h.quick_picks[Number(el.dataset.playQp)];
-        if (track) invoke("play_or_inject_track", { track });
+        const idx = Number(el.dataset.playQp);
+        const track = h.quick_picks[idx];
+        if (!track) return;
+        main.querySelectorAll("[data-play-qp]").forEach((r) => r.classList.toggle("active", r === el));
+        main.querySelectorAll("[data-play-la]").forEach((c) => {
+          const laItem = h.listen_again[Number(c.dataset.playLa)];
+          c.classList.toggle("active", Boolean(laItem && makeTrackMatchSig(laItem.artist, laItem.title) === makeTrackMatchSig(track.artist, track.title)));
+        });
+        invoke("play_or_inject_track", { track });
       });
     });
     main.querySelectorAll("[data-like-qp]").forEach((btn) => {
@@ -8487,6 +8576,16 @@
                     </svg>
                     <span>Similar Mix</span>
                   </button>
+                  <button class="np-mini-btn np-chip-btn" id="np-swap-official" title="Replace cover, karaoke, or mismatched audio with verified official studio audio (also updates your active playlist)">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="16 3 21 3 21 8"></polyline>
+                      <line x1="4" y1="20" x2="21" y2="3"></line>
+                      <polyline points="21 16 21 21 16 21"></polyline>
+                      <line x1="15" y1="15" x2="21" y2="21"></line>
+                      <line x1="4" y1="4" x2="9" y2="9"></line>
+                    </svg>
+                    <span>Swap Official</span>
+                  </button>
                   <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <circle cx="12" cy="12" r="10"></circle>
@@ -8582,6 +8681,22 @@
       bindNpVideoOverlay();
     }
     $("np-open-fullscreen-lyrics")?.addEventListener("click", () => openLyricsStage());
+    $("np-swap-official")?.addEventListener("click", async () => {
+      const btn = $("np-swap-official");
+      if (!btn || btn.disabled) return;
+      const span = btn.querySelector("span");
+      const origText = span ? span.textContent : "Swap Official";
+      btn.disabled = true;
+      if (span) span.textContent = "Swapping...";
+      try {
+        await invoke("swap_with_official_audio", {});
+      } catch (err) {
+        showToast(String(err || "Could not find an alternate official audio stream."), true);
+      } finally {
+        btn.disabled = false;
+        if (span) span.textContent = origText;
+      }
+    });
     $("np-video-back-art")?.addEventListener("click", () => {
       releaseNpVideoAudioOwnership({ resumeNative: true });
       npMediaTab = "art";
@@ -9554,6 +9669,48 @@
                   </div>
                 ` : ""}
               </div>
+
+              <div class="settings-divider"></div>
+
+              <div id="settings-scrub-color-section">
+                <div class="settings-sublabel">
+                  <span>Scrub Bar Color</span>
+                  <span class="settings-subnote">${(state.custom_scrub_color || "").trim() ? `Custom (${esc(state.custom_scrub_color)})` : `${esc(activeThemeObj.label)} Default (${esc(getThemeDefaultScrubHex(activeTheme))})`}</span>
+                </div>
+                <div class="scrub-color-studio">
+                  <div class="scrub-color-left">
+                    <input
+                      type="color"
+                      id="settings-scrub-color-picker"
+                      class="scrub-color-input"
+                      aria-label="Custom scrub bar color"
+                      value="${esc((state.custom_scrub_color || "").trim() || getThemeDefaultScrubHex(activeTheme))}"
+                    />
+                    <div class="scrub-swatch-row" role="group" aria-label="Quick scrub bar color swatches">
+                      ${SCRUB_PRESET_SWATCHES.map((hex) => `
+                        <button
+                          type="button"
+                          class="scrub-preset-dot ${(state.custom_scrub_color || "").toLowerCase() === hex.toLowerCase() ? "is-active" : ""}"
+                          data-scrub-swatch="${hex}"
+                          style="background:${hex}"
+                          title="Set scrub bar to ${hex}"
+                          aria-label="Set scrub bar to ${hex}"
+                        ></button>
+                      `).join("")}
+                    </div>
+                    <span class="scrub-color-code" id="settings-scrub-color-label">
+                      ${(state.custom_scrub_color || "").trim() ? esc(state.custom_scrub_color) : "Theme Default"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    id="settings-scrub-color-reset"
+                    class="btn-secondary"
+                    style="height:30px;font-size:12px;white-space:nowrap"
+                    ${!(state.custom_scrub_color || "").trim() ? "disabled" : ""}
+                  >Reset to Theme Default</button>
+                </div>
+              </div>
             </div>
           `,
         },
@@ -9718,6 +9875,65 @@
               </div>
             </div>
           `,
+        },
+        {
+          id: "lastfm-scrobbling",
+          tab: "accounts",
+          tabLabel: "Accounts & Imports",
+          keywords: "last.fm lastfm scrobble scrobbling now playing listening history account connect",
+          html: (() => {
+            const soc = state.socials || {};
+            const lfmConnected = Boolean(soc.lastfm_connected);
+            const lfmUser = soc.lastfm_username || "";
+            const lfmEnabled = soc.lastfm_scrobbling_enabled !== false;
+            const lfmPendingAuth = Boolean(soc.lastfm_pending_auth);
+            const lfmHasCreds = Boolean(soc.lastfm_has_credentials);
+            const lfmQueued = Number(soc.lastfm_pending_scrobbles_count || 0);
+            return `
+              <div class="panel-box" id="settings-lastfm-panel">
+                <div class="settings-section-head">
+                  <h3>Last.fm Scrobbling</h3>
+                  <span class="lastfm-pill-badge ${lfmConnected ? "is-live" : ""}">
+                    ${lfmConnected ? `Connected · @${esc(lfmUser)}` : (lfmPendingAuth ? "Awaiting Browser Approval" : "Not Connected")}
+                  </span>
+                </div>
+                <p class="settings-desc">
+                  Automatically updates your live Now Playing status on Last.fm when a song starts and scrobbles tracks after 30 seconds of playback${lfmQueued > 0 ? ` (${lfmQueued} queued offline for retry)` : ""}.
+                </p>
+
+                ${lfmConnected ? `
+                  <div class="settings-toggle-row" style="margin-bottom:14px">
+                    <div class="settings-toggle-copy">
+                      <label class="settings-toggle-title" for="settings-lastfm-enable">Enable Live Scrobbling &amp; Now Playing</label>
+                      <span class="settings-toggle-sub">Scrobbling to <strong>@${esc(lfmUser)}</strong> with automatic offline retry queueing.</span>
+                    </div>
+                    <label class="settings-switch" aria-label="Enable Last.fm Scrobbling">
+                      <input type="checkbox" id="settings-lastfm-enable" ${lfmEnabled ? "checked" : ""} />
+                      <span class="settings-switch-track"></span>
+                    </label>
+                  </div>
+                  <div class="settings-actions">
+                    <button type="button" id="settings-lastfm-disconnect" class="btn-secondary">Disconnect Last.fm</button>
+                  </div>
+                ` : `
+                  ${!lfmHasCreds ? `
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-bottom:12px">
+                      <input id="settings-lastfm-key" class="text-input" placeholder="Last.fm API Key" autocomplete="off" />
+                      <input id="settings-lastfm-secret" type="password" class="text-input" placeholder="Last.fm Shared Secret" autocomplete="off" />
+                    </div>
+                  ` : ""}
+                  <div class="settings-actions">
+                    <button type="button" id="settings-lastfm-connect" class="btn-primary">
+                      ${lfmPendingAuth ? "Re-open Last.fm Auth Page" : "Connect Last.fm"}
+                    </button>
+                    ${lfmPendingAuth ? `
+                      <button type="button" id="settings-lastfm-complete" class="btn-primary">Complete Connection</button>
+                    ` : ""}
+                  </div>
+                `}
+              </div>
+            `;
+          })(),
         },
         ...(isSpotifyMode()
           ? [
@@ -9953,12 +10169,12 @@
           id: "artist-ref",
           tab: "discovery",
           tabLabel: "Discovery & Experience",
-          keywords: "artist reference discovery sync music-map collab cloud artists.txt community playlists suggestions",
+          keywords: "artist reference discovery sync last.fm lastfm scene collab cloud artists.txt community playlists suggestions",
           html: (!isBeginner || beginnerSettingsExpanded) ? `
             <div class="panel-box" id="settings-artist-ref-panel">
               <div class="settings-section-head">
                 <h3>Artist Reference &amp; Discovery Sync</h3>
-                <span class="settings-section-meta">Music-Map &amp; Collab Cloud</span>
+                <span class="settings-section-meta">Last.fm &amp; Collab Cloud</span>
               </div>
               <p class="settings-desc">Deduplicated local playlist artist list used to keep Explore suggestions and Community Playlists aligned.</p>
               <div class="artist-ref-stats">
@@ -9977,7 +10193,7 @@
               </div>
               <div class="artist-ref-meta-row">
                 <span class="artist-ref-path" title="${esc(refPath)}">${esc(refPath)}</span>
-                <span class="artist-ref-sync-note">${esc(isSyncingRef ? (ref.sync_progress || "Resyncing via Music-Map...") : lastSyncTxt)}</span>
+                <span class="artist-ref-sync-note">${esc(isSyncingRef ? (ref.sync_progress || "Resyncing via Last.fm & scene cloud...") : lastSyncTxt)}</span>
               </div>
               <div class="settings-actions">
                 <button id="settings-resync-artist-ref" class="btn-primary" ${isSyncingRef ? "disabled" : ""}>
@@ -9993,7 +10209,7 @@
                 <span class="settings-section-meta">Hidden in Beginner mode</span>
               </div>
               <div class="exp-beginner-disclosure" style="margin-top:0">
-                <span>Local artists.txt &amp; Music-Map sync tools are tucked away in Beginner mode.</span>
+                <span>Local artists.txt &amp; Last.fm discovery sync tools are tucked away in Beginner mode.</span>
                 <button type="button" class="btn-secondary" data-reveal-beginner-tools="1" style="height:30px;font-size:12px;white-space:nowrap">Show Discovery Sync</button>
               </div>
             </div>
@@ -10017,12 +10233,30 @@
                     ? esc(`Last update error: ${state.update_error}`)
                     : esc(state.update_info?.status_note || "Checks GitHub releases automatically for new FREQ builds.")}
               </p>
+              ${state.update_info?.available ? `
+                <div class="settings-update-prompt-box">
+                  <div class="settings-update-prompt-head">
+                    <span class="settings-update-prompt-title">FREQ v${esc(state.update_info.latest_version)} is available — Update now?</span>
+                    <span class="rn-badge">v${esc(state.version)} → v${esc(state.update_info.latest_version)}</span>
+                  </div>
+                  ${(state.update_info.release_notes || "").trim() ? `
+                    <div class="settings-update-notes-scroll">
+                      ${renderMarkdownBlockHtml(state.update_info.release_notes)}
+                    </div>
+                  ` : ""}
+                  <div class="settings-actions" style="margin-top:6px">
+                    <button type="button" id="settings-prompt-update-now" class="btn-primary" ${state.update_in_progress ? "disabled" : ""}>
+                      ${state.update_in_progress ? `Downloading (${state.update_progress_pct || 0}%)...` : `Update now to v${esc(state.update_info.latest_version)} &amp; Relaunch`}
+                    </button>
+                  </div>
+                </div>
+              ` : ""}
               <div class="settings-actions">
                 <button id="settings-check-updates" class="btn-secondary" ${state.update_checking || state.update_in_progress ? "disabled" : ""}>
                   ${state.update_checking ? "Checking..." : "Check for Updates"}
                 </button>
                 <button id="settings-view-changelog" class="btn-secondary">View What's New</button>
-                ${state.update_info?.available ? `<button id="settings-install-update" class="btn-primary" ${state.update_in_progress ? "disabled" : ""}>${state.update_in_progress ? `Downloading (${state.update_progress_pct || 0}%)...` : `Update to v${esc(state.update_info.latest_version)} &amp; Relaunch`}</button>` : ""}
+                ${state.update_info?.available && !state.update_info?.release_notes ? `<button id="settings-install-update" class="btn-primary" ${state.update_in_progress ? "disabled" : ""}>${state.update_in_progress ? `Downloading (${state.update_progress_pct || 0}%)...` : `Update to v${esc(state.update_info.latest_version)} &amp; Relaunch`}</button>` : ""}
               </div>
             </div>
           `,
@@ -10141,6 +10375,44 @@
 
       $("btn-live-return-standard")?.addEventListener("click", () => {
         applyThemeImmediate("Ambient");
+      });
+
+      const commitScrubColor = (hexVal, showMsg = false) => {
+        const clean = String(hexVal || "").trim();
+        if (state) state.custom_scrub_color = clean;
+        applyCustomScrubColor(clean);
+        const lbl = $("settings-scrub-color-label");
+        if (lbl) lbl.textContent = clean || "Theme Default";
+        const rst = $("settings-scrub-color-reset");
+        if (rst) rst.disabled = !clean;
+        const pick = $("settings-scrub-color-picker");
+        if (pick && !clean) pick.value = getThemeDefaultScrubHex(state?.theme_mode || activeTheme);
+        if (pick && clean) pick.value = clean;
+        host.querySelectorAll("[data-scrub-swatch]").forEach((dot) => {
+          dot.classList.toggle("is-active", Boolean(clean && dot.dataset.scrubSwatch?.toLowerCase() === clean.toLowerCase()));
+        });
+        invoke("update_settings", { patch: { custom_scrub_color: clean || "default" } });
+        if (showMsg) {
+          showToast(clean ? `Scrub bar color set to ${clean}.` : `Scrub bar reset to ${activeThemeObj.label} default.`, false);
+        }
+      };
+
+      $("settings-scrub-color-picker")?.addEventListener("input", (e) => {
+        const val = String(e.target.value || "").trim();
+        applyCustomScrubColor(val);
+        const lbl = $("settings-scrub-color-label");
+        if (lbl) lbl.textContent = val;
+      });
+      $("settings-scrub-color-picker")?.addEventListener("change", (e) => {
+        commitScrubColor(e.target.value, true);
+      });
+      host.querySelectorAll("[data-scrub-swatch]").forEach((dot) => {
+        dot.addEventListener("click", () => {
+          commitScrubColor(dot.dataset.scrubSwatch || "", true);
+        });
+      });
+      $("settings-scrub-color-reset")?.addEventListener("click", () => {
+        commitScrubColor("", true);
       });
 
       $("settings-apply-theme-launcher")?.addEventListener("change", (e) => {
@@ -10358,12 +10630,49 @@
         renderSettings();
       });
 
+      $("settings-lastfm-connect")?.addEventListener("click", async () => {
+        const btn = $("settings-lastfm-connect");
+        if (btn) btn.disabled = true;
+        try {
+          const apiKey = $("settings-lastfm-key")?.value?.trim() || null;
+          const apiSecret = $("settings-lastfm-secret")?.value?.trim() || null;
+          await invoke("start_lastfm_auth", { apiKey, apiSecret });
+        } catch (err) {
+          showToast(String(err || "Could not start Last.fm authentication."), true);
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      });
+      $("settings-lastfm-complete")?.addEventListener("click", async () => {
+        const btn = $("settings-lastfm-complete");
+        if (btn) btn.disabled = true;
+        try {
+          await invoke("complete_lastfm_auth");
+        } catch (err) {
+          showToast(String(err || "Could not complete Last.fm session. Make sure you clicked Allow in your browser."), true);
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      });
+      $("settings-lastfm-disconnect")?.addEventListener("click", () => {
+        invoke("disconnect_lastfm").catch((err) => showToast(String(err), true));
+      });
+      $("settings-lastfm-enable")?.addEventListener("change", (e) => {
+        const en = !!e.target.checked;
+        invoke("update_lastfm_settings", { scrobblingEnabled: en, apiKey: null, apiSecret: null })
+          .then(() => showToast(en ? "Last.fm scrobbling enabled." : "Last.fm scrobbling paused.", false))
+          .catch((err) => showToast(String(err), true));
+      });
+
       $("settings-view-changelog")?.addEventListener("click", () => openReleaseNotesModal(false));
       $("settings-check-updates")?.addEventListener("click", () => {
         updateDismissed = false;
         invoke("check_for_updates", { manual: true });
       });
       $("settings-install-update")?.addEventListener("click", () => {
+        invoke("install_update");
+      });
+      $("settings-prompt-update-now")?.addEventListener("click", () => {
         invoke("install_update");
       });
       $("settings-clear-search-empty")?.addEventListener("click", () => {
@@ -10801,19 +11110,59 @@
     return s;
   }
 
+  function renderMarkdownBlockHtml(rawMd) {
+    const lines = String(rawMd || "").split(/\r?\n/);
+    let html = "";
+    let inList = false;
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line || line === "---") continue;
+      if (line.startsWith("## ")) {
+        if (inList) { html += "</ul>"; inList = false; }
+        html += `<div style="font-weight:700;font-size:13px;margin:4px 0 6px;color:var(--text)">${esc(line.slice(3))}</div>`;
+      } else if (line.startsWith("### ")) {
+        if (inList) { html += "</ul>"; inList = false; }
+        html += `<div style="font-weight:600;font-size:12.5px;margin:6px 0 4px;color:var(--accent)">${esc(line.slice(4))}</div>`;
+      } else if (line.startsWith("- ") || line.startsWith("* ")) {
+        if (!inList) { html += "<ul>"; inList = true; }
+        html += `<li>${formatMarkdownInline(line.slice(2))}</li>`;
+      } else {
+        if (inList) { html += "</ul>"; inList = false; }
+        html += `<p style="margin:4px 0;color:var(--text-muted)">${formatMarkdownInline(line)}</p>`;
+      }
+    }
+    if (inList) html += "</ul>";
+    return html;
+  }
+
   function openReleaseNotesModal(markSeenOnClose = true) {
-    const rn = state?.release_notes;
-    if (!rn || !rn.sections || !rn.sections.length) return;
+    const rn = state?.release_notes || {};
+    const curVer = rn.current_version || state?.version || "0.5.1";
+    const sections = (Array.isArray(rn.sections) && rn.sections.length)
+      ? rn.sections
+      : [
+          {
+            version: curVer,
+            header: `[v${curVer}] — Latest Release`,
+            lines: [
+              "### Last.fm Scrobbling, Lyrics Waterfall, Verified Track Scoring & Custom Scrub Bar Colors",
+              "- **Last.fm Scrobbling:** Connect your Last.fm account in Settings -> Accounts & Imports for live Now Playing and 30-second scrobble sync.",
+              "- **Lyrics Fix & Lazy Waterfall:** Fixed LRCLIB lookups and added automatic fallback across Lastwave and LyricsPlus.",
+              "- **Verified Track Scoring & Swap Official:** Play-count weighted official audio matching plus one-click Swap Official in Now Playing.",
+              "- **Custom Scrub Bar Colors & Listen Again Sync:** Per-theme scrub bar colors with a custom picker in Settings -> Appearance, plus hover-only Listen Again play overlays.",
+            ],
+          },
+        ];
     releaseNotesShown = true;
 
-    const upgradeLabel = rn.previous_version && rn.previous_version !== rn.current_version
-      ? `Updated from v${rn.previous_version} → v${rn.current_version}`
-      : `FREQ v${rn.current_version}`;
+    const upgradeLabel = rn.previous_version && rn.previous_version !== curVer
+      ? `Updated from v${rn.previous_version} → v${curVer}`
+      : `FREQ v${curVer}`;
 
-    const sectionsHtml = rn.sections.map((sec) => {
+    const sectionsHtml = sections.map((sec) => {
       let bodyHtml = "";
       let inList = false;
-      for (const rawLine of sec.lines) {
+      for (const rawLine of (sec.lines || [])) {
         if (rawLine.startsWith("### ")) {
           if (inList) { bodyHtml += "</ul>"; inList = false; }
           bodyHtml += `<div class="rn-subhead">${esc(rawLine.slice(4))}</div>`;
@@ -10834,7 +11183,10 @@
       `;
     }).join("");
 
+    closeActiveModal();
     const card = $("modal-card");
+    const backdrop = $("modal-backdrop");
+    if (!card || !backdrop) return;
     card.style.maxWidth = "640px";
     card.innerHTML = `
       <div class="modal-header">
@@ -10852,8 +11204,6 @@
         <button class="btn-primary" id="rn-got-it">Got It</button>
       </div>
     `;
-    closeActiveModal();
-    const backdrop = $("modal-backdrop");
     backdrop.classList.remove("hidden");
 
     const onBackdropClick = (e) => {
@@ -10876,6 +11226,93 @@
     document.addEventListener("keydown", onKeyDown);
     $("rn-close-x").onclick = closeActiveModal;
     $("rn-got-it").onclick = closeActiveModal;
+  }
+
+  function openUnmatchedImportModal(playlistTitle, unmatchedTracks, matchedCount = 0) {
+    const items = Array.isArray(unmatchedTracks) ? unmatchedTracks : [];
+    if (!items.length) return;
+
+    closeActiveModal();
+    const card = $("modal-card");
+    const backdrop = $("modal-backdrop");
+    if (!card || !backdrop) return;
+    card.style.maxWidth = "620px";
+
+    const rowsHtml = items.map((item, idx) => {
+      const title = item.title || "Untitled Track";
+      const rawArtist = item.artist || "Unknown Artist";
+      const verArtist = (item.verified_artist || rawArtist || "").trim();
+      const canOpenArtist = Boolean(verArtist && verArtist.toLowerCase() !== "unknown artist");
+      return `
+        <div class="unmatched-import-row">
+          <div class="unmatched-import-meta">
+            <div class="unmatched-import-title" title="${esc(title)}">${idx + 1}. ${esc(title)}</div>
+            <div class="unmatched-import-sub" title="${esc(rawArtist)}">${esc(rawArtist)}</div>
+          </div>
+          ${canOpenArtist ? `
+            <button
+              type="button"
+              class="unmatched-artist-link"
+              data-unmatched-artist="${esc(verArtist)}"
+              data-unmatched-title="${esc(title)}"
+              title="Open ${esc(verArtist)}'s verified artist profile &amp; discography"
+            >View ${esc(verArtist)} →</button>
+          ` : ""}
+        </div>
+      `;
+    }).join("");
+
+    card.innerHTML = `
+      <div class="modal-header">
+        <div>
+          <h2 style="margin:0">Unmatched Songs from Import</h2>
+          <div class="rn-header-meta">
+            <span class="rn-badge">${esc(playlistTitle || "Imported Playlist")}</span>
+            <span style="font-size:12px;color:var(--text-muted)">
+              ${matchedCount > 0 ? `${matchedCount} matched · ` : ""}${items.length} ${items.length === 1 ? "song" : "songs"} could not be verified automatically
+            </span>
+          </div>
+        </div>
+        <button class="icon-btn" id="unm-close-x" aria-label="Close">✕</button>
+      </div>
+      <p style="font-size:12.5px;color:var(--text-muted);margin:6px 0 10px;line-height:1.5">
+        FREQ skipped unverified uploads so cover or karaoke clones weren't added to your playlist. Click any artist below to jump straight to their verified discography profile:
+      </p>
+      <div class="unmatched-import-list">${rowsHtml}</div>
+      <div class="modal-actions" style="justify-content:flex-end">
+        <button type="button" class="btn-primary" id="unm-done-btn">Done</button>
+      </div>
+    `;
+    backdrop.classList.remove("hidden");
+
+    const onBackdropClick = (e) => {
+      if (e.target === backdrop) closeActiveModal();
+    };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") closeActiveModal();
+    };
+    activeModalCleanup = () => {
+      backdrop.removeEventListener("click", onBackdropClick);
+      document.removeEventListener("keydown", onKeyDown);
+      card.style.maxWidth = "";
+      backdrop.classList.add("hidden");
+    };
+    backdrop.addEventListener("click", onBackdropClick);
+    document.addEventListener("keydown", onKeyDown);
+    $("unm-close-x").onclick = closeActiveModal;
+    $("unm-done-btn").onclick = closeActiveModal;
+
+    card.querySelectorAll("[data-unmatched-artist]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const artistName = btn.dataset.unmatchedArtist || "";
+        const trackTitle = btn.dataset.unmatchedTitle || "";
+        closeActiveModal();
+        if (typeof closeLauncher === "function") closeLauncher();
+        if (artistName) {
+          openArtistInfo(artistName, { tab: activeTab || "library", reopenStage: false }, trackTitle);
+        }
+      });
+    });
   }
 
   function openPlaylistImportModal(initialSource = "Csv") {
@@ -15173,6 +15610,7 @@
             (prev.taste_seeds?.length || 0) === (next.taste_seeds?.length || 0)
           ) {
             skipMain = true;
+            syncHomeActiveCardsInPlace();
           }
         }
 
@@ -15280,6 +15718,26 @@
               cont.textContent = "Continue to FREQ →";
             }
             renderAll();
+          }
+          if (Array.isArray(p.unmatched_tracks) && p.unmatched_tracks.length > 0) {
+            const launcherOpen = !$("launcher-screen")?.classList.contains("hidden");
+            if (launcherOpen && sub) {
+              let viewBtn = $("imp-view-unmatched-btn");
+              if (!viewBtn) {
+                viewBtn = document.createElement("button");
+                viewBtn.type = "button";
+                viewBtn.id = "imp-view-unmatched-btn";
+                viewBtn.className = "btn-secondary";
+                viewBtn.style.cssText = "margin-top:8px;height:30px;font-size:12px";
+                sub.insertAdjacentElement("afterend", viewBtn);
+              }
+              viewBtn.textContent = `View Unmatched Songs (${p.unmatched_tracks.length})`;
+              viewBtn.onclick = () => openUnmatchedImportModal(p.playlist_title, p.unmatched_tracks, p.matched || 0);
+            } else {
+              setTimeout(() => {
+                openUnmatchedImportModal(p.playlist_title, p.unmatched_tracks, p.matched || 0);
+              }, 240);
+            }
           }
         }
       });
