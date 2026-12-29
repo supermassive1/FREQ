@@ -5734,7 +5734,7 @@ fn install_update(app: AppHandle, state: State<'_, SharedState>) -> Result<(), S
 }
 
 #[tauri::command]
-fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result<SearchDropdownResult, String> {
+async fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result<SearchDropdownResult, String> {
     let q = query.trim().to_string();
     if q.len() < 2 {
         return Ok(SearchDropdownResult {
@@ -5749,8 +5749,6 @@ fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result<Searc
     let now = now_unix_secs();
     let mut auth = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
-        guard.store.record_search(&q, now);
-        let _ = guard.store.save();
         if let Some((ts, cached)) = guard.search_cache.get(&cache_key) {
             if now.saturating_sub(*ts) < 24 * 3600 {
                 return Ok(cached.clone());
@@ -5769,7 +5767,7 @@ fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result<Searc
 }
 
 #[tauri::command]
-fn get_local_weather(state: State<'_, SharedState>) -> Result<LocalWeather, String> {
+async fn get_local_weather(state: State<'_, SharedState>) -> Result<LocalWeather, String> {
     let now = now_unix_secs();
     let region = {
         let guard = state.lock().map_err(|e| e.to_string())?;
@@ -5784,7 +5782,8 @@ fn get_local_weather(state: State<'_, SharedState>) -> Result<LocalWeather, Stri
         }
         r
     };
-    let wx = fetch_local_weather(&region)?;
+    let reg_bg = region.clone();
+    let wx = tauri::async_runtime::spawn_blocking(move || fetch_local_weather(&reg_bg)).await.map_err(|e| e.to_string())??;
     if let Ok(mut guard) = state.lock() {
         guard.weather_cache = Some((region, now, wx.clone()));
     }
@@ -5792,13 +5791,15 @@ fn get_local_weather(state: State<'_, SharedState>) -> Result<LocalWeather, Stri
 }
 
 #[tauri::command]
-fn get_track_comments(state: State<'_, SharedState>, video_id: String) -> Result<TrackCommentsResponse, String> {
+async fn get_track_comments(state: State<'_, SharedState>, video_id: String) -> Result<TrackCommentsResponse, String> {
     let (artist, title) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
         let t = guard.current_track();
         (t.artist, t.title)
     };
-    Ok(fetch_video_comments_with_fallback("", &video_id, &artist, &title))
+    let vid_bg = video_id.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || fetch_video_comments_with_fallback("", &vid_bg, &artist, &title)).await.map_err(|e| e.to_string())?;
+    Ok(res)
 }
 
 #[tauri::command]
@@ -5806,9 +5807,10 @@ fn dismiss_release_notes(app: AppHandle, state: State<'_, SharedState>) -> Resul
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         guard.store.last_seen_version = env!("CARGO_PKG_VERSION").to_string();
-        let _ = guard.store.save();
     }
     emit_snapshot(&app, &state);
+    let shared = state.inner().clone();
+    std::thread::spawn(move || { if let Ok(g) = shared.lock() { let _ = g.store.save(); } });
     Ok(())
 }
 

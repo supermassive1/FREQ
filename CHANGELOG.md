@@ -4,7 +4,12 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
-## [v0.4.92] — 2026-12-28
+## [v0.4.94] - 2026-12-28
+### Offloaded Blocking Tauri Commands & Background Saves
+- Moved search_dropdown, get_local_weather, and get_track_comments to async fn.
+- Offloaded dismiss_release_notes disk save off SharedState lock.
+
+## [v0.4.93] \u2014 2026-12-28\n### Removed Video Tab & Added Built-In Performance Trace\n- **Removed Now Playing Video Tab:** FREQ is now strictly audio-first (Album Art + Lyrics), eliminating dual-audio layer sync and embedded video overhead.\n- **Built-In Startup & Click Perf Trace:** Added an always-on cold-boot ring buffer (`Ctrl+Shift+D` or **Copy Perf Trace** in Settings/Help) capturing `longtask` stalls, `invoke()` round-trips, snapshot render costs, and click-to-paint latency.\n\n## [v0.4.92] — 2026-12-28
 ### Instant UI Response for Track Switching
 - **In-Place Now Playing & Discography DOM Updates:** Eliminated full-page `#main-view` tear-downs when clicking between album or queue tracks, preserving mounted album artwork and updating active row markers, action handlers, and metadata in-place.
 - **Zero-Churn Discography Drawer Switching:** Reused active Discography album queues via `select_track` instead of re-uploading full track arrays or clearing cached video IDs.

@@ -1,7 +1,94 @@
 (function () {
   "use strict";
 
-  const invoke = window.__TAURI__?.core?.invoke;
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.4.94) ---
+  const __freqPerf = (window.__freqPerf = {
+    t0: performance.now(),
+    events: [],
+    maxEvents: 220,
+    record(kind, label, ms = 0, extra = "") {
+      const ev = { t: Math.round(performance.now() - this.t0), kind, label, ms: Math.round(ms * 10) / 10, extra: String(extra || "") };
+      this.events.push(ev);
+      if (this.events.length > this.maxEvents) this.events.shift();
+    },
+    report() {
+      const longTasks = this.events.filter((e) => e.kind === "longtask");
+      const snaps = this.events.filter((e) => e.kind === "snapshot");
+      const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
+      const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
+      const lines = [
+        `FREQ Perf Trace (v0.4.94) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
+      ];
+      if (invs.length) {
+        lines.push("--- Slowest invoke() calls ---");
+        for (const e of invs) lines.push(`  +${e.t}ms ${e.label}: ${e.ms}ms ${e.extra}`);
+      }
+      if (clicks.length) {
+        lines.push("--- Slowest click-to-paint ---");
+        for (const e of clicks) lines.push(`  +${e.t}ms ${e.label}: ${e.ms}ms ${e.extra}`);
+      }
+      if (longTasks.length) {
+        lines.push("--- Long Tasks (>35ms) ---");
+        for (const e of longTasks.slice(-10)) lines.push(`  +${e.t}ms ${e.label}: ${e.ms}ms ${e.extra}`);
+      }
+      lines.push("--- Recent Timeline (last 40) ---");
+      for (const e of this.events.slice(-40)) {
+        lines.push(`  +${String(e.t).padStart(6)}ms [${e.kind}] ${e.label}${e.ms ? ` (${e.ms}ms)` : ""}${e.extra ? ` | ${e.extra}` : ""}`);
+      }
+      return lines.join("\n");
+    }
+  });
+  try {
+    if (typeof PerformanceObserver !== "undefined") {
+      const po = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (entry.duration >= 35) {
+            __freqPerf.record("longtask", entry.name || "self", entry.duration, `tab=${typeof activeTab === "string" ? activeTab : "?"}`);
+          }
+        }
+      });
+      po.observe({ type: "longtask", buffered: true });
+    }
+  } catch (_e) {}
+  document.addEventListener("click", (ev) => {
+    const t0 = performance.now();
+    const el = ev.target && ev.target.closest ? ev.target.closest("button, [data-idx], [data-disco-track-idx], [data-tab]") : null;
+    const lbl = el ? (el.id || el.dataset.tab || el.className.split(" ")[0] || el.tagName) : "page";
+    requestAnimationFrame(() => {
+      const dt = performance.now() - t0;
+      if (dt >= 16) __freqPerf.record("click-paint", lbl, dt, `tab=${typeof activeTab === "string" ? activeTab : "?"}`);
+    });
+  }, true);
+  window.addEventListener("keydown", (ev) => {
+    if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "d") {
+      ev.preventDefault();
+      const txt = __freqPerf.report();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showToast("Perf trace copied to clipboard! (Ctrl+V)", false)).catch(() => {});
+      }
+    }
+  });
+  async function copyPerfTraceToClipboard() {
+    const txt = __freqPerf.report();
+    try {
+      await navigator.clipboard.writeText(txt);
+      showToast("Perf trace copied to clipboard! Paste it here to inspect.", false);
+    } catch (_e) {
+      showToast("Could not access clipboard — check Settings.", true);
+    }
+  }
+  const __rawInvoke = window.__TAURI__?.core?.invoke;
+  const invoke = __rawInvoke ? async (cmd, args) => {
+    const t0 = performance.now();
+    try { return await __rawInvoke(cmd, args); }
+    finally {
+      const dt = performance.now() - t0;
+      if (dt >= 8 || cmd === "get_state" || cmd === "bootstrap_profile" || cmd === "select_track" || cmd === "play_collection_tracks") {
+        __freqPerf.record("invoke", cmd, dt);
+      }
+    }
+  } : undefined;
   const listen = window.__TAURI__?.event?.listen;
 
   const MOODS = [
@@ -56,7 +143,7 @@
   let selectedFolderId = null;
   let cachedDiagnostics = null;
   const DEV_SUPPORT_EMAIL = "IanPeterson.Edu@gmail.com";
-  let npMediaTab = "art"; // "art" | "video" | "lyrics"
+  let npMediaTab = "art"; // "art" | "lyrics" (Video tab removed for lean portable build)
   let npVideoMuted = false; // Video tab defaults to Video Audio (single layer)
   // Ephemeral on-demand discography memory for the currently open Artist page only (released immediately on exit)
   let artistDiscographyState = null;
@@ -3567,7 +3654,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.92";
+    const curVer = state.version || "0.4.94";
     const appVerEl = document.getElementById("app-version");
     if (appVerEl) appVerEl.textContent = "v" + curVer;
     const launcherVerEl = document.getElementById("launcher-version");
@@ -7584,16 +7671,7 @@
     if (activeTab === "nowplaying") renderNowPlaying();
   }
 
-  function isNpVideoAudioActive() {
-    return (
-      activeTab === "nowplaying" &&
-      !stageOpen &&
-      npMediaTab === "video" &&
-      !npVideoMuted &&
-      !discordStream.enabled &&
-      Boolean($("np-yt-iframe"))
-    );
-  }
+  function isNpVideoAudioActive() { return false; }
 
   function sendNpVideoCommand(func, args = []) {
     const iframe = $("np-yt-iframe");
@@ -7626,79 +7704,11 @@
     }
   }
 
-  function acquireNpVideoAudioOwnership(shouldPlay, startSec = null) {
-    npVideoAudioOwned = true;
-    npVideoMuted = false;
-    npVideoIframePlaying = Boolean(shouldPlay);
-    npVideoLastPlaying = false;
-    npVideoIgnoreSyncUntil = performance.now() + 1600;
-    if (state) state.is_playing = false;
-    const seekVal = Number.isFinite(startSec) ? Math.max(0, Number(startSec)) : null;
-    invoke?.("set_video_audio_mode", {
-      active: true,
-      resumeNative: false,
-      seekSec: seekVal,
-    }).catch?.(() => {});
-  }
+  function acquireNpVideoAudioOwnership() { npVideoAudioOwned = false; }
 
-  function releaseNpVideoAudioOwnership({ resumeNative = true, forcePause = false } = {}) {
-    // Always silence/pause any mounted iframe immediately so dual audio is impossible
-    if ($("np-yt-iframe")) {
-      sendNpVideoCommand("mute");
-      sendNpVideoCommand("pauseVideo");
-    }
-    if (!npVideoAudioOwned) return;
-    const wasPlaying = !forcePause && Boolean(npVideoIframePlaying) && !discordStream.enabled;
-    const resumeSec = Number.isFinite(npVideoIframePos)
-      ? Math.max(0, Number(npVideoIframePos))
-      : Math.max(0, Number(state?.position_sec) || 0);
-    npVideoAudioOwned = false;
-    npVideoIgnoreSyncUntil = performance.now() + 1800;
-    const shouldResume = Boolean(resumeNative && wasPlaying);
-    if (state) {
-      state.is_playing = shouldResume;
-      state.position_sec = resumeSec;
-    }
-    invoke?.("set_video_audio_mode", {
-      active: false,
-      resumeNative: shouldResume,
-      seekSec: resumeSec,
-    }).catch?.(() => {});
-  }
+  function releaseNpVideoAudioOwnership() { npVideoAudioOwned = false; }
 
-  function enforceSingleAudioLayer() {
-    const t = currentTrack();
-    const hasVid = Boolean(t && isValidYouTubeVideoId(t.video_id || ""));
-    const viewingVideo = activeTab === "nowplaying" && !stageOpen && npMediaTab === "video" && hasVid && !isSpotifyMode();
-
-    if (!viewingVideo) {
-      if (npVideoAudioOwned) {
-        releaseNpVideoAudioOwnership({ resumeNative: true });
-      }
-      return;
-    }
-
-    if (discordStream.enabled || npVideoMuted) {
-      if (npVideoAudioOwned) {
-        releaseNpVideoAudioOwnership({ resumeNative: !discordStream.enabled });
-      }
-      sendNpVideoCommand("mute");
-      return;
-    }
-
-    // Video Audio owns playback — ensure native FREQ engine can NEVER play simultaneously
-    const now = performance.now();
-    if ((!npVideoAudioOwned || state?.is_playing) && now - npVideoLastNativePauseMs > 350) {
-      npVideoLastNativePauseMs = now;
-      npVideoAudioOwned = true;
-      if (state) state.is_playing = false;
-      invoke?.("set_video_audio_mode", {
-        active: true,
-        resumeNative: false,
-        seekSec: null,
-      }).catch?.(() => {});
-    }
-  }
+  function enforceSingleAudioLayer() {}
 
   function sendNpVideoListeningHandshake() {
     const iframe = $("np-yt-iframe");
@@ -8318,7 +8328,7 @@
         }
         updateNpInlineLyrics(false);
       }
-      if (npMediaTab === "video") {
+      if (false) {
         syncNpVideoPlaybackState();
       }
       return;
@@ -8330,7 +8340,7 @@
     }
 
     const startSec = Math.max(0, Math.floor(Number(state.position_sec) || 0));
-    const useVideoAudio = npMediaTab === "video" && hasEmbeddableVideo && !npVideoMuted && !discordStream.enabled && !stageOpen;
+    const useVideoAudio = false;
     const shouldVideoAutoplay = useVideoAudio
       ? (npVideoAudioOwned ? Boolean(npVideoIframePlaying) : Boolean(state.is_playing))
       : Boolean(state.is_playing);
@@ -8369,10 +8379,6 @@
                 <button type="button" role="tab" aria-selected="${npMediaTab === "art"}" class="np-mode-tab ${npMediaTab === "art" ? "active" : ""}" data-np-tab="art">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                   <span>Album Art</span>
-                </button>
-                <button type="button" role="tab" aria-selected="${npMediaTab === "video"}" class="np-mode-tab ${npMediaTab === "video" ? "active" : ""}" data-np-tab="video">
-                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
-                  <span>Video</span>
                 </button>
                 <button type="button" role="tab" aria-selected="${npMediaTab === "lyrics"}" class="np-mode-tab ${npMediaTab === "lyrics" ? "active" : ""}" data-np-tab="lyrics">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
@@ -8565,7 +8571,7 @@
           // Entering Video -> always default to Video Audio (single layer)
           npVideoMuted = false;
         }
-        npMediaTab = nextTab;
+        npMediaTab = (nextTab === "lyrics") ? "lyrics" : "art";
         npInlineLastLyricIdx = -1;
         renderNowPlaying();
         renderTransport();
@@ -8574,7 +8580,7 @@
     if (npMediaTab === "art") {
       bindNpArtFraming();
     }
-    if (npMediaTab === "video" && hasEmbeddableVideo) {
+    if (false) {
       bindNpVideoBridge(shouldVideoAutoplay);
       bindNpVideoOverlay();
     }
@@ -10044,6 +10050,7 @@
               </div>
               <div class="settings-actions">
                 <button id="settings-open-logs" class="btn-secondary">Open Logs Folder</button>
+                <button id="settings-copy-trace" class="btn-secondary">Copy Perf Trace</button>
               </div>
             </div>
           ` : `
@@ -10278,6 +10285,7 @@
       $("settings-log-toggle")?.addEventListener("change", (e) => {
         invoke("update_settings", { patch: { debug_logging: !!e.target.checked } });
       });
+      $("settings-copy-trace")?.addEventListener("click", () => copyPerfTraceToClipboard());
       $("settings-open-logs")?.addEventListener("click", () => {
         invoke("open_logs_folder");
       });
@@ -12081,7 +12089,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.92")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.94")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -12132,6 +12140,7 @@
             <div style="display:flex;gap:10px;flex-wrap:wrap">
               <button type="button" id="help-reload-app" class="btn-primary">Reload Application (Ctrl+Shift+R)</button>
               <button type="button" id="help-open-logs" class="btn-secondary">Open Logs Folder</button>
+              <button type="button" id="help-copy-trace" class="btn-secondary">Copy Perf Trace</button>
               <button type="button" id="help-toggle-debug" class="btn-secondary">${state.debug_logging ? "Disable Debug Logging" : "Enable Debug Logging"}</button>
               <button type="button" id="help-check-updates" class="btn-secondary">Check for Updates</button>
             </div>
@@ -12209,6 +12218,7 @@
     });
 
     $("help-reload-app")?.addEventListener("click", () => window.location.reload());
+    $("help-copy-trace")?.addEventListener("click", () => copyPerfTraceToClipboard());
     $("help-open-logs")?.addEventListener("click", () => invoke?.("open_logs_folder"));
     $("help-toggle-debug")?.addEventListener("click", () => {
       invoke?.("update_settings", { patch: { debug_logging: !state.debug_logging } });
@@ -12233,7 +12243,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.92",
+            version: state.version || "0.4.94",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -12266,7 +12276,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.92"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.94"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -15044,7 +15054,9 @@
           }
         }
 
+        const __snT0 = performance.now();
         renderAll({ skipMain });
+        __freqPerf.record("snapshot", skipMain ? "skipMain" : activeTab, performance.now() - __snT0, `tracks=${next?.tracks?.length || 0}`);
         enforceSingleAudioLayer();
       });
       await listen("video-audio-control", (ev) => {
