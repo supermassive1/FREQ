@@ -2491,8 +2491,12 @@
     }, 4600);
   }
 
+  let lastAchEvalSig = "";
   function evaluateAchievements(silent = false) {
     if (!state) return;
+    const achSig = `${silent ? 1 : 0}|${state.scrobbles?.length || 0}|${state.liked_tracks?.length || 0}|${state.playlists?.length || 0}|${state.subscribed_artists?.length || 0}|${state.spotify_playlists?.length || 0}|${state.spotify_liked_tracks?.length || 0}|${state.theme_mode || ""}|${Object.keys(state.unlocked_achievements || {}).length}|${Object.keys(localUnlockedAchievements || {}).length}`;
+    if (achSig === lastAchEvalSig) return;
+    lastAchEvalSig = achSig;
     const metrics = computeAchievementMetrics();
     const merged = getMergedUnlockedAchievements();
     const nowSec = Math.floor(Date.now() / 1000);
@@ -3563,7 +3567,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.91";
+    const curVer = state.version || "0.4.92";
     const appVerEl = document.getElementById("app-version");
     if (appVerEl) appVerEl.textContent = "v" + curVer;
     const launcherVerEl = document.getElementById("launcher-version");
@@ -4007,6 +4011,18 @@
     const currentOriginTab = (activeTab === "collection" && collectionView?.returnTab)
       ? collectionView.returnTab
       : (activeTab === "artist-info" ? (artistInfoReturn.tab || "home") : activeTab);
+    const sbBrowseKey = activeTab === "collection" ? `${collectionView?.kind || ""}:${collectionView?.id || ""}` : "";
+    const sbFoldersSig = (state.playlist_folders || []).map((f) => `${f.id}:${f.name}:${(f.playlist_ids || []).join(",")}`).join("|");
+    const sbPlsSig = spotifyMode
+      ? (state.spotify_playlists || []).map((p) => `${p.id}:${p.title}:${p.tracks?.length || 0}`).join("|")
+      : (state.playlists || []).map((p) => `${p.id}:${p.title}:${p.item_count}`).join("|");
+    const sbFullSig = `${spotifyMode ? "sp" : "yt"}|${currentOriginTab}|${sbBrowseKey}|${spotifyMode ? spActivePlaylistId : (state.selected_playlist_id || "")}|${spotifyMode ? (state.spotify_liked_tracks?.length || 0) : (state.liked_tracks?.length || 0)}|${selectedFolderId || ""}|${Array.from(collapsedFolderIds).sort().join(",")}|${Array.from(newlyCreatedPlaylistIds).sort().join(",")}|${sbFoldersSig}|${sbPlsSig}`;
+    if (plWrap && plWrap.dataset.sbSig === sbFullSig) {
+      return;
+    }
+    if (plWrap) {
+      plWrap.dataset.sbSig = sbFullSig;
+    }
 
     // ISOLATED SPOTIFY SIDEBAR — Zero YouTube playlists, folders, or YouTube Liked Music
     if (spotifyMode) {
@@ -6138,18 +6154,51 @@
         );
         return;
       }
-      const ytTracks = list.map((item, i) => ({
-        id: `disco::${rel.id || rel.title}::${i}`,
-        video_id: "",
-        title: item.title,
-        artist: item.artist || artistName,
-        album: rel.title,
-        genre: "",
-        thumbnail_url: cover,
-        duration_sec: Math.max(0, Math.round(Number(item.duration_sec) || 0)),
-        lyrics: []
-      }));
-      const clampedIdx = Math.max(0, Math.min(startIdx, ytTracks.length - 1));
+      const discoPrefix = `disco::${rel.id || rel.title}::`;
+      const clampedIdx = Math.max(0, Math.min(startIdx, list.length - 1));
+      const syncDiscoRows = (activeIdx) => {
+        main.querySelectorAll("[data-disco-track-idx]").forEach((r) => {
+          const rIdx = Number(r.dataset.discoTrackIdx);
+          const active = rIdx === activeIdx;
+          r.classList.toggle("is-playing", active);
+          const numEl = r.querySelector(".disco-track-num");
+          if (numEl) numEl.innerHTML = active ? "&#9654;" : String(rIdx + 1);
+        });
+      };
+      const sameDiscoQueueLoaded = Boolean(
+        state &&
+        Array.isArray(state.tracks) &&
+        state.tracks.length === list.length &&
+        state.tracks[0]?.id === `${discoPrefix}0`
+      );
+      if (sameDiscoQueueLoaded) {
+        state.current_idx = clampedIdx;
+        state.position_sec = 0;
+        state.is_playing = true;
+        renderTransport();
+        syncDiscoRows(clampedIdx);
+        invoke?.("select_track", { idx: clampedIdx });
+        return;
+      }
+      const prevVidById = new Map(
+        (state?.tracks || [])
+          .filter((x) => x?.id && x?.video_id)
+          .map((x) => [x.id, x.video_id])
+      );
+      const ytTracks = list.map((item, i) => {
+        const rowId = `${discoPrefix}${i}`;
+        return {
+          id: rowId,
+          video_id: prevVidById.get(rowId) || "",
+          title: item.title,
+          artist: item.artist || artistName,
+          album: rel.title,
+          genre: "",
+          thumbnail_url: cover,
+          duration_sec: Math.max(0, Math.round(Number(item.duration_sec) || 0)),
+          lyrics: []
+        };
+      });
       if (state) {
         state.tracks = ytTracks;
         state.current_idx = clampedIdx;
@@ -6157,10 +6206,7 @@
         state.is_playing = true;
         renderTransport();
       }
-      main.querySelectorAll("[data-disco-track-idx]").forEach((r) => {
-        const active = Number(r.dataset.discoTrackIdx) === clampedIdx;
-        r.classList.toggle("is-playing", active);
-      });
+      syncDiscoRows(clampedIdx);
       invoke?.("play_collection_tracks", {
         tracks: ytTracks,
         startIdx: clampedIdx,
@@ -8091,7 +8137,7 @@
                 ${npMediaTab === "lyrics" ? `
                   <div class="np-inline-lyrics" id="np-inline-lyrics-list">${buildNpInlineLyricsMarkup()}</div>
                 ` : `
-                  <div class="np-art-frame is-square">
+                  <div class="np-art-frame is-square" data-art-sig="${esc(t?.thumbnail_url || t?.video_id || disp.title || "")}">
                     ${npArtHtml(t, disp.title)}
                   </div>
                 `}
@@ -8152,8 +8198,8 @@
       });
       $("np-open-fullscreen-lyrics")?.addEventListener("click", () => openLyricsStage());
       $("np-sp-like")?.addEventListener("click", () => spToggleLike(spCurrentTrack()));
-      $("np-artist-info")?.addEventListener("click", () => openArtistInfo(disp.artist || t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || ""));
-      $("np-share-instagram")?.addEventListener("click", () => openInstagramQuickShareModal(t));
+      $("np-artist-info")?.addEventListener("click", () => { const cur = currentTrack() || t; const cd = formatTrackDisplay(cur); openArtistInfo(cd.artist || cur.artist || cur.title, { tab: "nowplaying", reopenStage: false }, cur.title || ""); });
+      $("np-share-instagram")?.addEventListener("click", () => openInstagramQuickShareModal(currentTrack() || t));
       $("np-stream-discord")?.addEventListener("click", () => toggleDiscordStream());
       if (npMediaTab === "art") {
         bindNpArtFraming();
@@ -8186,17 +8232,59 @@
     }
     const isLiked = !!(vid && state.liked_tracks && state.liked_tracks.some((x) => x.video_id === vid));
 
-    // Preserve mounted YouTube iframe without reloading when comments arrive or likes/state update for the same track & tab
+    // Patch Now Playing in-place across same-queue track clicks & background video_id resolutions
+    const npQueueSig = `${len}:${state.tracks[0]?.id || ""}:${state.tracks[len - 1]?.id || ""}`;
     const npTrackKey = `${t?.id || ""}|${t?.title || ""}|${state.current_idx}|${len}`;
     const existingShell = main.querySelector(".np-shell");
+    const sameVideoEmbed = npMediaTab !== "video" || (existingShell?.dataset.npVid === vid && existingShell?.dataset.npTrackKey === npTrackKey);
     const canPatchInPlace =
       existingShell &&
       existingShell.dataset.npPlatform === "yt" &&
-      existingShell.dataset.npVid === vid &&
-      existingShell.dataset.npTrackKey === npTrackKey &&
-      existingShell.dataset.npMode === npMediaTab;
+      existingShell.dataset.npMode === npMediaTab &&
+      len > 0 &&
+      len <= 60 &&
+      existingShell.dataset.npQueueSig === npQueueSig &&
+      sameVideoEmbed;
 
     if (canPatchInPlace) {
+      const trackOrVidChanged = existingShell.dataset.npTrackKey !== npTrackKey || existingShell.dataset.npVid !== vid;
+      existingShell.dataset.npTrackKey = npTrackKey;
+      existingShell.dataset.npVid = vid;
+
+      if (trackOrVidChanged) {
+        const hdrSub = existingShell.querySelector(".shelf-header .disco-sub");
+        if (hdrSub && t) hdrSub.innerHTML = formatNpHeaderSubHtml(t, disp);
+        const titleEl = existingShell.querySelector(".np-track-title");
+        if (titleEl) titleEl.textContent = disp.title || "No Track Selected";
+        const subEl = existingShell.querySelector(".np-track-sub");
+        if (subEl) subEl.innerHTML = t ? formatTrackSubHtml(t) : "";
+
+        if (npMediaTab === "art" && t) {
+          const artFrame = existingShell.querySelector(".np-art-frame");
+          if (artFrame) {
+            const nextArtSig = t.thumbnail_url || t.video_id || disp.title || "";
+            if (artFrame.dataset.artSig !== nextArtSig) {
+              artFrame.dataset.artSig = nextArtSig;
+              artFrame.innerHTML = npArtHtml(t, disp.title);
+              bindNpArtFraming();
+            }
+          }
+        }
+
+        existingShell.querySelectorAll(".np-track-row[data-idx]").forEach((r) => {
+          const rIdx = Number(r.dataset.idx);
+          const isAct = rIdx === state.current_idx;
+          r.classList.toggle("is-playing", isAct);
+          const numEl = r.querySelector(".disco-track-num");
+          if (numEl) numEl.innerHTML = isAct ? "&#9654;" : String(rIdx + 1);
+        });
+      }
+
+      const reloadCommentsBtn = $("np-reload-comments");
+      if (reloadCommentsBtn) {
+        reloadCommentsBtn.style.display = vid ? "" : "none";
+      }
+
       const likeBtn = $("np-like");
       if (likeBtn) {
         likeBtn.classList.toggle("is-active", isLiked);
@@ -8266,7 +8354,7 @@
     npInlineLastLyricIdx = -1;
 
     main.innerHTML = `
-      <div class="np-shell" data-np-platform="yt" data-np-vid="${esc(vid)}" data-np-track-key="${esc(npTrackKey)}" data-np-mode="${esc(npMediaTab)}">
+      <div class="np-shell" data-np-platform="yt" data-np-vid="${esc(vid)}" data-np-track-key="${esc(npTrackKey)}" data-np-queue-sig="${esc(npQueueSig)}" data-np-mode="${esc(npMediaTab)}">
         <div class="shelf-header">
           <div>
             <div class="shelf-kicker">NOW PLAYING</div>
@@ -8346,7 +8434,7 @@
                   ${buildNpInlineLyricsMarkup()}
                 </div>
               ` : `
-                <div class="np-art-frame is-square">
+                <div class="np-art-frame is-square" data-art-sig="${esc(t?.thumbnail_url || t?.video_id || disp.title || "")}">
                   ${t ? npArtHtml(t, disp.title) : ""}
                 </div>
               `}
@@ -8457,7 +8545,7 @@
               <div class="shelf-kicker">YOUTUBE COMMUNITY</div>
               <h3 style="margin-top:2px">Comments <span id="np-comments-note" style="font-size:12px;font-weight:500;color:var(--text-muted);margin-left:8px">${cState?.sourceNote ? `• ${esc(cState.sourceNote)}` : ""}</span></h3>
             </div>
-            ${vid ? `<button class="btn-secondary" id="np-reload-comments" style="font-size:12px;padding:6px 12px">Refresh Comments</button>` : ""}
+            <button class="btn-secondary" id="np-reload-comments" style="font-size:12px;padding:6px 12px;${vid ? "" : "display:none"}">Refresh Comments</button>
           </div>
           <div id="np-comments-body" data-sig="${esc(`${cState?.loading ? 1 : 0}:${cState?.items?.length || 0}:${cState?.error || ""}`)}">
             ${renderNpCommentsBodyHtml(vid, cState)}
@@ -8561,11 +8649,11 @@
     });
     $("np-artist-info")?.addEventListener("click", () => {
       if (t) {
-        openArtistInfo(disp.artist || t.artist || t.title, { tab: "nowplaying", reopenStage: false }, t.title || "");
+        { const cur = currentTrack() || t; const cd = formatTrackDisplay(cur); openArtistInfo(cd.artist || cur.artist || cur.title, { tab: "nowplaying", reopenStage: false }, cur.title || ""); };
       }
     });
     $("np-share-instagram")?.addEventListener("click", () => {
-      if (t) openInstagramQuickShareModal(t);
+      { const cur = currentTrack(); if (cur) openInstagramQuickShareModal(cur); }
     });
     $("np-stream-discord")?.addEventListener("click", () => {
       toggleDiscordStream();
@@ -8575,10 +8663,7 @@
       invoke("start_google_signin");
     });
     $("np-reload-comments")?.addEventListener("click", () => {
-      if (vid) {
-        delete commentsCache[vid];
-        ensureCommentsLoaded(vid);
-      }
+      { const curVid = currentTrack()?.video_id || ""; if (curVid) { delete commentsCache[curVid]; ensureCommentsLoaded(curVid); } }
     });
     main.querySelectorAll("[data-idx]").forEach((row) => {
       row.addEventListener("click", () => {
@@ -11996,7 +12081,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.91")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.92")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -12148,7 +12233,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.91",
+            version: state.version || "0.4.92",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -12181,7 +12266,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.91"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.92"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -14932,7 +15017,7 @@
               activeTab === "artist-info")
           ) {
             skipMain = true;
-            // Keep active-row highlight synced in-place when browsing an artist/playlist page
+            // Keep active-row highlight synced in-place when browsing an artist/playlist/discography page
             if (activeTab === "collection") {
               const cur = currentTrack();
               const curId = cur?.id || "";
@@ -14941,7 +15026,21 @@
                 const match = Boolean((curVid && r.dataset.vid === curVid) || (curId && r.dataset.trackId === curId));
                 r.classList.toggle("active", match);
               });
+              if (artistDiscographyState?.expandedRelease) {
+                const rel = artistDiscographyState.expandedRelease;
+                const discoPrefix = `disco::${rel.id || rel.title}::`;
+                document.querySelectorAll("[data-disco-track-idx]").forEach((r) => {
+                  const rIdx = Number(r.dataset.discoTrackIdx);
+                  const isAct = curId === `${discoPrefix}${rIdx}`;
+                  r.classList.toggle("is-playing", isAct);
+                  const numEl = r.querySelector(".disco-track-num");
+                  if (numEl) numEl.innerHTML = isAct ? "&#9654;" : String(rIdx + 1);
+                });
+              }
             }
+          } else if (coreUnchanged && activeTab === "nowplaying" && document.querySelector(".np-shell")) {
+            skipMain = true;
+            renderNowPlaying();
           }
         }
 

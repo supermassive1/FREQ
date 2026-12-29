@@ -2527,7 +2527,8 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
         let valid_yt_id = vid_trimmed.len() == 11
             && vid_trimmed.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
         if !valid_yt_id {
-            guard.is_playing = false;
+            guard.player.pause();
+            guard.is_playing = !guard.video_audio_active && guard.is_signed_in();
             guard.status = format!("Resolving YouTube ID for '{} — {}'...", t.artist, t.title);
             Some((t.id, t.artist, t.title, t.album, t.duration_sec, guard.store.yt_auth.clone(), guard.is_signed_in()))
         } else if guard.video_audio_active {

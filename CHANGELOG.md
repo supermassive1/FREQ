@@ -4,6 +4,12 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.4.92] — 2026-12-28
+### Instant UI Response for Track Switching
+- **In-Place Now Playing & Discography DOM Updates:** Eliminated full-page `#main-view` tear-downs when clicking between album or queue tracks, preserving mounted album artwork and updating active row markers, action handlers, and metadata in-place.
+- **Zero-Churn Discography Drawer Switching:** Reused active Discography album queues via `select_track` instead of re-uploading full track arrays or clearing cached video IDs.
+- **Memoized Sidebar & Steady Transport Feedback:** Cached `#sidebar-playlists` DOM and achievement checks across playback snapshots, paused outgoing audio immediately on track click, and prevented Play/Pause icon snap-back during ID resolution.
+
 ## [v0.4.91] — 2026-12-28
 ### Deep Performance & Stability Audit, Prefetch Taming, Playback Race Fixes & SHA-256 Release Fix
 * **Eliminated Background Prefetch Lag & Thread Storms (`api.rs`, `main.rs`, `app.js`):**
