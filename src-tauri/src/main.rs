@@ -2491,7 +2491,13 @@ fn trigger_lyrics_fetch(app: AppHandle, state: SharedState, force: bool) {
     });
 }
 
+static SELECT_TRACK_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
+    let my_select_gen = SELECT_TRACK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    // Cancel any open discography drawer prefetch so active playback gets 100% network priority
+    DISCO_PREFETCH_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
     let need_resolve = {
         let mut guard = match state.lock() {
             Ok(g) => g,
@@ -2523,7 +2529,7 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
         if !valid_yt_id {
             guard.is_playing = false;
             guard.status = format!("Resolving YouTube ID for '{} — {}'...", t.artist, t.title);
-            Some((t.artist, t.title, t.album, t.duration_sec, guard.store.yt_auth.clone(), guard.is_signed_in()))
+            Some((t.id, t.artist, t.title, t.album, t.duration_sec, guard.store.yt_auth.clone(), guard.is_signed_in()))
         } else if guard.video_audio_active {
             // Single audio layer: YouTube Video Audio owns playback; keep native engine silent
             guard.is_playing = false;
@@ -2569,7 +2575,7 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
         spawn_vibe_radio_fill(app.clone(), state.clone(), ra, rt, rm);
     }
 
-    if let Some((artist, title, album, expected_dur, mut auth, signed_in)) = need_resolve {
+    if let Some((target_id, artist, title, album, expected_dur, mut auth, signed_in)) = need_resolve {
         if !signed_in {
             emit_toast(&app, "Connect your Google account to stream YouTube Music tracks.".to_string(), true);
             return;
@@ -2585,12 +2591,24 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
             );
             match res {
                 Ok((video_id, thumb)) => {
+                    let is_still_current =
+                        SELECT_TRACK_GEN.load(std::sync::atomic::Ordering::SeqCst) == my_select_gen;
+                    let mut should_emit = false;
                     if let Ok(mut guard) = state.lock() {
-                        if idx < guard.tracks.len() {
-                            guard.tracks[idx].video_id = video_id.clone();
-                            if guard.tracks[idx].thumbnail_url.trim().is_empty() && !thumb.is_empty() {
-                                guard.tracks[idx].thumbnail_url = thumb;
+                        // Always backfill the resolved video_id onto the matching track if still in queue
+                        for item in guard.tracks.iter_mut() {
+                            if item.id == target_id && item.video_id.trim().len() != 11 {
+                                item.video_id = video_id.clone();
+                                if item.thumbnail_url.trim().is_empty() && !thumb.is_empty() {
+                                    item.thumbnail_url = thumb.clone();
+                                }
                             }
+                        }
+                        // Only load and start playback if the user hasn't already clicked another track
+                        if is_still_current
+                            && idx < guard.tracks.len()
+                            && guard.tracks[idx].id == target_id
+                        {
                             guard.current_idx = idx;
                             if guard.video_audio_active {
                                 guard.is_playing = false;
@@ -2603,12 +2621,17 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
                                 guard.player.load_video(&video_id, vol);
                                 guard.status = format!("Streaming: {artist} — {title}");
                             }
+                            should_emit = true;
                         }
                     }
-                    emit_snapshot(&app, &state);
+                    if should_emit {
+                        emit_snapshot(&app, &state);
+                    }
                 }
                 Err(err) => {
-                    emit_toast(&app, err, true);
+                    if SELECT_TRACK_GEN.load(std::sync::atomic::Ordering::SeqCst) == my_select_gen {
+                        emit_toast(&app, err, true);
+                    }
                 }
             }
         });
@@ -8221,9 +8244,10 @@ fn spawn_queue_video_prefetch(state: SharedState, center_idx: usize) {
                 (center_idx - *i) * 2
             }
         });
+        // Gently pre-resolve only the 4 closest tracks (next 3 + prev 1) to avoid CPU/network storms
         candidates
             .into_iter()
-            .take(36)
+            .take(4)
             .map(|(_, id, a, t, al, d)| (id, a, t, al, d))
             .collect()
     };
@@ -8232,42 +8256,31 @@ fn spawn_queue_video_prefetch(state: SharedState, center_idx: usize) {
         return;
     }
 
-    let worker_count = jobs.len().min(4);
-    let queue = std::sync::Arc::new(std::sync::Mutex::new(
-        jobs.into_iter().collect::<std::collections::VecDeque<_>>(),
-    ));
-
-    for _ in 0..worker_count {
-        let q = std::sync::Arc::clone(&queue);
-        let st = state.clone();
-        thread::spawn(move || {
-            loop {
-                if QUEUE_PREFETCH_GEN.load(std::sync::atomic::Ordering::Relaxed) != my_gen {
-                    break;
-                }
-                let next_job = q.lock().ok().and_then(|mut g| g.pop_front());
-                let (track_id, artist, title, album, dur) = match next_job {
-                    Some(j) => j,
-                    None => break,
-                };
-                if api::peek_cached_video_id(&artist, &title, &album).is_none() {
-                    let _ = api::resolve_video_id_for_track(None, &artist, &title, &album, dur);
-                }
-                if let Some((vid, thumb)) = api::peek_cached_video_id(&artist, &title, &album) {
-                    if let Ok(mut guard) = st.lock() {
-                        for item in guard.tracks.iter_mut() {
-                            if item.id == track_id && item.video_id.trim().len() != 11 {
-                                item.video_id = vid.clone();
-                                if item.thumbnail_url.trim().is_empty() && !thumb.is_empty() {
-                                    item.thumbnail_url = thumb.clone();
-                                }
+    thread::spawn(move || {
+        // Give active track resolution & audio startup priority first
+        thread::sleep(Duration::from_millis(650));
+        for (track_id, artist, title, album, dur) in jobs {
+            if QUEUE_PREFETCH_GEN.load(std::sync::atomic::Ordering::Relaxed) != my_gen {
+                break;
+            }
+            if api::peek_cached_video_id(&artist, &title, &album).is_none() {
+                let _ = api::resolve_video_id_prefetch(&artist, &title, &album, dur);
+            }
+            if let Some((vid, thumb)) = api::peek_cached_video_id(&artist, &title, &album) {
+                if let Ok(mut guard) = state.lock() {
+                    for item in guard.tracks.iter_mut() {
+                        if item.id == track_id && item.video_id.trim().len() != 11 {
+                            item.video_id = vid.clone();
+                            if item.thumbnail_url.trim().is_empty() && !thumb.is_empty() {
+                                item.thumbnail_url = thumb.clone();
                             }
                         }
                     }
                 }
             }
-        });
-    }
+            thread::sleep(Duration::from_millis(250));
+        }
+    });
 }
 
 #[derive(Clone, serde::Deserialize)]
@@ -8285,54 +8298,60 @@ struct PrefetchTrackReq {
 #[tauri::command]
 fn prefetch_album_tracks(state: State<'_, SharedState>, tracks: Vec<PrefetchTrackReq>) -> Result<(), String> {
     let my_gen = DISCO_PREFETCH_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let start_queue_gen = QUEUE_PREFETCH_GEN.load(std::sync::atomic::Ordering::Relaxed);
     let jobs: Vec<PrefetchTrackReq> = tracks
         .into_iter()
-        .filter(|t| !t.title.trim().is_empty() && api::peek_cached_video_id(&t.artist, &t.title, &t.album).is_none())
-        .take(36)
+        .filter_map(|t| {
+            let artist: String = t.artist.trim().chars().take(180).collect();
+            let title: String = t.title.trim().chars().take(180).collect();
+            let album: String = t.album.trim().chars().take(180).collect();
+            if title.is_empty() || api::peek_cached_video_id(&artist, &title, &album).is_some() {
+                return None;
+            }
+            Some(PrefetchTrackReq {
+                artist,
+                title,
+                album,
+                duration_sec: t.duration_sec,
+            })
+        })
+        // Warm only the first 4 tracks gently with 1 worker so opening an album never lags the UI
+        .take(4)
         .collect();
 
     if jobs.is_empty() {
         return Ok(());
     }
 
-    let worker_count = jobs.len().min(4);
-    let queue = std::sync::Arc::new(std::sync::Mutex::new(
-        jobs.into_iter().collect::<std::collections::VecDeque<_>>(),
-    ));
-    let st_shared = state.inner().clone();
-
-    for _ in 0..worker_count {
-        let q = std::sync::Arc::clone(&queue);
-        let st = st_shared.clone();
-        thread::spawn(move || {
-            loop {
-                if DISCO_PREFETCH_GEN.load(std::sync::atomic::Ordering::Relaxed) != my_gen {
-                    break;
-                }
-                let job = match q.lock().ok().and_then(|mut g| g.pop_front()) {
-                    Some(j) => j,
-                    None => break,
-                };
-                if let Ok((vid, thumb)) =
-                    api::resolve_video_id_for_track(None, &job.artist, &job.title, &job.album, job.duration_sec)
-                {
-                    if let Ok(mut guard) = st.lock() {
-                        for item in guard.tracks.iter_mut() {
-                            if item.video_id.trim().len() != 11
-                                && item.title.eq_ignore_ascii_case(&job.title)
-                                && (job.album.is_empty() || item.album.eq_ignore_ascii_case(&job.album))
-                            {
-                                item.video_id = vid.clone();
-                                if item.thumbnail_url.trim().is_empty() && !thumb.is_empty() {
-                                    item.thumbnail_url = thumb.clone();
-                                }
+    let st = state.inner().clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(500));
+        for job in jobs {
+            if DISCO_PREFETCH_GEN.load(std::sync::atomic::Ordering::Relaxed) != my_gen
+                || QUEUE_PREFETCH_GEN.load(std::sync::atomic::Ordering::Relaxed) != start_queue_gen
+            {
+                break;
+            }
+            if let Some((vid, thumb)) =
+                api::resolve_video_id_prefetch(&job.artist, &job.title, &job.album, job.duration_sec)
+            {
+                if let Ok(mut guard) = st.lock() {
+                    for item in guard.tracks.iter_mut() {
+                        if item.video_id.trim().len() != 11
+                            && item.title.eq_ignore_ascii_case(&job.title)
+                            && (job.album.is_empty() || item.album.eq_ignore_ascii_case(&job.album))
+                        {
+                            item.video_id = vid.clone();
+                            if item.thumbnail_url.trim().is_empty() && !thumb.is_empty() {
+                                item.thumbnail_url = thumb.clone();
                             }
                         }
                     }
                 }
             }
-        });
-    }
+            thread::sleep(Duration::from_millis(250));
+        }
+    });
     Ok(())
 }
 

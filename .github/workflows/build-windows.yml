@@ -20,13 +20,12 @@ concurrency:
   group: build-windows-${{ github.ref }}
   cancel-in-progress: true
 
-defaults:
-  run:
-    shell: powershell
-
 jobs:
   build-windows:
     runs-on: [self-hosted, windows, x64]
+    defaults:
+      run:
+        shell: powershell
     env:
       CARGO_INCREMENTAL: "1"
       CARGO_TERM_COLOR: "always"
@@ -38,7 +37,6 @@ jobs:
 
       - name: Build FREQ release binary (freq.exe)
         id: build
-        shell: powershell
         env:
           FREQ_YT_CLIENT_ID: ${{ secrets.FREQ_YT_CLIENT_ID }}
           FREQ_YT_CLIENT_SECRET: ${{ secrets.FREQ_YT_CLIENT_SECRET }}
@@ -50,7 +48,7 @@ jobs:
           if ($toml -match 'version\s*=\s*"([^"]+)"') {
             $ver = $Matches[1]
           } else {
-            $ver = "0.4.60"
+            $ver = "0.4.91"
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
           echo "tag=v$ver" >> $env:GITHUB_OUTPUT
@@ -58,7 +56,7 @@ jobs:
           # Extract release notes for this version from CHANGELOG.md
           $notesLines = @("Release FREQ v$ver")
           if (Test-Path "CHANGELOG.md") {
-            $allLines = Get-Content "CHANGELOG.md" -Encoding UTF8
+            $allLines = Get-Content "CHANGELOG.md"
             $header = "## [v$ver]"
             $capturing = $false
             $extracted = @()
@@ -86,7 +84,6 @@ jobs:
 
       - name: Build Dark Fluent Setup.exe & Portable ZIP
         id: pkg
-        shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
           $ver = "${{ steps.build.outputs.version }}"
@@ -109,7 +106,8 @@ jobs:
             $h = (Get-FileHash -Path $a -Algorithm SHA256).Hash.ToLowerInvariant()
             "$h  $(Split-Path $a -Leaf)"
           }
-          Set-Content -Path "SHA256SUMS.txt" -Value ($hashLines -join "`n") -Encoding UTF8
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "SHA256SUMS.txt"), (($hashLines -join "`n") + "`n"), $utf8NoBom)
 
       - name: Publish GitHub Release (freq.exe, Fluent Setup.exe, Portable ZIP & SHA256SUMS.txt)
         uses: softprops/action-gh-release@v2

@@ -1,3 +1,25 @@
+# FREQ Release Notes
+
+All notable feature updates, visual improvements, and bug fixes for **FREQ**.
+
+---
+
+## [v0.4.91] — 2026-12-28
+### Deep Performance & Stability Audit, Prefetch Taming, Playback Race Fixes & SHA-256 Release Fix
+* **Eliminated Background Prefetch Lag & Thread Storms (`api.rs`, `main.rs`, `app.js`):**
+  * Replaced 8 concurrent background prefetch threads (which scraped up to 36 tracks at once with 12-second timeouts and flooded CPU/network/YouTube rate limits) with a single gentle worker capped to the 4 nearest tracks, a fast 5.2-second resolver timeout, in-flight deduplication, and a 5-minute negative cache so active playback always gets priority.
+* **Fixed Transport Bar Link Clicks & Continuous DOM Thrashing (`app.js`):**
+  * Stopped `renderTransport()` from rewriting `mini-art`, `mini-sub`, and `play-icon` HTML on every 250ms playback tick—preventing broken clicks on artist/album links and eliminating constant thumbnail re-layout while playing.
+* **Fixed Broken Now Playing Track Switching & Stale Resolver Hijacks (`main.rs`, `app.js`):**
+  * Fixed `renderNowPlaying()`'s in-place patch check (`"" === ""`) that left the old song stuck when clicking between unresolved discography album tracks.
+  * Added a `SELECT_TRACK_GEN` generation guard in `select_track_internal` so slow background track resolves can never hijack playback after you've clicked another song.
+* **Eliminated Full-Page DOM Rebuilds & Scroll Resets (`app.js`):**
+  * Prevented playback/status/lyrics `state-updated` events from tearing down and rebuilding Library (50+ artist cards), Artist Discography, Settings, or Help pages, debounced Library playlist prefetch redraws, and coalesced live-theme canvas rescans via `requestAnimationFrame`.
+* **Fixed Discography Playback, Artist Links & International Matching (`api.rs`, `app.js`):**
+  * Fixed MusicBrainz tracklist lookups (`rel.mbid`), removed accidental `radio_mode` pollution when playing full albums, wired album-card hover Play buttons to full album queueing, fixed artist-link local playlist matching on YouTube Music and Spotify, enabled Unicode-safe matching for accented/international artists, and protected catalog-locked track durations on playback ticks.
+* **Fixed Windows Release `SHA-256 mismatch for freq.exe` & Installer Version Sync (`build-windows.yml`, `installer/Cargo.toml`):**
+  * Switched `SHA256SUMS.txt` generation in GitHub Actions to BOM-free UTF-8 so `freq.exe` checksum verification succeeds cleanly, and synchronized the Windows installer version to `v0.4.91`.
+
 ## [v0.4.90] — 2026-12-28
 ### Instant Track Switching, Prefetch Engine & Security Hardening
 - **Instant Discography & Now Playing Track Swaps:** Added 4-worker parallel background pre-resolution when opening Discography album drawers and queues, paired with optimistic single-frame UI transitions and scroll-position preservation for near-instant random track jumping.
@@ -8,11 +30,6 @@
 ### Startup Hotfix & Launcher Version Sync
 - **Startup & Launcher Fix:** Resolved a JavaScript template syntax error in ui/app.js that prevented the Launcher Hub and UI controls from initializing in v0.4.88.
 - **Unified Launcher & App Version Badges:** Synchronized the Platform Launcher Hub (#launcher-version), top-left app logo bar (#app-version), window title bar, and runtime version sync to v0.4.89.
-# FREQ Release Notes
-
-All notable feature updates, visual improvements, and bug fixes for **FREQ**.
-
----
 
 ## [v0.4.76] — 2026-12-28
 ### Artist Page Discography with Verified Artwork & Cleaner Artist Header

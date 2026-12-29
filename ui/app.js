@@ -3186,10 +3186,14 @@
     };
 
     if (isSp) {
-      (state?.spotify_playlists || []).forEach((pl) => collectFrom(pl?.tracks, pl?.name));
+      (state?.spotify_playlists || []).forEach((pl) => collectFrom(pl?.tracks, pl?.title || pl?.name));
       collectFrom(state?.spotify_liked_tracks, "Liked Songs");
     } else {
-      (state?.playlists || []).forEach((pl) => collectFrom(pl?.tracks, pl?.title || pl?.name));
+      (state?.playlists || []).forEach((pl) => {
+        const cached = pl?.id ? collectionCache[`pl:${pl.id}`] : null;
+        collectFrom(Array.isArray(cached) ? cached : pl?.tracks, pl?.title || pl?.name);
+      });
+      collectFrom(state?.liked_tracks, "Liked Music");
       collectFrom(state?.tracks, "");
     }
 
@@ -3559,7 +3563,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.90";
+    const curVer = state.version || "0.4.91";
     const appVerEl = document.getElementById("app-version");
     if (appVerEl) appVerEl.textContent = "v" + curVer;
     const launcherVerEl = document.getElementById("launcher-version");
@@ -4150,6 +4154,9 @@
     });
   }
 
+  let lastTransportTrackSig = "";
+  let lastTransportPlayingSig = null;
+
   function renderTransport() {
     if (!state) return;
     const spotifyMode = isSpotifyMode();
@@ -4186,23 +4193,37 @@
       const pct = Math.min(100, Math.max(0, (posSec / dur) * 100));
       $("scrub-fill").style.width = `${pct}%`;
       $("time-display").textContent = `${fmtTime(posSec)} / ${fmtTime(dur)}`;
-      $("play-icon").innerHTML = isPlayingNow
-        ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
-        : `<polygon points="7,5 19,12 7,19"/>`;
+      if (lastTransportPlayingSig !== isPlayingNow) {
+        lastTransportPlayingSig = isPlayingNow;
+        $("play-icon").innerHTML = isPlayingNow
+          ? `<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>`
+          : `<polygon points="7,5 19,12 7,19"/>`;
+      }
       updateNpVideoOverlayState(isPlayingNow);
       const disp = formatTrackDisplay(t);
-      $("mini-art").innerHTML = artHtml(t.thumbnail_url, disp.title, false);
-      $("mini-title").textContent = disp.title;
-      $("mini-sub").innerHTML = formatTrackSubHtml(t);
+      const trackSig = `${spotifyMode ? "sp" : "yt"}|${t.id || ""}|${t.video_id || ""}|${disp.title}|${disp.artist}|${t.album || ""}|${t.thumbnail_url || ""}`;
+      if (lastTransportTrackSig !== trackSig) {
+        lastTransportTrackSig = trackSig;
+        $("mini-art").innerHTML = artHtml(t.thumbnail_url, disp.title, false);
+        $("mini-title").textContent = disp.title;
+        $("mini-sub").innerHTML = formatTrackSubHtml(t);
+      }
     } else {
       $("scrub-fill").style.width = "0%";
       $("time-display").textContent = "0:00 / 0:00";
-      $("play-icon").innerHTML = `<polygon points="7,5 19,12 7,19"/>`;
-      $("mini-art").innerHTML = "";
-      $("mini-title").textContent = "";
-      $("mini-sub").textContent = spotifyMode
-        ? "Import a Spotify playlist or pick a song to start listening"
-        : "Search or pick a song to start listening";
+      if (lastTransportPlayingSig !== false) {
+        lastTransportPlayingSig = false;
+        $("play-icon").innerHTML = `<polygon points="7,5 19,12 7,19"/>`;
+      }
+      const emptySig = spotifyMode ? "__empty_sp__" : "__empty_yt__";
+      if (lastTransportTrackSig !== emptySig) {
+        lastTransportTrackSig = emptySig;
+        $("mini-art").innerHTML = "";
+        $("mini-title").textContent = "";
+        $("mini-sub").textContent = spotifyMode
+          ? "Import a Spotify playlist or pick a song to start listening"
+          : "Search or pick a song to start listening";
+      }
       if (stageOpen) closeLyricsStage();
     }
     syncHomeWelcomeLive(hasTrack ? t : null, posSec, isPlayingNow, spotifyMode);
@@ -5573,6 +5594,20 @@
     ];
   }
 
+  let libraryPrefetchRenderTimer = null;
+  function scheduleLibraryPrefetchRender() {
+    if (libraryPrefetchRenderTimer) return;
+    libraryPrefetchRenderTimer = setTimeout(() => {
+      libraryPrefetchRenderTimer = null;
+      if (activeTab === "library" && !isSpotifyMode()) {
+        const mv = $("main-view");
+        const prevScroll = mv ? mv.scrollTop : 0;
+        renderLibrary();
+        if (mv && prevScroll > 0) mv.scrollTop = prevScroll;
+      }
+    }, 420);
+  }
+
   function prefetchLibraryPlaylists() {
     if (isSpotifyMode()) return;
     const playlists = (state?.playlists || []).slice(0, 12);
@@ -5599,7 +5634,7 @@
         .finally(() => {
           libraryPlaylistPrefetch.inflight.delete(pl.id);
           if (activeTab === "library" && !isSpotifyMode()) {
-            renderLibrary();
+            scheduleLibraryPrefetchRender();
           }
           // Continue next small batch gently if more playlists remain
           if (libraryPlaylistPrefetch.inflight.size === 0) {
@@ -5773,7 +5808,7 @@
         const pfArtist = release.artist_credit || artistDiscographyState.artistName || "";
         const pfAlbum = release.title || "";
         invoke("prefetch_album_tracks", {
-          tracks: artistDiscographyState.expandedTracks.slice(0, 36).map((tr) => ({
+          tracks: artistDiscographyState.expandedTracks.slice(0, 4).map((tr) => ({
             artist: String(tr.artist || pfArtist),
             title: String(tr.title || ""),
             album: String(pfAlbum),
@@ -6062,38 +6097,6 @@
       });
     };
 
-    main.querySelectorAll("[data-disco-play-release]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const rel = releaseMap.get(btn.dataset.discoPlayRelease);
-        if (!rel) return;
-        playDiscographyQuery(
-          rel.artist_credit || cv.title,
-          rel.title,
-          `${rel.title} · ${cv.title}`,
-          rel.artwork_verified ? rel.cover_url : ""
-        );
-      });
-    });
-
-    main.querySelectorAll("[data-disco-release-id]").forEach((card) => {
-      const openRel = () => {
-        const rel = releaseMap.get(card.dataset.discoReleaseId);
-        if (rel) toggleDiscographyRelease(rel);
-      };
-      card.addEventListener("click", openRel);
-      card.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          openRel();
-        }
-      });
-    });
-
-    $("btn-disco-drawer-close")?.addEventListener("click", () => {
-      if (ds.expandedRelease) toggleDiscographyRelease(ds.expandedRelease);
-    });
-
     const playDiscoAlbumQueue = async (rel, tracks, startIdx = 0) => {
       if (!rel) return;
       let list = Array.isArray(tracks) ? tracks : [];
@@ -6107,7 +6110,7 @@
             releaseTitle: rel.title || "",
             itunesCollectionId: Number(rel.itunes_collection_id || 0) || null,
             deezerAlbumId: Number(rel.deezer_album_id || 0) || null,
-            mbReleaseGroupId: rel.mb_release_group_id || null
+            mbReleaseGroupId: rel.mbid || rel.mb_release_group_id || null
           });
           if (Array.isArray(fetched) && fetched.length) {
             list = fetched;
@@ -6164,9 +6167,37 @@
         label,
         playlistId: null,
         shuffle: false,
-        radioContext: cv.title || artistName
+        radioContext: null
       });
     };
+
+    main.querySelectorAll("[data-disco-play-release]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const rel = releaseMap.get(btn.dataset.discoPlayRelease);
+        if (!rel) return;
+        const preloaded = ds.expandedReleaseId === rel.id && Array.isArray(ds.expandedTracks) ? ds.expandedTracks : [];
+        playDiscoAlbumQueue(rel, preloaded, 0);
+      });
+    });
+
+    main.querySelectorAll("[data-disco-release-id]").forEach((card) => {
+      const openRel = () => {
+        const rel = releaseMap.get(card.dataset.discoReleaseId);
+        if (rel) toggleDiscographyRelease(rel);
+      };
+      card.addEventListener("click", openRel);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openRel();
+        }
+      });
+    });
+
+    $("btn-disco-drawer-close")?.addEventListener("click", () => {
+      if (ds.expandedRelease) toggleDiscographyRelease(ds.expandedRelease);
+    });
 
     $("btn-disco-drawer-play")?.addEventListener("click", () => {
       playDiscoAlbumQueue(ds.expandedRelease, ds.expandedTracks, 0);
@@ -8156,11 +8187,13 @@
     const isLiked = !!(vid && state.liked_tracks && state.liked_tracks.some((x) => x.video_id === vid));
 
     // Preserve mounted YouTube iframe without reloading when comments arrive or likes/state update for the same track & tab
+    const npTrackKey = `${t?.id || ""}|${t?.title || ""}|${state.current_idx}|${len}`;
     const existingShell = main.querySelector(".np-shell");
     const canPatchInPlace =
       existingShell &&
       existingShell.dataset.npPlatform === "yt" &&
       existingShell.dataset.npVid === vid &&
+      existingShell.dataset.npTrackKey === npTrackKey &&
       existingShell.dataset.npMode === npMediaTab;
 
     if (canPatchInPlace) {
@@ -8233,7 +8266,7 @@
     npInlineLastLyricIdx = -1;
 
     main.innerHTML = `
-      <div class="np-shell" data-np-platform="yt" data-np-vid="${esc(vid)}" data-np-mode="${esc(npMediaTab)}">
+      <div class="np-shell" data-np-platform="yt" data-np-vid="${esc(vid)}" data-np-track-key="${esc(npTrackKey)}" data-np-mode="${esc(npMediaTab)}">
         <div class="shelf-header">
           <div>
             <div class="shelf-kicker">NOW PLAYING</div>
@@ -11963,7 +11996,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.90")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.91")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -12115,7 +12148,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.90",
+            version: state.version || "0.4.91",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -12148,7 +12181,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.90"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.91"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };
@@ -14034,7 +14067,17 @@
     mountExperienceTip();
   }
 
-  function renderAll() {
+  let liveThemeRescanRaf = 0;
+  function scheduleLiveThemeRescan() {
+    if (liveThemeRescanRaf) return;
+    liveThemeRescanRaf = requestAnimationFrame(() => {
+      liveThemeRescanRaf = 0;
+      window.FreqWinterSnow?.rescan();
+      window.FreqIslandLife?.rescan();
+    });
+  }
+
+  function renderAll(opts = {}) {
     if (state) {
       evaluateAchievements(!achievementsBootstrapped);
       achievementsBootstrapped = true;
@@ -14042,11 +14085,14 @@
     renderUpdateBanner();
     renderTopAndSidebar();
     renderTransport();
-    renderMain();
+    if (!opts.skipMain) {
+      renderMain();
+    }
     if (stageOpen) renderLyricsStage();
     if (launcherOpen) renderLauncher();
-    window.FreqWinterSnow?.rescan();
-    window.FreqIslandLife?.rescan();
+    if (!opts.skipMain) {
+      scheduleLiveThemeRescan();
+    }
   }
 
   async function init() {
@@ -14855,8 +14901,51 @@
     // Tauri events
     if (listen) {
       await listen("state-updated", (ev) => {
-        state = ev.payload;
-        renderAll();
+        const prev = state;
+        const next = ev.payload;
+        state = next;
+
+        // Avoid tearing down heavy browsing pages (Library, Artist Discography, Settings, etc.)
+        // on playback-only or background lyrics/status snapshots — eliminates scroll reset & DOM lag.
+        let skipMain = false;
+        if (prev && next) {
+          const coreUnchanged =
+            prev.active_platform === next.active_platform &&
+            prev.signed_in === next.signed_in &&
+            prev.theme_mode === next.theme_mode &&
+            prev.ui_font === next.ui_font &&
+            prev.experience_level === next.experience_level &&
+            prev.experience_tips_enabled === next.experience_tips_enabled &&
+            (prev.playlists?.length || 0) === (next.playlists?.length || 0) &&
+            (prev.liked_tracks?.length || 0) === (next.liked_tracks?.length || 0) &&
+            (prev.spotify_playlists?.length || 0) === (next.spotify_playlists?.length || 0) &&
+            (prev.spotify_liked_tracks?.length || 0) === (next.spotify_liked_tracks?.length || 0) &&
+            (prev.subscribed_artists?.length || 0) === (next.subscribed_artists?.length || 0) &&
+            (prev.scrobbles?.length || 0) === (next.scrobbles?.length || 0);
+
+          if (
+            coreUnchanged &&
+            (activeTab === "library" ||
+              activeTab === "collection" ||
+              activeTab === "settings" ||
+              activeTab === "help" ||
+              activeTab === "artist-info")
+          ) {
+            skipMain = true;
+            // Keep active-row highlight synced in-place when browsing an artist/playlist page
+            if (activeTab === "collection") {
+              const cur = currentTrack();
+              const curId = cur?.id || "";
+              const curVid = cur?.video_id || "";
+              document.querySelectorAll(".collection-track-row").forEach((r) => {
+                const match = Boolean((curVid && r.dataset.vid === curVid) || (curId && r.dataset.trackId === curId));
+                r.classList.toggle("active", match);
+              });
+            }
+          }
+        }
+
+        renderAll({ skipMain });
         enforceSingleAudioLayer();
       });
       await listen("video-audio-control", (ev) => {
@@ -14911,7 +15000,13 @@
         state.position_sec = ev.payload.position_sec;
         lastTickPerfMs = now;
         const t = currentTrack();
-        if (t && ev.payload.duration_sec > 1) t.duration_sec = Math.round(ev.payload.duration_sec);
+        if (t && ev.payload.duration_sec > 1) {
+          const isCatalogLocked = String(t.id || "").startsWith("disco::");
+          const realDur = Math.round(ev.payload.duration_sec);
+          if (!t.duration_sec || (!isCatalogLocked && Math.abs(realDur - t.duration_sec) <= 8)) {
+            t.duration_sec = realDur;
+          }
+        }
         renderTransport();
         if (stageOpen) updateActiveLyric(false);
         if (activeTab === "nowplaying" && npMediaTab === "lyrics") updateNpInlineLyrics(false);
