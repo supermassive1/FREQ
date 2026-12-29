@@ -435,6 +435,17 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   gap: 10px;
 }
 
+.nav-history-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.nav-hist-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
 .refresh-btn.spinning svg {
   animation: spin 0.9s linear infinite;
 }

@@ -5066,9 +5066,6 @@
       if (curEl.dataset.lastSec !== nextStr) {
         curEl.dataset.lastSec = nextStr;
         curEl.textContent = nextStr;
-        curEl.classList.remove("is-rolling");
-        void curEl.offsetWidth;
-        curEl.classList.add("is-rolling");
       }
     }
   }
@@ -8914,6 +8911,8 @@
     $("btn-artist-back")?.addEventListener("click", () => closeArtistInfo());
     $("btn-ai-play")?.addEventListener("click", () => {
       invoke("search_and_play", { query: `${name} official audio`, label: `Artist Mix: ${name}` });
+      activeTab = "nowplaying";
+      renderAll();
     });
     $("btn-ai-radio")?.addEventListener("click", () => {
       invoke("search_and_play", { query: `${name} similar artists official audio`, label: `Vibe Radio: ${name}` });
@@ -14134,8 +14133,96 @@
     });
   }
 
+  const navHistory = [];
+  let navHistoryIdx = -1;
+  let isApplyingNavHistory = false;
+
+  function captureNavEntry() {
+    return {
+      tab: activeTab,
+      artistInfoName: activeTab === "artist-info" ? String(artistInfoName || "") : "",
+      collectionView: activeTab === "collection" && collectionView ? { ...collectionView } : null,
+      exploreGenreFilter: activeTab === "explore" ? String(exploreGenreFilter || "") : "",
+      helpSubTab: activeTab === "help" ? String(helpSubTab || "") : "",
+    };
+  }
+
+  function navEntryKey(e) {
+    if (!e) return "";
+    if (e.tab === "artist-info") return `artist-info:${(e.artistInfoName || "").toLowerCase()}`;
+    if (e.tab === "collection") {
+      const cv = e.collectionView || {};
+      return `collection:${cv.kind || ""}:${cv.id || ""}:${cv.title || ""}`;
+    }
+    if (e.tab === "explore") return `explore:${(e.exploreGenreFilter || "").toLowerCase()}`;
+    if (e.tab === "help") return `help:${e.helpSubTab || ""}`;
+    return String(e.tab || "home");
+  }
+
+  function updateNavHistoryButtons() {
+    const backBtn = $("btn-nav-back");
+    const fwdBtn = $("btn-nav-forward");
+    if (backBtn) backBtn.disabled = navHistoryIdx <= 0;
+    if (fwdBtn) fwdBtn.disabled = navHistoryIdx < 0 || navHistoryIdx >= navHistory.length - 1;
+  }
+
+  function recordNavHistory() {
+    if (isApplyingNavHistory) {
+      updateNavHistoryButtons();
+      return;
+    }
+    const entry = captureNavEntry();
+    const key = navEntryKey(entry);
+    if (navHistoryIdx < 0 || !navHistory.length) {
+      navHistory.push(entry);
+      navHistoryIdx = 0;
+    } else if (navEntryKey(navHistory[navHistoryIdx]) !== key) {
+      navHistory.splice(navHistoryIdx + 1);
+      navHistory.push(entry);
+      if (navHistory.length > 80) {
+        navHistory.shift();
+      }
+      navHistoryIdx = navHistory.length - 1;
+    } else {
+      navHistory[navHistoryIdx] = entry;
+    }
+    updateNavHistoryButtons();
+  }
+
+  function navigateHistory(delta) {
+    const targetIdx = navHistoryIdx + delta;
+    if (targetIdx < 0 || targetIdx >= navHistory.length) return false;
+    navHistoryIdx = targetIdx;
+    const entry = navHistory[navHistoryIdx];
+    isApplyingNavHistory = true;
+    try {
+      clearGuideSpotlight();
+      if (stageOpen) closeLyricsStage();
+      activeTab = entry.tab || "home";
+      if (activeTab === "artist-info") {
+        artistInfoName = entry.artistInfoName || "";
+        if (artistInfoName) {
+          ensureArtistInfoLoaded(artistInfoName, "", artistInfoName);
+        }
+      } else if (activeTab === "collection") {
+        collectionView = entry.collectionView ? { ...entry.collectionView } : null;
+        if (!collectionView) activeTab = "home";
+      } else if (activeTab === "explore") {
+        exploreGenreFilter = entry.exploreGenreFilter || "";
+      } else if (activeTab === "help" && entry.helpSubTab) {
+        helpSubTab = entry.helpSubTab;
+      }
+      renderAll();
+    } finally {
+      isApplyingNavHistory = false;
+      updateNavHistoryButtons();
+    }
+    return true;
+  }
+
   function renderMain() {
     if (!state) return;
+    recordNavHistory();
     cleanupCarouselObservers();
     // Leaving Now Playing immediately hands audio back to Official Track so Video never plays hidden
     if (activeTab !== "nowplaying" && npVideoAudioOwned) {
@@ -14198,6 +14285,32 @@
       setTimeout(() => window.FreqIslandLife?.rescan(), 240);
     };
     $("btn-brand-home").onclick = () => { clearGuideSpotlight(); activeTab = "home"; renderAll(); };
+    $("btn-nav-back")?.addEventListener("click", () => navigateHistory(-1));
+    $("btn-nav-forward")?.addEventListener("click", () => navigateHistory(1));
+    window.addEventListener("mousedown", (e) => {
+      if (e.button === 3 || e.button === 4) e.preventDefault();
+    }, true);
+    window.addEventListener("mouseup", (e) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        navigateHistory(-1);
+      } else if (e.button === 4) {
+        e.preventDefault();
+        navigateHistory(1);
+      }
+    }, true);
+    window.addEventListener("keydown", (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          navigateHistory(-1);
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          navigateHistory(1);
+        }
+      }
+    });
+    updateNavHistoryButtons();
     $("btn-refresh").onclick = async () => {
       $("btn-refresh").classList.add("spinning");
       if (isSpotifyMode()) {

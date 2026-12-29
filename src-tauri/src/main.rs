@@ -5077,8 +5077,67 @@ fn search_and_play(app: AppHandle, state: State<'_, SharedState>, query: String,
 
         let res = ensure_valid_access_token(&mut auth)
             .and_then(|token| fetch_suggested_music(&token, &query));
+        let strict_artist = label
+            .strip_prefix("Artist Mix:")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
         match res {
             Ok(raw_tracks) => {
+                let raw_tracks = if let Some(ref target_artist) = strict_artist {
+                    let norm = |s: &str| -> String {
+                        s.to_lowercase()
+                            .chars()
+                            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+                            .collect::<String>()
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    };
+                    let target_norm = norm(target_artist);
+                    let artist_matches = |cand: &str| -> bool {
+                        let cn = norm(cand);
+                        if cn.is_empty() || target_norm.is_empty() {
+                            return false;
+                        }
+                        if cn == target_norm {
+                            return true;
+                        }
+                        let padded_c = format!(" {cn} ");
+                        let padded_t = format!(" {target_norm} ");
+                        padded_c.contains(&padded_t)
+                    };
+                    let verified: Vec<_> = raw_tracks
+                        .iter()
+                        .filter(|t| {
+                            let cleaned = clean_artist_name(&t.artist);
+                            let eff = if is_record_label_channel(&cleaned) {
+                                extract_artist_from_title(&t.title).unwrap_or(cleaned)
+                            } else {
+                                cleaned
+                            };
+                            artist_matches(&eff)
+                        })
+                        .cloned()
+                        .collect();
+                    if !verified.is_empty() {
+                        verified
+                    } else {
+                        // Secondary fallback: label-uploaded videos formatted as "<Artist> - <Title>"
+                        let title_prefix: Vec<_> = raw_tracks
+                            .iter()
+                            .filter(|t| {
+                                extract_artist_from_title(&t.title)
+                                    .map(|a| artist_matches(&a))
+                                    .unwrap_or(false)
+                            })
+                            .cloned()
+                            .collect();
+                        if !title_prefix.is_empty() { title_prefix } else { raw_tracks }
+                    }
+                } else {
+                    raw_tracks
+                };
                 let coherent = if !locked_context.is_empty() && !is_podcast {
                     let f = filter_tracks_for_genre_coherence(
                         raw_tracks.clone(),
