@@ -163,7 +163,7 @@ pub fn fetch_lrclib_lyrics(artist: &str, title: &str, duration_sec: u32) -> Resu
                     .filter(|l| !l.is_empty())
                     .collect();
                 if !raw_lines.is_empty() {
-                    let total = (duration_sec.max(60)) as f32;
+                    let total = (if duration_sec >= 20 { duration_sec } else { 210 }) as f32;
                     let step = total / (raw_lines.len() as f32).max(1.0);
                     let lines = raw_lines
                         .into_iter()

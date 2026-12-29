@@ -2454,9 +2454,14 @@ fn trigger_lyrics_fetch(app: AppHandle, state: SharedState, force: bool) {
         }
         guard.lyrics_status = "Searching LRCLIB for lyrics...".to_string();
         let t = guard.current_track();
+        let effective_dur = if guard.lyrics_fetched_key == key && guard.lyrics_fetched_duration > 0 {
+            guard.lyrics_fetched_duration
+        } else {
+            t.duration_sec
+        };
         guard.lyrics_fetched_key = key.clone();
-        guard.lyrics_fetched_duration = t.duration_sec;
-        (key, t.artist, t.title, t.duration_sec)
+        guard.lyrics_fetched_duration = effective_dur;
+        (key, t.artist, t.title, effective_dur)
     };
 
     thread::spawn(move || {
@@ -6249,8 +6254,8 @@ fn main() {
                                     let cur_key = guard.current_lyrics_key();
                                     if !cur_key.is_empty()
                                         && guard.lyrics_fetched_key == cur_key
-                                        && guard.lyrics_fetched_duration > 0
-                                        && real_dur.abs_diff(guard.lyrics_fetched_duration) >= 6
+                                        && (guard.lyrics_fetched_duration == 0
+                                            || real_dur.abs_diff(guard.lyrics_fetched_duration) >= 6)
                                     {
                                         guard.lyrics_fetched_duration = real_dur;
                                         need_dur_lyrics_resync = true;

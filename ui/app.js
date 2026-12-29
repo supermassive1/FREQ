@@ -15051,6 +15051,15 @@
           } else if (coreUnchanged && activeTab === "nowplaying" && document.querySelector(".np-shell")) {
             skipMain = true;
             renderNowPlaying();
+          } else if (
+            coreUnchanged &&
+            activeTab === "home" &&
+            document.querySelector(".shelf-carousel") &&
+            (prev.home_shelves?.length || 0) === (next.home_shelves?.length || 0) &&
+            (prev.recent_tracks?.length || 0) === (next.recent_tracks?.length || 0) &&
+            (prev.taste_seeds?.length || 0) === (next.taste_seeds?.length || 0)
+          ) {
+            skipMain = true;
           }
         }
 
