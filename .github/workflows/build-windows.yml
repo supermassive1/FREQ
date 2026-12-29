@@ -79,6 +79,10 @@ jobs:
           }
           Set-Content -Path "release-notes.md" -Value ($notesLines -join [Environment]::NewLine) -Encoding UTF8
 
+          if ([string]::IsNullOrWhiteSpace($env:FREQ_YT_CLIENT_ID) -or $env:FREQ_YT_CLIENT_ID -match 'PASTE_' -or $env:FREQ_YT_CLIENT_ID -notmatch '^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$') {
+            throw "FREQ_YT_CLIENT_ID secret is missing, a placeholder, or invalid format!"
+          }
+          cargo clean -p freq --release --manifest-path src-tauri/Cargo.toml
           cargo build --release --manifest-path src-tauri/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
