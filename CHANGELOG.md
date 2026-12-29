@@ -1,3 +1,6 @@
+## v0.4.95
+- Embedded Google OAuth credentials in release builds for out-of-the-box sign-in on fresh installs.
+
 # FREQ Release Notes
 
 All notable feature updates, visual improvements, and bug fixes for **FREQ**.
