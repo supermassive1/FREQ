@@ -3559,7 +3559,7 @@
     const pct = Math.max(0, Math.min(100, Number(state.update_progress_pct || 0)));
     const progressMsg = (state.update_progress_msg || "").trim();
     const errMsg = (state.update_error || "").trim();
-    const curVer = state.version || "0.4.89";
+    const curVer = state.version || "0.4.90";
     const appVerEl = document.getElementById("app-version");
     if (appVerEl) appVerEl.textContent = "v" + curVer;
     const launcherVerEl = document.getElementById("launcher-version");
@@ -5769,6 +5769,18 @@
       artistDiscographyState.expandedTracksLoading = false;
       artistDiscographyState.expandedTracks = Array.isArray(tracks) ? tracks : [];
       artistDiscographyState.expandedTracksError = null;
+      if (artistDiscographyState.expandedTracks.length && invoke) {
+        const pfArtist = release.artist_credit || artistDiscographyState.artistName || "";
+        const pfAlbum = release.title || "";
+        invoke("prefetch_album_tracks", {
+          tracks: artistDiscographyState.expandedTracks.slice(0, 36).map((tr) => ({
+            artist: String(tr.artist || pfArtist),
+            title: String(tr.title || ""),
+            album: String(pfAlbum),
+            duration_sec: Math.max(0, Math.round(Number(tr.duration_sec) || 0))
+          }))
+        }).catch?.(() => {});
+      }
       renderCollectionView();
     } catch (err) {
       if (
@@ -6090,12 +6102,12 @@
       const cover = rel.artwork_verified ? (rel.cover_url || "") : "";
       if (!list.length && invoke) {
         try {
-          const fetched = await invoke("get_artist_release_tracks", {
+          const fetched = await invoke("get_release_tracks", {
             artistName,
-            releaseTitle: rel.title,
-            itunesCollectionId: Number(rel.itunes_collection_id) || 0,
-            deezerAlbumId: Number(rel.deezer_album_id) || 0,
-            mbReleaseGroupId: String(rel.mb_release_group_id || "")
+            releaseTitle: rel.title || "",
+            itunesCollectionId: Number(rel.itunes_collection_id || 0) || null,
+            deezerAlbumId: Number(rel.deezer_album_id || 0) || null,
+            mbReleaseGroupId: rel.mb_release_group_id || null
           });
           if (Array.isArray(fetched) && fetched.length) {
             list = fetched;
@@ -6134,9 +6146,21 @@
         duration_sec: Math.max(0, Math.round(Number(item.duration_sec) || 0)),
         lyrics: []
       }));
+      const clampedIdx = Math.max(0, Math.min(startIdx, ytTracks.length - 1));
+      if (state) {
+        state.tracks = ytTracks;
+        state.current_idx = clampedIdx;
+        state.position_sec = 0;
+        state.is_playing = true;
+        renderTransport();
+      }
+      main.querySelectorAll("[data-disco-track-idx]").forEach((r) => {
+        const active = Number(r.dataset.discoTrackIdx) === clampedIdx;
+        r.classList.toggle("is-playing", active);
+      });
       invoke?.("play_collection_tracks", {
         tracks: ytTracks,
-        startIdx,
+        startIdx: clampedIdx,
         label,
         playlistId: null,
         shuffle: false,
@@ -8529,7 +8553,31 @@
           npVideoIframePlaying = true;
           npVideoIframePos = 0;
         }
-        invoke("select_track", { idx: Number(row.dataset.idx) });
+        const nextIdx = Number(row.dataset.idx);
+        if (!Number.isFinite(nextIdx)) return;
+        if (state && Array.isArray(state.tracks) && state.tracks[nextIdx] && nextIdx !== state.current_idx) {
+          const prevQueueScroll = main.querySelector(".np-queue-list")?.scrollTop || 0;
+          state.current_idx = nextIdx;
+          state.position_sec = 0;
+          if (!isNpVideoAudioActive()) {
+            state.is_playing = true;
+          }
+          renderTransport();
+          if (npMediaTab !== "video" || state.tracks[nextIdx].video_id) {
+            renderNowPlaying();
+            const restoredQueue = main.querySelector(".np-queue-list");
+            if (restoredQueue && prevQueueScroll > 0) restoredQueue.scrollTop = prevQueueScroll;
+          } else {
+            main.querySelectorAll(".np-track-row[data-idx]").forEach((r) => {
+              const rIdx = Number(r.dataset.idx);
+              const isAct = rIdx === nextIdx;
+              r.classList.toggle("is-playing", isAct);
+              const numEl = r.querySelector(".disco-track-num");
+              if (numEl) numEl.innerHTML = isAct ? "&#9654;" : String(rIdx + 1);
+            });
+          }
+        }
+        invoke("select_track", { idx: nextIdx });
       });
     });
   }
@@ -9998,21 +10046,33 @@
       const previewStage = $("font-preview-stage");
       const previewName = $("font-preview-name");
       const previewBadge = $("font-preview-badge");
+      let fontHoverTimer = null;
       const updateFontPreview = (fontName, isPreviewOnly) => {
         if (!previewStage) return;
+        if (fontHoverTimer) {
+          clearTimeout(fontHoverTimer);
+          fontHoverTimer = null;
+        }
         if (!fontName) {
           previewStage.style.fontFamily = "";
           if (previewName) previewName.textContent = `${activeThemeObj.label} Default`;
           if (previewBadge) previewBadge.textContent = "Theme Default";
           return;
         }
-        ensureFontLoaded(fontName);
-        previewStage.style.fontFamily = fontCssStack(fontName);
         if (previewName) previewName.textContent = fontName;
         if (previewBadge) {
           previewBadge.textContent = !isPreviewOnly || activeFont.toLowerCase() === fontName.toLowerCase()
             ? "Applied"
             : "Live Preview";
+        }
+        if (!isPreviewOnly || loadedFonts.has(fontName)) {
+          ensureFontLoaded(fontName);
+          previewStage.style.fontFamily = fontCssStack(fontName);
+        } else {
+          fontHoverTimer = setTimeout(() => {
+            ensureFontLoaded(fontName);
+            previewStage.style.fontFamily = fontCssStack(fontName);
+          }, 110);
         }
       };
 
@@ -11903,7 +11963,7 @@
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">FREQ Version</div>
-                <div class="acct-field-val">v${esc(state.version || "0.4.89")}</div>
+                <div class="acct-field-val">v${esc(state.version || "0.4.90")}</div>
               </div>
               <div class="acct-field">
                 <div class="acct-field-label">Synced Playlists &amp; Folders</div>
@@ -12055,7 +12115,7 @@
         ];
         if (incDiag) {
           const d = cachedDiagnostics || {
-            version: state.version || "0.4.89",
+            version: state.version || "0.4.90",
             os: navigator.platform || "Windows",
             arch: "x64",
             theme: state.theme_mode || "Ambient",
@@ -12088,7 +12148,7 @@
           );
         }
         return {
-          subject: `[FREQ v${state.version || "0.4.89"}] ${cat}: ${sum}`,
+          subject: `[FREQ v${state.version || "0.4.90"}] ${cat}: ${sum}`,
           body: lines.join("\n"),
         };
       };

@@ -1,3 +1,9 @@
+## [v0.4.90] — 2026-12-28
+### Instant Track Switching, Prefetch Engine & Security Hardening
+- **Instant Discography & Now Playing Track Swaps:** Added 4-worker parallel background pre-resolution when opening Discography album drawers and queues, paired with optimistic single-frame UI transitions and scroll-position preservation for near-instant random track jumping.
+- **In-Memory Resolution Cache & Parallel Catalog Verification:** Added a 1,024-entry session cache for verified track video IDs and parallelized Apple Music + Deezer duration checks with fast 4.2s resolver timeouts.
+- **Playlist Import Upgrade, Slimmer IPC & Hardening:** Migrated playlist imports to the Topic- and duration-verified resolver (removing ~95 lines of legacy unfiltered code), trimmed per-track lyric buffers from IPC state snapshots, debounced font-grid hover stylesheet loads, and hardened `.gitignore` secret exclusions.
+
 ## [v0.4.89] — 2026-12-28
 ### Startup Hotfix & Launcher Version Sync
 - **Startup & Launcher Fix:** Resolved a JavaScript template syntax error in ui/app.js that prevented the Launcher Hub and UI controls from initializing in v0.4.88.

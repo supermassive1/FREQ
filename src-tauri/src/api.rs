@@ -419,6 +419,52 @@ fn metadata_agent() -> &'static ureq::Agent {
     })
 }
 
+fn fast_resolver_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_millis(4200))
+            .user_agent(&format!(
+                "FREQ-Desktop/{} (https://github.com/supermassive1/FREQ)",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .build()
+    })
+}
+
+fn norm_cache_token(s: &str) -> String {
+    s.trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn resolved_video_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, String)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (String, String)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub fn peek_cached_video_id(artist: &str, title: &str, album: &str) -> Option<(String, String)> {
+    let n_art = norm_cache_token(&clean_artist_name(artist));
+    let n_tit = norm_cache_token(title);
+    if n_art.is_empty() || n_tit.is_empty() {
+        return None;
+    }
+    let n_alb = norm_cache_token(album);
+    let guard = resolved_video_cache().lock().ok()?;
+    if !n_alb.is_empty() {
+        if let Some(hit) = guard.get(&format!("{n_art}|{n_tit}|{n_alb}")) {
+            return Some(hit.clone());
+        }
+    }
+    guard.get(&format!("{n_art}|{n_tit}|")).cloned()
+}
+
 fn format_ureq_err(context: &str, err: ureq::Error) -> String {
     match err {
         ureq::Error::Status(403, _) => {
@@ -1493,43 +1539,6 @@ pub fn fetch_listenbrainz_fresh_releases(seed_artists: &[String]) -> Result<Vec<
     Ok(releases)
 }
 
-pub fn resolve_video_id_zero_quota(artist: &str, title: &str) -> Option<String> {
-    let clean_artist = artist.trim();
-    let clean_title = title.trim();
-    let query = if clean_artist.is_empty() {
-        format!("{clean_title} official audio")
-    } else {
-        format!("{clean_artist} {clean_title} official audio")
-    };
-    let q_trimmed = query.trim();
-    if q_trimmed.is_empty() {
-        return None;
-    }
-
-    let url = format!(
-        "https://www.youtube.com/results?search_query={}",
-        urlencoding::encode(q_trimmed)
-    );
-    let html = browser_agent()
-        .get(&url)
-        .set("Accept-Language", "en-US,en;q=0.9")
-        .call()
-        .ok()?
-        .into_string()
-        .ok()?;
-
-    // Extract the first videoRenderer videoId from YouTube's embedded ytInitialData JSON
-    let marker = "\"videoRenderer\":{\"videoId\":\"";
-    if let Some(pos) = html.find(marker) {
-        let rest = &html[pos + marker.len()..];
-        let vid: String = rest.chars().take_while(|c| *c != '"').collect();
-        if vid.len() == 11 {
-            return Some(vid);
-        }
-    }
-    None
-}
-
 fn extract_yt_initial_data(html: &str) -> Option<serde_json::Value> {
     let markers = [
         "var ytInitialData = ",
@@ -1585,10 +1594,13 @@ fn collect_yt_search_renderers(
     seen_pls: &mut std::collections::HashSet<String>,
     seen_chs: &mut std::collections::HashSet<String>,
 ) {
+    if tracks.len() >= 10 && playlists.len() >= 6 && artists.len() >= 4 {
+        return;
+    }
     match val {
         serde_json::Value::Object(map) => {
             if let Some(vr) = map.get("videoRenderer") {
-                if tracks.len() < 18 {
+                if tracks.len() < 10 {
                     let vid = vr
                         .get("videoId")
                         .and_then(|v| v.as_str())
@@ -2428,16 +2440,14 @@ pub fn lookup_official_catalog_duration(artist: &str, title: &str, album: &str) 
     if clean_art.is_empty() || clean_tit.is_empty() {
         return None;
     }
-    let n_art = norm_match_text(&clean_art);
-    let n_tit = norm_match_text(clean_tit);
-    let n_alb = norm_match_text(album.trim());
+    let n_art = norm_cache_token(&clean_art);
+    let n_tit = norm_cache_token(clean_tit);
+    let n_alb = norm_cache_token(album.trim());
     if n_art.is_empty() || n_tit.is_empty() {
         return None;
     }
 
-    let agent = metadata_agent();
-
-    // 1. Apple Music / iTunes Song Lookup
+    let agent = fast_resolver_agent();
     let itunes_q = if !album.trim().is_empty() {
         format!("{clean_art} {clean_tit} {}", album.trim())
     } else {
@@ -2447,103 +2457,98 @@ pub fn lookup_official_catalog_duration(artist: &str, title: &str, album: &str) 
         "https://itunes.apple.com/search?term={}&entity=song&limit=8",
         urlencoding::encode(itunes_q.trim())
     );
-    let mut best_itunes: Option<(i32, u32)> = None;
-    if let Ok(resp) = agent.get(&itunes_url).call() {
-        if let Ok(val) = resp.into_json::<serde_json::Value>() {
-            if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
-                for item in arr {
-                    let i_art = norm_match_text(item.get("artistName").and_then(|v| v.as_str()).unwrap_or(""));
-                    let i_tit = norm_match_text(item.get("trackName").and_then(|v| v.as_str()).unwrap_or(""));
-                    let i_alb = norm_match_text(item.get("collectionName").and_then(|v| v.as_str()).unwrap_or(""));
-                    let dur_ms = item.get("trackTimeMillis").and_then(|v| v.as_u64()).unwrap_or(0);
-                    let dur_sec = (dur_ms / 1000) as u32;
-                    if dur_sec < 20 || i_art.is_empty() || i_tit.is_empty() {
-                        continue;
-                    }
-                    if !(i_art == n_art || i_art.contains(&n_art) || n_art.contains(&i_art)) {
-                        continue;
-                    }
-                    if !(i_tit == n_tit || i_tit.starts_with(&n_tit) || n_tit.starts_with(&i_tit)) {
-                        continue;
-                    }
-                    // Skip live/remix/commentary editions if studio track wasn't asking for them
-                    let i_pad = format!(" {i_tit} ");
-                    let e_pad = format!(" {n_tit} ");
-                    if ["live", "remix", "commentary", "demo", "instrumental"]
-                        .iter()
-                        .any(|k| i_pad.contains(&format!(" {k} ")) && !e_pad.contains(&format!(" {k} ")))
-                    {
-                        continue;
-                    }
-                    let mut sc = 50;
-                    if i_tit == n_tit { sc += 40; }
-                    if i_art == n_art { sc += 30; }
-                    if !n_alb.is_empty() && (i_alb == n_alb || i_alb.contains(&n_alb)) {
-                        sc += 45;
-                    }
-                    if best_itunes.map(|b| sc > b.0).unwrap_or(true) {
-                        best_itunes = Some((sc, dur_sec));
-                    }
-                }
-            }
-        }
-    }
-    if let Some((sc, dur)) = best_itunes {
-        if sc >= 95 {
-            return Some(dur);
-        }
-    }
-
-    // 2. Deezer Track Lookup
     let dz_q = format!("artist:\"{clean_art}\" track:\"{clean_tit}\"");
     let dz_url = format!(
         "https://api.deezer.com/search/track?q={}&limit=8",
         urlencoding::encode(&dz_q)
     );
-    let mut best_dz: Option<(i32, u32)> = None;
-    if let Ok(resp) = agent.get(&dz_url).call() {
-        if let Ok(val) = resp.into_json::<serde_json::Value>() {
-            if let Some(arr) = val.get("data").and_then(|v| v.as_array()) {
-                for item in arr {
-                    let d_art = norm_match_text(item.pointer("/artist/name").and_then(|v| v.as_str()).unwrap_or(""));
-                    let d_tit = norm_match_text(item.get("title").and_then(|v| v.as_str()).unwrap_or(""));
-                    let d_alb = norm_match_text(item.pointer("/album/title").and_then(|v| v.as_str()).unwrap_or(""));
-                    let dur_sec = item.get("duration").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
-                    if dur_sec < 20 || d_art.is_empty() || d_tit.is_empty() {
-                        continue;
-                    }
-                    if !(d_art == n_art || d_art.contains(&n_art) || n_art.contains(&d_art)) {
-                        continue;
-                    }
-                    if !(d_tit == n_tit || d_tit.starts_with(&n_tit) || n_tit.starts_with(&d_tit)) {
-                        continue;
-                    }
-                    let d_pad = format!(" {d_tit} ");
-                    let e_pad = format!(" {n_tit} ");
-                    if ["live", "remix", "commentary", "demo", "instrumental"]
-                        .iter()
-                        .any(|k| d_pad.contains(&format!(" {k} ")) && !e_pad.contains(&format!(" {k} ")))
-                    {
-                        continue;
-                    }
-                    let mut sc = 50;
-                    if d_tit == n_tit { sc += 40; }
-                    if d_art == n_art { sc += 30; }
-                    if !n_alb.is_empty() && (d_alb == n_alb || d_alb.contains(&n_alb)) {
-                        sc += 45;
-                    }
-                    if best_dz.map(|b| sc > b.0).unwrap_or(true) {
-                        best_dz = Some((sc, dur_sec));
-                    }
+
+    let (best_itunes, best_dz) = std::thread::scope(|s| {
+        let h_it = s.spawn(|| -> Option<(i32, u32)> {
+            let resp = agent.get(&itunes_url).call().ok()?;
+            let val = resp.into_json::<serde_json::Value>().ok()?;
+            let arr = val.get("results")?.as_array()?;
+            let mut best: Option<(i32, u32)> = None;
+            let e_pad = format!(" {n_tit} ");
+            for item in arr {
+                let i_art = norm_cache_token(item.get("artistName").and_then(|v| v.as_str()).unwrap_or(""));
+                let i_tit = norm_cache_token(item.get("trackName").and_then(|v| v.as_str()).unwrap_or(""));
+                let i_alb = norm_cache_token(item.get("collectionName").and_then(|v| v.as_str()).unwrap_or(""));
+                let dur_sec = (item.get("trackTimeMillis").and_then(|v| v.as_u64()).unwrap_or(0) / 1000) as u32;
+                if dur_sec < 20 || i_art.is_empty() || i_tit.is_empty() {
+                    continue;
+                }
+                if !(i_art == n_art || i_art.contains(&n_art) || n_art.contains(&i_art)) {
+                    continue;
+                }
+                if !(i_tit == n_tit || i_tit.starts_with(&n_tit) || n_tit.starts_with(&i_tit)) {
+                    continue;
+                }
+                let i_pad = format!(" {i_tit} ");
+                if ["live", "remix", "commentary", "demo", "instrumental"]
+                    .iter()
+                    .any(|k| i_pad.contains(&format!(" {k} ")) && !e_pad.contains(&format!(" {k} ")))
+                {
+                    continue;
+                }
+                let mut sc = 50;
+                if i_tit == n_tit { sc += 40; }
+                if i_art == n_art { sc += 30; }
+                if !n_alb.is_empty() && (i_alb == n_alb || i_alb.contains(&n_alb)) {
+                    sc += 45;
+                }
+                if best.map(|b| sc > b.0).unwrap_or(true) {
+                    best = Some((sc, dur_sec));
                 }
             }
-        }
-    }
+            best
+        });
+
+        let h_dz = s.spawn(|| -> Option<(i32, u32)> {
+            let resp = agent.get(&dz_url).call().ok()?;
+            let val = resp.into_json::<serde_json::Value>().ok()?;
+            let arr = val.get("data")?.as_array()?;
+            let mut best: Option<(i32, u32)> = None;
+            let e_pad = format!(" {n_tit} ");
+            for item in arr {
+                let d_art = norm_cache_token(item.pointer("/artist/name").and_then(|v| v.as_str()).unwrap_or(""));
+                let d_tit = norm_cache_token(item.get("title").and_then(|v| v.as_str()).unwrap_or(""));
+                let d_alb = norm_cache_token(item.pointer("/album/title").and_then(|v| v.as_str()).unwrap_or(""));
+                let dur_sec = item.get("duration").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                if dur_sec < 20 || d_art.is_empty() || d_tit.is_empty() {
+                    continue;
+                }
+                if !(d_art == n_art || d_art.contains(&n_art) || n_art.contains(&d_art)) {
+                    continue;
+                }
+                if !(d_tit == n_tit || d_tit.starts_with(&n_tit) || n_tit.starts_with(&d_tit)) {
+                    continue;
+                }
+                let d_pad = format!(" {d_tit} ");
+                if ["live", "remix", "commentary", "demo", "instrumental"]
+                    .iter()
+                    .any(|k| d_pad.contains(&format!(" {k} ")) && !e_pad.contains(&format!(" {k} ")))
+                {
+                    continue;
+                }
+                let mut sc = 50;
+                if d_tit == n_tit { sc += 40; }
+                if d_art == n_art { sc += 30; }
+                if !n_alb.is_empty() && (d_alb == n_alb || d_alb.contains(&n_alb)) {
+                    sc += 45;
+                }
+                if best.map(|b| sc > b.0).unwrap_or(true) {
+                    best = Some((sc, dur_sec));
+                }
+            }
+            best
+        });
+
+        (h_it.join().ok().flatten(), h_dz.join().ok().flatten())
+    });
 
     match (best_itunes, best_dz) {
-        (Some((si, di)), Some((sd, dd))) => {
-            if si >= sd { Some(di) } else { Some(dd) }
-        }
+        (Some((si, di)), Some((sd, dd))) => if si >= sd { Some(di) } else { Some(dd) },
         (Some((_, di)), None) => Some(di),
         (None, Some((_, dd))) => Some(dd),
         (None, None) => None,
@@ -2794,6 +2799,36 @@ pub fn resolve_video_id_for_track(
     album: &str,
     expected_dur: u32,
 ) -> Result<(String, String), String> {
+    if let Some(hit) = peek_cached_video_id(artist, title, album) {
+        return Ok(hit);
+    }
+    let res = resolve_video_id_for_track_uncached(token, artist, title, album, expected_dur)?;
+    let n_art = norm_cache_token(&clean_artist_name(artist));
+    let n_tit = norm_cache_token(title);
+    let n_alb = norm_cache_token(album);
+    if !n_art.is_empty() && !n_tit.is_empty() {
+        if let Ok(mut guard) = resolved_video_cache().lock() {
+            if guard.len() >= 1024 {
+                guard.clear();
+            }
+            guard.insert(format!("{n_art}|{n_tit}|{n_alb}"), res.clone());
+            if !n_alb.is_empty() {
+                guard
+                    .entry(format!("{n_art}|{n_tit}|"))
+                    .or_insert_with(|| res.clone());
+            }
+        }
+    }
+    Ok(res)
+}
+
+fn resolve_video_id_for_track_uncached(
+    token: Option<&str>,
+    artist: &str,
+    title: &str,
+    album: &str,
+    expected_dur: u32,
+) -> Result<(String, String), String> {
     let clean_artist = clean_artist_name(artist);
     let clean_artist = if clean_artist.is_empty() { artist.trim() } else { clean_artist.as_str() };
     let clean_title = title.trim();
@@ -2964,66 +2999,6 @@ pub fn resolve_video_id_for_track(
         "No official duration-verified release found on YouTube for '{clean_artist} — {clean_title}'."
     ))
 }
-pub fn resolve_video_id_recursive(
-    token: &str,
-    artist: &str,
-    title: &str,
-    attempt: u8,
-) -> Result<(String, String), String> {
-    let clean_artist = artist.trim();
-    let clean_title = title.trim();
-
-    let (query, use_music_cat) = match attempt {
-        0 => (format!("{clean_artist} {clean_title} official audio"), true),
-        1 => (format!("{clean_artist} {clean_title}"), true),
-        _ => (clean_title.to_string(), false),
-    };
-
-    let q_trimmed = query.trim();
-    if q_trimmed.is_empty() {
-        return Err("Track has no title or artist to search on YouTube.".to_string());
-    }
-
-    let url = if use_music_cat {
-        format!(
-            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoCategoryId=10&videoEmbeddable=true&maxResults=1&q={}",
-            urlencoding::encode(q_trimmed)
-        )
-    } else {
-        format!(
-            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q={}",
-            urlencoding::encode(q_trimmed)
-        )
-    };
-
-    let resp = http_agent()
-        .get(&url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .call()
-        .map_err(|e| format_ureq_err("YouTube ID lookup error", e))?;
-
-    let data: SearchListResponse = resp
-        .into_json()
-        .map_err(|e| format!("YouTube ID lookup parse error: {e}"))?;
-
-    if let Some(first) = data.items.unwrap_or_default().into_iter().next() {
-        if let Some(vid) = first.id.video_id.filter(|s| !s.trim().is_empty()) {
-            let raw_thumb = first
-                .snippet
-                .thumbnails
-                .map(|t| t.best_url())
-                .unwrap_or_default();
-            return Ok((vid.clone(), upgrade_artwork_url(&raw_thumb, &vid)));
-        }
-    }
-
-    if attempt < 2 {
-        return resolve_video_id_recursive(token, artist, title, attempt + 1);
-    }
-
-    Err(format!("No playable YouTube ID found for '{clean_artist} — {clean_title}'."))
-}
-
 pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackItem>, String> {
     let mut effective_seed = seed_query.trim().to_string();
     if effective_seed.is_empty() {

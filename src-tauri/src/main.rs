@@ -2345,10 +2345,10 @@ impl BackendState {
             spotify_redirect_uri: SPOTIFY_LOOPBACK_REDIRECT_URI.to_string(),
             onboarding_dismissed: self.store.onboarding_dismissed,
             status: self.status.clone(),
-            tracks: self.tracks.clone(),
+            tracks: self.tracks.iter().map(|t| { let mut c = t.clone(); c.lyrics.clear(); c }).collect(),
             playlists: self.playlists.clone(),
             playlist_folders: self.store.playlist_folders.clone(),
-            liked_tracks: self.liked_tracks.clone(),
+            liked_tracks: self.liked_tracks.iter().map(|t| { let mut c = t.clone(); c.lyrics.clear(); c }).collect(),
             subscribed_artists: enriched_subscribed,
             fresh_releases: enriched_fresh,
             selected_playlist_id: self.selected_playlist_id.clone(),
@@ -2505,6 +2505,16 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
         guard.position_sec = 0.0;
         guard.listened_sec = 0.0;
         guard.scrobbled_this_track = false;
+        for item in guard.tracks.iter_mut() {
+            if item.video_id.trim().len() != 11 {
+                if let Some((cv, ct)) = api::peek_cached_video_id(&item.artist, &item.title, &item.album) {
+                    item.video_id = cv;
+                    if item.thumbnail_url.trim().is_empty() && !ct.is_empty() {
+                        item.thumbnail_url = ct;
+                    }
+                }
+            }
+        }
         let t = guard.tracks[idx].clone();
         logger::log_event("QUEUE", &format!("select_track idx={idx}: '{} — {}' video_id='{}'", t.artist, t.title, t.video_id));
         let vid_trimmed = t.video_id.trim();
@@ -2531,6 +2541,7 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
     };
 
     emit_snapshot(&app, &state);
+    spawn_queue_video_prefetch(state.clone(), idx);
     trigger_lyrics_fetch(app.clone(), state.clone(), false);
     trigger_artist_graph_fetch(app.clone(), state.clone());
 
@@ -4653,11 +4664,11 @@ fn execute_playlist_import(
                 );
                 let resolved_vid = if let Some(vid) = local_vid_map.get(&local_key) {
                     Some(vid.clone())
-                } else if let Some(vid) = api::resolve_video_id_zero_quota(&tr.artist, &tr.title) {
+                } else if let Ok((vid, _)) = api::resolve_video_id_for_track(None, &tr.artist, &tr.title, "", 0) {
                     Some(vid)
                 } else if api_fallback_used < 10 {
                     api_fallback_used += 1;
-                    api::resolve_video_id_recursive(&token, &tr.artist, &tr.title, 0)
+                    api::resolve_video_id_for_track(Some(&token), &tr.artist, &tr.title, "", 0)
                         .ok()
                         .map(|(v, _)| v)
                         .filter(|v| !v.is_empty())
@@ -4884,7 +4895,7 @@ fn process_pending_batch_wave(app: &AppHandle, shared: &SharedState, force_now: 
             put_back.push(tr);
             continue;
         }
-        if let Some(vid) = api::resolve_video_id_zero_quota(&tr.artist, &tr.title) {
+        if let Ok((vid, _)) = api::resolve_video_id_for_track(None, &tr.artist, &tr.title, "", 0) {
             match api::add_video_to_youtube_playlist(&token, &batch.playlist_id, &vid) {
                 Ok(()) => {
                     added += 1;
@@ -6541,7 +6552,8 @@ fn main() {
             discord_bot_play_selection,
             discord_bot_control,
             ensure_local_discord_bot,
-            stop_local_discord_bot
+            stop_local_discord_bot,
+            prefetch_album_tracks
         ])
         .build(tauri::generate_context!())
         .expect("error while building FREQ Tauri application")
@@ -8165,6 +8177,163 @@ fn ensure_local_discord_bot() -> Result<String, String> {
     {
         Ok("external".to_string())
     }
+}
+
+
+static QUEUE_PREFETCH_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DISCO_PREFETCH_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn spawn_queue_video_prefetch(state: SharedState, center_idx: usize) {
+    let my_gen = QUEUE_PREFETCH_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let jobs: Vec<(String, String, String, String, u32)> = {
+        let mut guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let mut candidates: Vec<(usize, String, String, String, String, u32)> = Vec::new();
+        for (i, tr) in guard.tracks.iter_mut().enumerate() {
+            if tr.video_id.trim().len() == 11 {
+                continue;
+            }
+            if let Some((cv, ct)) = api::peek_cached_video_id(&tr.artist, &tr.title, &tr.album) {
+                tr.video_id = cv;
+                if tr.thumbnail_url.trim().is_empty() && !ct.is_empty() {
+                    tr.thumbnail_url = ct;
+                }
+                continue;
+            }
+            if i == center_idx || tr.title.trim().is_empty() {
+                continue;
+            }
+            candidates.push((
+                i,
+                tr.id.clone(),
+                tr.artist.clone(),
+                tr.title.clone(),
+                tr.album.clone(),
+                tr.duration_sec,
+            ));
+        }
+        candidates.sort_by_key(|(i, _, _, _, _, _)| {
+            if *i > center_idx {
+                (*i - center_idx) * 2 - 1
+            } else {
+                (center_idx - *i) * 2
+            }
+        });
+        candidates
+            .into_iter()
+            .take(36)
+            .map(|(_, id, a, t, al, d)| (id, a, t, al, d))
+            .collect()
+    };
+
+    if jobs.is_empty() {
+        return;
+    }
+
+    let worker_count = jobs.len().min(4);
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(
+        jobs.into_iter().collect::<std::collections::VecDeque<_>>(),
+    ));
+
+    for _ in 0..worker_count {
+        let q = std::sync::Arc::clone(&queue);
+        let st = state.clone();
+        thread::spawn(move || {
+            loop {
+                if QUEUE_PREFETCH_GEN.load(std::sync::atomic::Ordering::Relaxed) != my_gen {
+                    break;
+                }
+                let next_job = q.lock().ok().and_then(|mut g| g.pop_front());
+                let (track_id, artist, title, album, dur) = match next_job {
+                    Some(j) => j,
+                    None => break,
+                };
+                if api::peek_cached_video_id(&artist, &title, &album).is_none() {
+                    let _ = api::resolve_video_id_for_track(None, &artist, &title, &album, dur);
+                }
+                if let Some((vid, thumb)) = api::peek_cached_video_id(&artist, &title, &album) {
+                    if let Ok(mut guard) = st.lock() {
+                        for item in guard.tracks.iter_mut() {
+                            if item.id == track_id && item.video_id.trim().len() != 11 {
+                                item.video_id = vid.clone();
+                                if item.thumbnail_url.trim().is_empty() && !thumb.is_empty() {
+                                    item.thumbnail_url = thumb.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[derive(Clone, serde::Deserialize)]
+struct PrefetchTrackReq {
+    #[serde(default)]
+    artist: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    album: String,
+    #[serde(default, alias = "durationSec")]
+    duration_sec: u32,
+}
+
+#[tauri::command]
+fn prefetch_album_tracks(state: State<'_, SharedState>, tracks: Vec<PrefetchTrackReq>) -> Result<(), String> {
+    let my_gen = DISCO_PREFETCH_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let jobs: Vec<PrefetchTrackReq> = tracks
+        .into_iter()
+        .filter(|t| !t.title.trim().is_empty() && api::peek_cached_video_id(&t.artist, &t.title, &t.album).is_none())
+        .take(36)
+        .collect();
+
+    if jobs.is_empty() {
+        return Ok(());
+    }
+
+    let worker_count = jobs.len().min(4);
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(
+        jobs.into_iter().collect::<std::collections::VecDeque<_>>(),
+    ));
+    let st_shared = state.inner().clone();
+
+    for _ in 0..worker_count {
+        let q = std::sync::Arc::clone(&queue);
+        let st = st_shared.clone();
+        thread::spawn(move || {
+            loop {
+                if DISCO_PREFETCH_GEN.load(std::sync::atomic::Ordering::Relaxed) != my_gen {
+                    break;
+                }
+                let job = match q.lock().ok().and_then(|mut g| g.pop_front()) {
+                    Some(j) => j,
+                    None => break,
+                };
+                if let Ok((vid, thumb)) =
+                    api::resolve_video_id_for_track(None, &job.artist, &job.title, &job.album, job.duration_sec)
+                {
+                    if let Ok(mut guard) = st.lock() {
+                        for item in guard.tracks.iter_mut() {
+                            if item.video_id.trim().len() != 11
+                                && item.title.eq_ignore_ascii_case(&job.title)
+                                && (job.album.is_empty() || item.album.eq_ignore_ascii_case(&job.album))
+                            {
+                                item.video_id = vid.clone();
+                                if item.thumbnail_url.trim().is_empty() && !thumb.is_empty() {
+                                    item.thumbnail_url = thumb.clone();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+    Ok(())
 }
 
 #[tauri::command]
