@@ -5283,12 +5283,22 @@ fn rate_current_track(app: AppHandle, state: State<'_, SharedState>, rating: Str
     let (track, mut auth, signed_in) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         let t = guard.current_track();
-        if rating.eq_ignore_ascii_case("dislike") && !t.video_id.trim().is_empty() {
-            guard.store.record_dislike(&t.video_id, &t.artist);
-            let _ = guard.store.save();
+        if !t.video_id.trim().is_empty() {
+            if rating.eq_ignore_ascii_case("like") {
+                if !guard.liked_tracks.iter().any(|x| x.video_id == t.video_id) {
+                    guard.liked_tracks.insert(0, t.clone());
+                }
+            } else if rating.eq_ignore_ascii_case("none") {
+                guard.liked_tracks.retain(|x| x.video_id != t.video_id);
+            } else if rating.eq_ignore_ascii_case("dislike") {
+                guard.liked_tracks.retain(|x| x.video_id != t.video_id);
+                guard.store.record_dislike(&t.video_id, &t.artist);
+                let _ = guard.store.save();
+            }
         }
         (t, guard.store.yt_auth.clone(), guard.is_signed_in())
     };
+    emit_snapshot(&app, &state);
     if !signed_in || track.video_id.trim().is_empty() {
         return Ok(());
     }
@@ -5297,7 +5307,13 @@ fn rate_current_track(app: AppHandle, state: State<'_, SharedState>, rating: Str
             .and_then(|token| rate_youtube_video(&token, &track.video_id, &rating));
         match res {
             Ok(()) => {
-                let verb = if rating == "like" { "Liked" } else { "Disliked" };
+                let verb = if rating.eq_ignore_ascii_case("like") {
+                    "Liked"
+                } else if rating.eq_ignore_ascii_case("none") {
+                    "Unliked"
+                } else {
+                    "Disliked"
+                };
                 emit_toast(&app, format!("{verb} '{}' on YouTube Music.", track.title), false);
             }
             Err(err) => emit_toast(&app, err, true),
@@ -5310,19 +5326,30 @@ fn rate_current_track(app: AppHandle, state: State<'_, SharedState>, rating: Str
 fn rate_track(app: AppHandle, state: State<'_, SharedState>, track: TrackItem, rating: String) -> Result<(), String> {
     let (mut auth, signed_in) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
-        if rating.eq_ignore_ascii_case("like") && !track.video_id.trim().is_empty() {
-            if !guard.liked_tracks.iter().any(|t| t.video_id == track.video_id) {
-                guard.liked_tracks.insert(0, track.clone());
+        if !track.video_id.trim().is_empty() {
+            if rating.eq_ignore_ascii_case("like") {
+                if !guard.liked_tracks.iter().any(|t| t.video_id == track.video_id) {
+                    guard.liked_tracks.insert(0, track.clone());
+                }
+            } else if rating.eq_ignore_ascii_case("none") {
+                guard.liked_tracks.retain(|t| t.video_id != track.video_id);
+            } else if rating.eq_ignore_ascii_case("dislike") {
+                guard.liked_tracks.retain(|t| t.video_id != track.video_id);
+                guard.store.record_dislike(&track.video_id, &track.artist);
+                let _ = guard.store.save();
             }
-        } else if rating.eq_ignore_ascii_case("dislike") && !track.video_id.trim().is_empty() {
-            guard.store.record_dislike(&track.video_id, &track.artist);
-            let _ = guard.store.save();
         }
         (guard.store.yt_auth.clone(), guard.is_signed_in())
     };
     emit_snapshot(&app, &state);
     if !signed_in || track.video_id.trim().is_empty() {
-        let verb = if rating.eq_ignore_ascii_case("like") { "Liked" } else { "Disliked" };
+        let verb = if rating.eq_ignore_ascii_case("like") {
+            "Liked"
+        } else if rating.eq_ignore_ascii_case("none") {
+            "Unliked"
+        } else {
+            "Disliked"
+        };
         emit_toast(&app, format!("{verb} '{}'.", track.title), false);
         return Ok(());
     }
@@ -5331,7 +5358,13 @@ fn rate_track(app: AppHandle, state: State<'_, SharedState>, track: TrackItem, r
             .and_then(|token| rate_youtube_video(&token, &track.video_id, &rating));
         match res {
             Ok(()) => {
-                let verb = if rating.eq_ignore_ascii_case("like") { "Liked" } else { "Disliked" };
+                let verb = if rating.eq_ignore_ascii_case("like") {
+                    "Liked"
+                } else if rating.eq_ignore_ascii_case("none") {
+                    "Unliked"
+                } else {
+                    "Disliked"
+                };
                 emit_toast(&app, format!("{verb} '{}' on YouTube Music.", track.title), false);
             }
             Err(err) => emit_toast(&app, err, true),
@@ -5350,14 +5383,24 @@ fn add_current_to_playlist(app: AppHandle, state: State<'_, SharedState>, playli
         emit_toast(&app, "Track video ID is not resolved yet.".to_string(), true);
         return Ok(());
     }
+    let shared = state.inner().clone();
     thread::spawn(move || {
         let res = ensure_valid_access_token(&mut auth).and_then(|token| {
             add_video_to_youtube_playlist(&token, &playlist_id, &track.video_id)?;
-            let _ = rate_youtube_video(&token, &track.video_id, "like");
             Ok(())
         });
         match res {
-            Ok(()) => emit_toast(&app, format!("Added '{}' to '{}'.", track.title, playlist_title), false),
+            Ok(()) => {
+                if let Ok(mut guard) = shared.lock() {
+                    for pl in &mut guard.playlists {
+                        if pl.id == playlist_id {
+                            pl.item_count = pl.item_count.saturating_add(1);
+                        }
+                    }
+                }
+                emit_snapshot(&app, &shared);
+                emit_toast(&app, format!("Added '{}' to '{}'.", track.title, playlist_title), false);
+            }
             Err(err) => emit_toast(&app, err, true),
         }
     });
@@ -5596,7 +5639,6 @@ fn create_playlist_with_current_track(
             if add_video_to_youtube_playlist(&token, &new_id, vid).is_ok() {
                 added_track = true;
             }
-            let _ = rate_youtube_video(&token, vid, "like");
         }
 
         let mut next_playlists = fetch_user_playlists(&token).unwrap_or_default();
@@ -6671,6 +6713,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            get_artist_orbit,
+            get_genre_iceberg,
             bootstrap_profile,
             start_google_signin,
             save_youtube_oauth_credentials,
@@ -6847,6 +6891,20 @@ async fn get_artist_info(
     })
         .await
         .map_err(|e| format!("Artist info lookup failed: {e}"))
+}
+
+#[tauri::command]
+async fn get_artist_orbit(artist_name: String) -> Result<lastfm::ArtistOrbitResult, String> {
+    tauri::async_runtime::spawn_blocking(move || lastfm::fetch_artist_orbit("", &artist_name))
+        .await
+        .map_err(|e| format!("Artist orbit worker failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_genre_iceberg(genre_name: String) -> Result<lastfm::GenreIcebergResult, String> {
+    tauri::async_runtime::spawn_blocking(move || lastfm::fetch_genre_iceberg("", &genre_name))
+        .await
+        .map_err(|e| format!("Genre iceberg worker failed: {e}"))?
 }
 
 #[tauri::command]

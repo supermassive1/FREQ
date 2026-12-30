@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.11) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.2) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.11) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.2) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -5561,8 +5561,9 @@
         e.stopPropagation();
         const track = h.quick_picks[Number(btn.dataset.likeQp)];
         if (!track) return;
-        btn.classList.add("liked");
-        invoke("rate_track", { track, rating: "like" });
+        const isAlreadyLiked = (state?.liked_tracks || []).some((x) => x.video_id && x.video_id === track.video_id);
+        btn.classList.toggle("liked", !isAlreadyLiked);
+        invoke("rate_track", { track, rating: isAlreadyLiked ? "none" : "like" });
       });
     });
     main.querySelectorAll("[data-mix-qp]").forEach((btn) => {
@@ -7170,8 +7171,9 @@
           spToggleLike(t);
           return;
         }
-        btn.classList.add("liked");
-        invoke("rate_track", { track: t, rating: "like" });
+        const isAlreadyLiked = (state?.liked_tracks || []).some((x) => x.video_id && x.video_id === t.video_id);
+        btn.classList.toggle("liked", !isAlreadyLiked);
+        invoke("rate_track", { track: t, rating: isAlreadyLiked ? "none" : "like" });
       });
     });
     main.querySelectorAll("[data-col-info]").forEach((btn) => {
@@ -7341,12 +7343,320 @@
     });
   }
 
+  // --- v0.5.2: Artist Orbit & Genre Iceberg ---
+  let exploreSubMode = "feed"; // "feed" | "orbit" | "iceberg"
+  const orbitState = { query: "", loading: false, error: "", data: null, selected: null };
+  const icebergState = { query: "synthwave", loading: false, error: "", data: null };
+  const ICEBERG_QUICK_GENRES = [
+    "synthwave", "shoegaze", "post-punk", "metal", "indie rock",
+    "ambient", "drum and bass", "vaporwave", "jazz", "lo-fi"
+  ];
+
+  function renderDiscoverModeTabs() {
+    return `
+      <div class="discover-mode-tabs" role="tablist" aria-label="Discover mode">
+        <button type="button" class="discover-mode-btn ${exploreSubMode === "feed" ? "active" : ""}" data-explore-submode="feed">Feed</button>
+        <button type="button" class="discover-mode-btn ${exploreSubMode === "orbit" ? "active" : ""}" data-explore-submode="orbit">Artist Orbit</button>
+        <button type="button" class="discover-mode-btn ${exploreSubMode === "iceberg" ? "active" : ""}" data-explore-submode="iceberg">Genre Iceberg</button>
+      </div>
+    `;
+  }
+
+  async function loadArtistOrbit(artistName) {
+    const clean = cleanArtist(artistName || "").trim();
+    if (!clean) return;
+    orbitState.query = clean;
+    orbitState.loading = true;
+    orbitState.error = "";
+    orbitState.selected = null;
+    if (activeTab === "explore" && exploreSubMode === "orbit") renderExplore();
+    try {
+      const res = await invoke("get_artist_orbit", { artistName: clean });
+      orbitState.data = res;
+      orbitState.selected = res?.nodes?.[0] || null;
+    } catch (e) {
+      orbitState.error = String(e || "Failed to load Artist Orbit.");
+      orbitState.data = null;
+    } finally {
+      orbitState.loading = false;
+      if (activeTab === "explore" && exploreSubMode === "orbit") renderExplore();
+    }
+  }
+
+  function openArtistOrbit(artistName) {
+    const seed = cleanArtist(artistName || currentTrack()?.artist || "").trim();
+    activeTab = "explore";
+    exploreSubMode = "orbit";
+    renderAll();
+    if (seed && (!orbitState.data || orbitState.data.center.toLowerCase() !== seed.toLowerCase())) {
+      loadArtistOrbit(seed);
+    }
+  }
+
+  async function loadGenreIceberg(genreName) {
+    const clean = String(genreName || "").trim();
+    if (!clean) return;
+    icebergState.query = clean;
+    icebergState.loading = true;
+    icebergState.error = "";
+    if (activeTab === "explore" && exploreSubMode === "iceberg") renderExplore();
+    try {
+      const res = await invoke("get_genre_iceberg", { genreName: clean });
+      icebergState.data = res;
+    } catch (e) {
+      icebergState.error = String(e || "Failed to load Genre Iceberg.");
+      icebergState.data = null;
+    } finally {
+      icebergState.loading = false;
+      if (activeTab === "explore" && exploreSubMode === "iceberg") renderExplore();
+    }
+  }
+
+  function renderArtistOrbitView(main) {
+    const curArtist = cleanArtist(currentTrack()?.artist || "");
+    const seedChips = [
+      ...(curArtist ? [curArtist] : []),
+      ...(state.subscribed_artists || []).slice(0, 6).map((a) => cleanArtist(a.name)).filter(Boolean)
+    ].filter((v, i, a) => a.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i).slice(0, 6);
+
+    const d = orbitState.data;
+    const sel = orbitState.selected;
+    let svgHtml = "";
+    if (d && Array.isArray(d.nodes) && d.nodes.length) {
+      const cx = 380, cy = 240;
+      const radii = { 1: 96, 2: 162, 3: 222 };
+      const byRing = { 1: [], 2: [], 3: [] };
+      for (const n of d.nodes) {
+        (byRing[n.ring] || byRing[3]).push(n);
+      }
+      const positioned = [];
+      for (const rKey of [1, 2, 3]) {
+        const list = byRing[rKey];
+        const r = radii[rKey];
+        const offset = rKey === 1 ? -Math.PI / 2 : rKey === 2 ? -Math.PI / 3 : -Math.PI / 5;
+        list.forEach((node, idx) => {
+          const angle = offset + (2 * Math.PI * idx) / Math.max(list.length, 1);
+          positioned.push({
+            ...node,
+            x: Math.round(cx + Math.cos(angle) * r),
+            y: Math.round(cy + Math.sin(angle) * r)
+          });
+        });
+      }
+      svgHtml = `
+        <svg class="orbit-svg" viewBox="0 0 760 480" role="img" aria-label="Artist orbit map for ${esc(d.center)}">
+          <circle cx="${cx}" cy="${cy}" r="96" class="orbit-ring orbit-ring-1" />
+          <circle cx="${cx}" cy="${cy}" r="162" class="orbit-ring orbit-ring-2" />
+          <circle cx="${cx}" cy="${cy}" r="222" class="orbit-ring orbit-ring-3" />
+          ${positioned.map((n) => `
+            <line x1="${cx}" y1="${cy}" x2="${n.x}" y2="${n.y}" class="orbit-link ${sel?.name === n.name ? "active" : ""}" />
+          `).join("")}
+          ${positioned.map((n) => {
+            const label = n.name.length > 18 ? `${n.name.slice(0, 17)}…` : n.name;
+            const isSel = sel?.name === n.name;
+            return `
+              <g class="orbit-node ring-${n.ring} ${isSel ? "selected" : ""}" data-orbit-select="${esc(n.name)}" tabindex="0">
+                <circle cx="${n.x}" cy="${n.y}" r="${n.ring === 1 ? 11 : n.ring === 2 ? 9 : 7.5}" />
+                <text x="${n.x}" y="${n.y + (n.ring === 1 ? 23 : 20)}" text-anchor="middle">${esc(label)}</text>
+              </g>
+            `;
+          }).join("")}
+          <g class="orbit-center-node">
+            <circle cx="${cx}" cy="${cy}" r="34" />
+            <text x="${cx}" y="${cy + 4}" text-anchor="middle">${esc(d.center.length > 16 ? `${d.center.slice(0, 15)}…` : d.center)}</text>
+          </g>
+        </svg>
+      `;
+    }
+
+    main.innerHTML = `
+      <div class="shelf-header">
+        <div>
+          <div class="shelf-kicker">DISCOVER LAB</div>
+          <h1 class="shelf-title">Artist Orbit</h1>
+        </div>
+        ${renderDiscoverModeTabs()}
+      </div>
+
+      <form class="discover-lab-search" id="orbit-search-form">
+        <input type="text" id="orbit-search-input" class="discover-lab-input" placeholder="Map any artist's sonic neighborhood (e.g. The Midnight, Deftones, Boards of Canada)..." value="${esc(orbitState.query || curArtist)}" />
+        <button type="submit" class="more-btn">Map Orbit</button>
+      </form>
+
+      ${seedChips.length ? `
+        <div class="discover-seed-row">
+          <span class="discover-seed-label">Quick seeds:</span>
+          ${seedChips.map((s) => `<button type="button" class="discover-seed-chip" data-orbit-seed="${esc(s)}">${esc(s)}</button>`).join("")}
+        </div>
+      ` : ""}
+
+      ${orbitState.loading ? `<div class="panel-box discover-lab-status">Mapping listener &amp; tag orbits for <strong>${esc(orbitState.query)}</strong>...</div>` : ""}
+      ${orbitState.error ? `<div class="panel-box discover-lab-status error">${esc(orbitState.error)}</div>` : ""}
+
+      ${d && !orbitState.loading ? `
+        <div class="orbit-layout">
+          <div class="panel-box orbit-canvas-wrap">
+            <div class="orbit-legend">
+              <span><i class="dot r1"></i> Inner Orbit</span>
+              <span><i class="dot r2"></i> Scene Peers</span>
+              <span><i class="dot r3"></i> Outer Bridges</span>
+              ${d.center_tags?.length ? `<span class="orbit-tags">${d.center_tags.map((t) => `#${esc(t)}`).join(" ")}</span>` : ""}
+            </div>
+            ${svgHtml}
+          </div>
+          <div class="panel-box orbit-inspector">
+            <div class="shelf-kicker">SELECTED SATELLITE</div>
+            ${sel ? `
+              <h2 class="orbit-sel-name">${esc(sel.name)}</h2>
+              <div class="orbit-sel-meta">
+                <span>Match: <strong>${Math.round((sel.similarity || 0) * 100)}%</strong></span>
+                <span>Ring ${sel.ring} (${sel.ring === 1 ? "Inner Orbit" : sel.ring === 2 ? "Scene Peer" : "Outer Bridge"})</span>
+              </div>
+              <div class="orbit-sel-actions">
+                <button type="button" class="more-btn" data-orbit-seed="${esc(sel.name)}">Re-center Orbit</button>
+                <button type="button" class="more-btn" data-orbit-artist-info="${esc(sel.name)}">Artist Info</button>
+              </div>
+            ` : `<p class="muted">Click any orbiting artist node to inspect or re-center.</p>`}
+          </div>
+        </div>
+      ` : (!orbitState.loading && !orbitState.error ? `<div class="panel-box discover-lab-status">Enter an artist above or pick a quick seed to map their sonic orbit.</div>` : "")}
+    `;
+
+    const form = $("orbit-search-form");
+    if (form) {
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const val = $("orbit-search-input")?.value?.trim();
+        if (val) loadArtistOrbit(val);
+      };
+    }
+    main.querySelectorAll("[data-orbit-seed]").forEach((btn) => {
+      btn.onclick = () => loadArtistOrbit(btn.dataset.orbitSeed);
+    });
+    main.querySelectorAll("[data-orbit-select]").forEach((el) => {
+      el.onclick = () => {
+        const name = el.dataset.orbitSelect;
+        const found = (orbitState.data?.nodes || []).find((n) => n.name === name);
+        if (found) {
+          orbitState.selected = found;
+          renderArtistOrbitView(main);
+        }
+      };
+    });
+    main.querySelectorAll("[data-orbit-artist-info]").forEach((btn) => {
+      btn.onclick = () => openArtistInfo(btn.dataset.orbitArtistInfo, { tab: "explore", reopenStage: false });
+    });
+  }
+
+  function renderGenreIcebergView(main) {
+    const d = icebergState.data;
+    main.innerHTML = `
+      <div class="shelf-header">
+        <div>
+          <div class="shelf-kicker">DISCOVER LAB</div>
+          <h1 class="shelf-title">Genre Iceberg</h1>
+        </div>
+        ${renderDiscoverModeTabs()}
+      </div>
+
+      <form class="discover-lab-search" id="iceberg-search-form">
+        <input type="text" id="iceberg-search-input" class="discover-lab-input" placeholder="Dive into any genre (e.g. synthwave, shoegaze, sludge metal, dub techno)..." value="${esc(icebergState.query)}" />
+        <button type="submit" class="more-btn">Dive</button>
+      </form>
+
+      <div class="discover-seed-row">
+        <span class="discover-seed-label">Presets:</span>
+        ${ICEBERG_QUICK_GENRES.map((g) => `<button type="button" class="discover-seed-chip ${icebergState.query.toLowerCase() === g ? "active" : ""}" data-iceberg-genre="${esc(g)}">${esc(g)}</button>`).join("")}
+      </div>
+
+      ${icebergState.loading ? `<div class="panel-box discover-lab-status">Scanning depth strata for <strong>${esc(icebergState.query)}</strong>...</div>` : ""}
+      ${icebergState.error ? `<div class="panel-box discover-lab-status error">${esc(icebergState.error)}</div>` : ""}
+
+      ${d && !icebergState.loading ? `
+        <div class="iceberg-stack">
+          ${d.tiers.map((tier) => `
+            ${tier.tier === 2 ? `<div class="iceberg-waterline"><span>WATERLINE — BELOW THE MAINSTREAM</span></div>` : ""}
+            <section class="iceberg-tier tier-${tier.tier}">
+              <div class="iceberg-tier-head">
+                <div>
+                  <span class="iceberg-tier-badge">TIER ${tier.tier}</span>
+                  <h3>${esc(tier.label)}</h3>
+                </div>
+                <span class="iceberg-tier-sub">${esc(tier.subtitle)}</span>
+              </div>
+              <div class="iceberg-artist-grid">
+                ${tier.artists.map((a) => `
+                  <div class="iceberg-artist-card">
+                    <button type="button" class="iceberg-artist-name" data-iceberg-info="${esc(a.name)}" title="Open Artist Info">${esc(a.name)}</button>
+                    <div class="iceberg-artist-meta">
+                      <span>#${a.rank}</span>
+                      <button type="button" class="iceberg-orbit-btn" data-iceberg-orbit="${esc(a.name)}" title="Map Artist Orbit">Orbit</button>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            </section>
+          `).join("")}
+        </div>
+      ` : ""}
+    `;
+
+    const form = $("iceberg-search-form");
+    if (form) {
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        const val = $("iceberg-search-input")?.value?.trim();
+        if (val) loadGenreIceberg(val);
+      };
+    }
+    main.querySelectorAll("[data-iceberg-genre]").forEach((btn) => {
+      btn.onclick = () => loadGenreIceberg(btn.dataset.icebergGenre);
+    });
+    main.querySelectorAll("[data-iceberg-info]").forEach((btn) => {
+      btn.onclick = () => openArtistInfo(btn.dataset.icebergInfo, { tab: "explore", reopenStage: false });
+    });
+    main.querySelectorAll("[data-iceberg-orbit]").forEach((btn) => {
+      btn.onclick = () => openArtistOrbit(btn.dataset.icebergOrbit);
+    });
+  }
+
+  document.addEventListener("click", (ev) => {
+    const modeBtn = ev.target?.closest?.("[data-explore-submode]");
+    if (modeBtn) {
+      const nextMode = modeBtn.dataset.exploreSubmode;
+      if (nextMode && nextMode !== exploreSubMode) {
+        exploreSubMode = nextMode;
+        if (exploreSubMode === "orbit" && !orbitState.data && !orbitState.loading) {
+          const seed = cleanArtist(currentTrack()?.artist || state.subscribed_artists?.[0]?.name || "");
+          if (seed) loadArtistOrbit(seed);
+        }
+        if (exploreSubMode === "iceberg" && !icebergState.data && !icebergState.loading) {
+          loadGenreIceberg(icebergState.query || "synthwave");
+        }
+        renderExplore();
+      }
+      return;
+    }
+    const orbitBtn = ev.target?.closest?.("[data-open-artist-orbit]");
+    if (orbitBtn) {
+      openArtistOrbit(orbitBtn.dataset.openArtistOrbit);
+    }
+  });
+
   function renderExplore() {
     if (isSpotifyMode()) {
       renderSpotifyExplore();
       return;
     }
     const main = $("main-view");
+    if (exploreSubMode === "orbit") {
+      renderArtistOrbitView(main);
+      return;
+    }
+    if (exploreSubMode === "iceberg") {
+      renderGenreIcebergView(main);
+      return;
+    }
     const h = state.home || {};
     const cur = currentTrack();
     const curVid = cur?.video_id || "";
@@ -7468,7 +7778,10 @@
           <div class="shelf-kicker">DISCOVER &amp; CURATED</div>
           <h1 class="shelf-title">Explore</h1>
         </div>
-        <button class="more-btn" id="btn-exp-refresh">Refresh Feed</button>
+        <div class="explore-header-actions">
+          ${renderDiscoverModeTabs()}
+          <button class="more-btn" id="btn-exp-refresh">Refresh Feed</button>
+        </div>
       </div>
 
       <div class="explore-genre-strip" role="tablist" aria-label="Discover by genre">
@@ -8756,7 +9069,11 @@
       updateNpInlineLyrics(true);
     }
 
-    $("np-like")?.addEventListener("click", () => invoke("rate_current_track", { rating: "like" }));
+    $("np-like")?.addEventListener("click", () => {
+      const cur = currentTrack();
+      const isAlreadyLiked = cur?.video_id && (state?.liked_tracks || []).some((x) => x.video_id === cur.video_id);
+      invoke("rate_current_track", { rating: isAlreadyLiked ? "none" : "like" });
+    });
     $("np-dislike")?.addEventListener("click", () => invoke("rate_current_track", { rating: "dislike" }));
     $("np-add-pl")?.addEventListener("click", () => openPlaylistModal());
     $("np-similar")?.addEventListener("click", () => {
@@ -8945,7 +9262,10 @@
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
             <span>${esc(backLabel)}</span>
           </button>
-          <span class="artist-source-note">${isLoading ? "Looking up Wikipedia & MusicBrainz..." : `Source: ${esc(info?.source_label || "FREQ Library")}`}</span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <button type="button" class="more-btn" data-open-artist-orbit="${esc(name)}">Artist Orbit</button>
+            <span class="artist-source-note">${isLoading ? "Looking up Wikipedia & MusicBrainz..." : `Source: ${esc(info?.source_label || "FREQ Library")}`}</span>
+          </div>
         </div>
 
         <div class="panel-box artist-info-hero">
@@ -12282,7 +12602,12 @@
 
     card.querySelectorAll("[data-add-pl]").forEach((btn) => {
       btn.onclick = () => {
-        invoke("add_current_to_playlist", { playlistId: btn.dataset.addPl, playlistTitle: btn.dataset.addTitle });
+        const pid = btn.dataset.addPl;
+        if (pid) {
+          delete collectionCache[`pl:${pid}`];
+          delete collectionCache[`playlist:${pid}`];
+        }
+        invoke("add_current_to_playlist", { playlistId: pid, playlistTitle: btn.dataset.addTitle });
         closeModal();
       };
     });
@@ -15037,10 +15362,68 @@
       invoke("next_track");
     };
     $("btn-like").onclick = () => {
-      if (!currentTrack()) return;
+      const cur = currentTrack();
+      if (!cur) return;
       if (isSpotifyMode()) { spToggleLike(spCurrentTrack()); return; }
-      openPlaylistModal();
+      const isAlreadyLiked = cur.video_id && (state?.liked_tracks || []).some((x) => x.video_id === cur.video_id);
+      invoke("rate_current_track", { rating: isAlreadyLiked ? "none" : "like" });
     };
+
+    // Right-click track rows in Now Playing / Discovery to remove from matching playlists
+    document.addEventListener("contextmenu", (ev) => {
+      if (isSpotifyMode()) return;
+      const row = ev.target?.closest?.(".np-track-row[data-idx], .qp-row[data-qp], .explore-track-row[data-video-id]");
+      if (!row) return;
+      let track = null;
+      if (row.classList.contains("np-track-row")) {
+        track = (state?.tracks || [])[Number(row.dataset.idx)];
+      } else if (row.dataset.videoId) {
+        track = { video_id: row.dataset.videoId, title: row.dataset.title || "Track" };
+      }
+      const vid = track?.video_id?.trim();
+      if (!vid) return;
+
+      const matches = [];
+      for (const pl of (state?.playlists || [])) {
+        const cached = collectionCache[`pl:${pl.id}`] || collectionCache[`playlist:${pl.id}`]?.tracks || [];
+        const hit = Array.isArray(cached) ? cached.find((x) => x?.video_id === vid) : null;
+        if (hit) matches.push({ pl, item: hit });
+      }
+      if (!matches.length) return;
+
+      ev.preventDefault();
+      ev.stopPropagation();
+      const menu = $("playlist-context-menu");
+      if (!menu) return;
+      menu.innerHTML = matches.map((m, i) => `
+        <button type="button" class="ctx-menu-item danger" data-ctx-rm-pl="${i}">
+          Remove from "${esc(m.pl.title)}"
+        </button>
+      `).join("");
+      menu.style.left = `${Math.min(ev.clientX, window.innerWidth - 240)}px`;
+      menu.style.top = `${Math.min(ev.clientY, window.innerHeight - (matches.length * 40 + 20))}px`;
+      menu.classList.remove("hidden");
+
+      menu.querySelectorAll("[data-ctx-rm-pl]").forEach((btn) => {
+        btn.onclick = async () => {
+          const m = matches[Number(btn.dataset.ctxRmPl)];
+          hidePlaylistContextMenu();
+          if (!m) return;
+          try {
+            await invoke("remove_track_from_playlist", {
+              playlistId: m.pl.id,
+              playlistItemId: m.item?.id || "",
+              videoId: vid,
+              trackTitle: track.title || m.item?.title || ""
+            });
+            delete collectionCache[`pl:${m.pl.id}`];
+            delete collectionCache[`playlist:${m.pl.id}`];
+          } catch (err) {
+            showToast(String(err), true);
+          }
+        };
+      });
+    });
     $("btn-shuffle").onclick = () => {
       if (isSpotifyMode()) { spShuffle = !spShuffle; renderTransport(); return; }
       invoke("toggle_shuffle");
@@ -15554,6 +15937,20 @@
         // on playback-only or background lyrics/status snapshots — eliminates scroll reset & DOM lag.
         let skipMain = false;
         if (prev && next) {
+          const plSig = (s) => (s?.playlists || []).map((p) => `${p.id}:${p.item_count || 0}`).join("|");
+          const playlistsChanged = plSig(prev) !== plSig(next);
+          if (playlistsChanged) {
+            const prevCounts = new Map((prev.playlists || []).map((p) => [p.id, p.item_count || 0]));
+            for (const p of (next.playlists || [])) {
+              if (prevCounts.get(p.id) !== (p.item_count || 0)) {
+                delete collectionCache[`pl:${p.id}`];
+                delete collectionCache[`playlist:${p.id}`];
+                if (activeTab === "collection" && collectionView?.kind === "playlist" && collectionView?.id === p.id) {
+                  fetchCollectionTracks(collectionView.key, async () => await invoke("browse_playlist_tracks", { playlistId: p.id }));
+                }
+              }
+            }
+          }
           const coreUnchanged =
             prev.active_platform === next.active_platform &&
             prev.signed_in === next.signed_in &&
@@ -15561,7 +15958,7 @@
             prev.ui_font === next.ui_font &&
             prev.experience_level === next.experience_level &&
             prev.experience_tips_enabled === next.experience_tips_enabled &&
-            (prev.playlists?.length || 0) === (next.playlists?.length || 0) &&
+            !playlistsChanged &&
             (prev.liked_tracks?.length || 0) === (next.liked_tracks?.length || 0) &&
             (prev.spotify_playlists?.length || 0) === (next.spotify_playlists?.length || 0) &&
             (prev.spotify_liked_tracks?.length || 0) === (next.spotify_liked_tracks?.length || 0) &&
