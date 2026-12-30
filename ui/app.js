@@ -17115,7 +17115,13 @@
             (prev.spotify_playlists?.length || 0) === (next.spotify_playlists?.length || 0) &&
             (prev.spotify_liked_tracks?.length || 0) === (next.spotify_liked_tracks?.length || 0) &&
             (prev.subscribed_artists?.length || 0) === (next.subscribed_artists?.length || 0) &&
-            (prev.scrobbles?.length || 0) === (next.scrobbles?.length || 0);
+            (prev.scrobbles?.length || 0) === (next.scrobbles?.length || 0) &&
+            !!prev.update_checking === !!next.update_checking &&
+            !!prev.update_in_progress === !!next.update_in_progress &&
+            (prev.update_error || "") === (next.update_error || "") &&
+            !!prev.update_info?.available === !!next.update_info?.available &&
+            (prev.update_info?.latest_version || "") === (next.update_info?.latest_version || "") &&
+            (prev.update_info?.status_note || "") === (next.update_info?.status_note || "");
 
           if (
             coreUnchanged &&

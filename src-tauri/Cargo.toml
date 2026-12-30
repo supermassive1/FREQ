@@ -1,6 +1,6 @@
 [package]
 name = "freq"
-version = "0.5.36"
+version = "0.5.38"
 edition = "2021"
 description = "FREQ — Native Rust + Tauri desktop music player for YouTube Music & Spotify."
 
