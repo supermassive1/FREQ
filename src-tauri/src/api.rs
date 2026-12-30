@@ -1561,6 +1561,38 @@ pub fn fetch_listenbrainz_fresh_releases(seed_artists: &[String]) -> Result<Vec<
     Ok(releases)
 }
 
+fn extract_balanced_json_object(rest: &str) -> Option<&str> {
+    let start = rest.find('{')?;
+    let bytes = rest.as_bytes();
+    let mut depth: i32 = 0;
+    let mut in_str = false;
+    let mut escaped = false;
+    for (offset, &b) in bytes[start..].iter().enumerate() {
+        if in_str {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_str = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&rest[start..=start + offset]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn extract_yt_initial_data(html: &str) -> Option<serde_json::Value> {
     let markers = [
         "var ytInitialData = ",
@@ -1572,6 +1604,11 @@ fn extract_yt_initial_data(html: &str) -> Option<serde_json::Value> {
             let rest = &html[pos + marker.len()..];
             if let Some(end) = rest.find(";</script>") {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(rest[..end].trim()) {
+                    return Some(val);
+                }
+            }
+            if let Some(json_slice) = extract_balanced_json_object(rest) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_slice) {
                     return Some(val);
                 }
             }
@@ -1615,14 +1652,15 @@ fn collect_yt_search_renderers(
     seen_vids: &mut std::collections::HashSet<String>,
     seen_pls: &mut std::collections::HashSet<String>,
     seen_chs: &mut std::collections::HashSet<String>,
+    max_tracks: usize,
 ) {
-    if tracks.len() >= 10 && playlists.len() >= 6 && artists.len() >= 4 {
+    if tracks.len() >= max_tracks && playlists.len() >= 6 && artists.len() >= 4 {
         return;
     }
     match val {
         serde_json::Value::Object(map) => {
             if let Some(vr) = map.get("videoRenderer") {
-                if tracks.len() < 10 {
+                if tracks.len() < max_tracks {
                     let vid = vr
                         .get("videoId")
                         .and_then(|v| v.as_str())
@@ -1728,14 +1766,14 @@ fn collect_yt_search_renderers(
             }
             for v in map.values() {
                 collect_yt_search_renderers(
-                    v, artists, playlists, tracks, seen_vids, seen_pls, seen_chs,
+                    v, artists, playlists, tracks, seen_vids, seen_pls, seen_chs, max_tracks,
                 );
             }
         }
         serde_json::Value::Array(arr) => {
             for v in arr {
                 collect_yt_search_renderers(
-                    v, artists, playlists, tracks, seen_vids, seen_pls, seen_chs,
+                    v, artists, playlists, tracks, seen_vids, seen_pls, seen_chs, max_tracks,
                 );
             }
         }
@@ -1743,7 +1781,10 @@ fn collect_yt_search_renderers(
     }
 }
 
-pub fn search_music_ranked_zero_quota(query: &str) -> Result<SearchDropdownResult, String> {
+fn search_music_ranked_zero_quota_limit(
+    query: &str,
+    max_tracks: usize,
+) -> Result<SearchDropdownResult, String> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Ok(SearchDropdownResult {
@@ -1772,6 +1813,7 @@ pub fn search_music_ranked_zero_quota(query: &str) -> Result<SearchDropdownResul
     let mut seen_vids = std::collections::HashSet::new();
     let mut seen_pls = std::collections::HashSet::new();
     let mut seen_chs = std::collections::HashSet::new();
+    let limit = max_tracks.clamp(1, 32);
 
     if let Some(data) = extract_yt_initial_data(&html) {
         collect_yt_search_renderers(
@@ -1782,10 +1824,11 @@ pub fn search_music_ranked_zero_quota(query: &str) -> Result<SearchDropdownResul
             &mut seen_vids,
             &mut seen_pls,
             &mut seen_chs,
+            limit,
         );
     }
 
-    tracks.truncate(10);
+    tracks.truncate(limit);
     let album_intent =
         trimmed.to_lowercase().contains("album") || trimmed.split_whitespace().count() >= 3;
     Ok(SearchDropdownResult {
@@ -1795,6 +1838,10 @@ pub fn search_music_ranked_zero_quota(query: &str) -> Result<SearchDropdownResul
         playlists,
         tracks,
     })
+}
+
+pub fn search_music_ranked_zero_quota(query: &str) -> Result<SearchDropdownResult, String> {
+    search_music_ranked_zero_quota_limit(query, 10)
 }
 
 pub fn is_ai_generated_music(title: &str, artist: &str, album: &str) -> bool {
@@ -1861,7 +1908,8 @@ pub fn is_ai_generated_music(title: &str, artist: &str, album: &str) -> bool {
 }
 
 pub fn search_tracks_zero_quota(query: &str, max_items: usize) -> Vec<TrackItem> {
-    match search_music_ranked_zero_quota(query) {
+    let fetch_limit = max_items.clamp(10, 32);
+    match search_music_ranked_zero_quota_limit(query, fetch_limit) {
         Ok(res) => res
             .tracks
             .into_iter()
@@ -3372,82 +3420,161 @@ fn resolve_video_id_for_track_uncached_inner(
         "No official playable release found on YouTube for '{clean_artist} — {clean_title}'."
     ))
 }
-pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackItem>, String> {
+fn filter_direct_artist_or_track_candidates(
+    tracks: Vec<TrackItem>,
+    allow_podcast: bool,
+) -> Vec<TrackItem> {
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut clean: Vec<TrackItem> = Vec::new();
+    for tr in tracks {
+        let vid = tr.video_id.trim().to_string();
+        if vid.len() != 11 || !seen_ids.insert(vid) {
+            continue;
+        }
+        if is_ai_generated_music(&tr.title, &tr.artist, &tr.album) {
+            continue;
+        }
+        if is_junk_discovery_title(&tr.title, allow_podcast) {
+            continue;
+        }
+        if !allow_podcast && (tr.duration_sec > 900 || (tr.duration_sec > 0 && tr.duration_sec < 30)) {
+            continue;
+        }
+        clean.push(tr);
+    }
+    deduplicate_and_cap_base_songs(clean, 2)
+}
+
+pub fn fetch_suggested_music_ex(
+    token: Option<&str>,
+    seed_query: &str,
+    is_artist_or_track: bool,
+) -> Result<Vec<TrackItem>, String> {
     let mut effective_seed = seed_query.trim().to_string();
     if effective_seed.is_empty() {
         effective_seed = "youtube music mix".to_string();
     }
-    let zq = search_tracks_zero_quota(&effective_seed, 28);
-    if !zq.is_empty() {
-        let filtered = deduplicate_and_cap_base_songs(
-            filter_tracks_for_genre_coherence(zq, &effective_seed, None, 2),
-            2,
-        );
-        if filtered.len() >= 10 {
-            return Ok(filtered.into_iter().take(15).collect());
+    let low = effective_seed.to_lowercase();
+    let is_podcast = low.contains("podcast") || low.contains("episode") || low.contains("interview");
+    let treat_as_direct = is_artist_or_track || genre_family_for_label(&effective_seed).is_none();
+
+    let mut zq_raw = search_tracks_zero_quota(&effective_seed, 28);
+    // If query ended with "official audio" and returned very few results, also query cleanly without suffix
+    if zq_raw.len() < 4 && low.ends_with("official audio") {
+        let stripped = effective_seed[..effective_seed.len().saturating_sub("official audio".len())].trim();
+        if !stripped.is_empty() {
+            let extra = search_tracks_zero_quota(stripped, 20);
+            zq_raw.extend(extra);
         }
     }
 
-    let low = effective_seed.to_lowercase();
-    let is_podcast = low.contains("podcast") || low.contains("episode") || low.contains("interview");
-    let cat_param = if is_podcast { "" } else { "&videoCategoryId=10" };
+    let zq_filtered = if treat_as_direct {
+        filter_direct_artist_or_track_candidates(zq_raw.clone(), is_podcast)
+    } else {
+        deduplicate_and_cap_base_songs(
+            filter_tracks_for_genre_coherence(zq_raw.clone(), &effective_seed, None, 2),
+            2,
+        )
+    };
 
-    let url = format!(
-        "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video{cat_param}&videoEmbeddable=true&maxResults=20&q={}",
-        urlencoding::encode(effective_seed.trim())
-    );
-    let resp = http_agent()
-        .get(&url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .call()
-        .map_err(|e| format_ureq_err("YouTube search API error", e))?;
-
-    let data: SearchListResponse = resp.into_json().map_err(|e| format!("Search parse error: {e}"))?;
-    let items = data.items.unwrap_or_default();
-    let raw_tracks: Vec<TrackItem> = items
-        .into_iter()
-        .filter_map(|it| {
-            let vid = it.id.video_id.unwrap_or_default();
-            if vid.is_empty() {
-                return None;
-            }
-            let title = decode_html_entities(&it.snippet.title);
-            let raw_channel = it
-                .snippet
-                .channel_title
-                .as_deref()
-                .unwrap_or("YouTube Music");
-            let (artist, _label) = resolve_track_artist(raw_channel, &title);
-            let raw_thumb = it
-                .snippet
-                .thumbnails
-                .map(|t| t.best_url())
-                .unwrap_or_default();
-            let thumbnail_url = upgrade_artwork_url(&raw_thumb, &vid);
-            // Infer strictly from real artist & title metadata (never blindly copy search seed!)
-            let inferred_genre = infer_genres_from_metadata(&artist, &title, "").into_iter().next().unwrap_or_default();
-            Some(TrackItem {
-                id: vid.clone(),
-                video_id: vid,
-                title,
-                artist,
-                album: format!("Suggested • {}", effective_seed.trim()),
-                genre: inferred_genre,
-                thumbnail_url,
-                duration_sec: 210,
-                lyrics: Vec::new(),
-            })
-        })
-        .collect();
-
-    let tracks = deduplicate_and_cap_base_songs(
-        filter_tracks_for_genre_coherence(raw_tracks, &effective_seed, None, 2),
-        2,
-    );
-    if tracks.is_empty() {
-        return Err("No genre-matched tracks returned.".to_string());
+    // Fast path: zero-quota already produced solid playable tracks — never discard them!
+    let sufficient_len = if treat_as_direct { 4 } else { 6 };
+    if zq_filtered.len() >= sufficient_len {
+        return Ok(zq_filtered.into_iter().take(18).collect());
     }
-    Ok(tracks.into_iter().take(15).collect())
+
+    // Secondary path: supplement with YouTube Data API v3 only if we have a token
+    let mut api_filtered: Vec<TrackItem> = Vec::new();
+    let mut api_raw: Vec<TrackItem> = Vec::new();
+    if let Some(tok) = token.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let cat_param = if is_podcast { "" } else { "&videoCategoryId=10" };
+        let url = format!(
+            "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video{cat_param}&videoEmbeddable=true&maxResults=20&q={}",
+            urlencoding::encode(effective_seed.trim())
+        );
+        if let Ok(resp) = http_agent()
+            .get(&url)
+            .set("Authorization", &format!("Bearer {tok}"))
+            .call()
+        {
+            if let Ok(data) = resp.into_json::<SearchListResponse>() {
+                let items = data.items.unwrap_or_default();
+                api_raw = items
+                    .into_iter()
+                    .filter_map(|it| {
+                        let vid = it.id.video_id.unwrap_or_default();
+                        if vid.is_empty() {
+                            return None;
+                        }
+                        let title = decode_html_entities(&it.snippet.title);
+                        let raw_channel = it
+                            .snippet
+                            .channel_title
+                            .as_deref()
+                            .unwrap_or("YouTube Music");
+                        let (artist, _label) = resolve_track_artist(raw_channel, &title);
+                        let raw_thumb = it
+                            .snippet
+                            .thumbnails
+                            .map(|t| t.best_url())
+                            .unwrap_or_default();
+                        let thumbnail_url = upgrade_artwork_url(&raw_thumb, &vid);
+                        let inferred_genre = infer_genres_from_metadata(&artist, &title, "")
+                            .into_iter()
+                            .next()
+                            .unwrap_or_default();
+                        Some(TrackItem {
+                            id: vid.clone(),
+                            video_id: vid,
+                            title,
+                            artist,
+                            album: format!("Suggested • {}", effective_seed.trim()),
+                            genre: inferred_genre,
+                            thumbnail_url,
+                            duration_sec: 210,
+                            lyrics: Vec::new(),
+                        })
+                    })
+                    .collect();
+
+                api_filtered = if treat_as_direct {
+                    filter_direct_artist_or_track_candidates(api_raw.clone(), is_podcast)
+                } else {
+                    deduplicate_and_cap_base_songs(
+                        filter_tracks_for_genre_coherence(api_raw.clone(), &effective_seed, None, 2),
+                        2,
+                    )
+                };
+            }
+        }
+    }
+
+    // Merge zero-quota + API filtered tracks without ever throwing away valid results
+    let mut combined = zq_filtered;
+    combined.extend(api_filtered);
+    let combined = deduplicate_and_cap_base_songs(combined, 2);
+    if !combined.is_empty() {
+        return Ok(combined.into_iter().take(18).collect());
+    }
+
+    // Relaxed safety fallback: keep non-AI valid YouTube tracks from either source before failing
+    let mut relaxed: Vec<TrackItem> = Vec::new();
+    for tr in zq_raw.into_iter().chain(api_raw.into_iter()) {
+        if tr.video_id.trim().len() == 11 && !is_ai_generated_music(&tr.title, &tr.artist, &tr.album) {
+            relaxed.push(tr);
+        }
+    }
+    let relaxed = deduplicate_and_cap_base_songs(relaxed, 2);
+    if !relaxed.is_empty() {
+        return Ok(relaxed.into_iter().take(15).collect());
+    }
+
+    Err(format!("No playable tracks found for '{}'.", effective_seed.trim()))
+}
+
+pub fn fetch_suggested_music(token: &str, seed_query: &str) -> Result<Vec<TrackItem>, String> {
+    let tok = if token.trim().is_empty() { None } else { Some(token) };
+    fetch_suggested_music_ex(tok, seed_query, false)
 }
 
 pub fn fetch_channel_tracks(token: &str, channel_id: &str, channel_name: &str) -> Result<Vec<TrackItem>, String> {

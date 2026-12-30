@@ -20,7 +20,8 @@ use api::{
     fetch_playlist_tracks, fetch_video_comments_with_fallback, infer_genres_from_metadata,
     is_record_label_channel, remove_youtube_playlist_item, rename_youtube_playlist,
     resolve_track_genres, search_music_ranked, ArtistInfo, SearchDropdownResult,
-    TrackCommentsResponse, fetch_subscribed_artists, fetch_suggested_music, fetch_user_playlists,
+    TrackCommentsResponse, fetch_subscribed_artists, fetch_suggested_music,
+    fetch_suggested_music_ex, fetch_user_playlists,
     now_unix_secs, open_folder_in_file_manager, open_mailto_url, rate_youtube_video,
     resolve_track_artist, fetch_local_weather, resolve_weather_region,
     curated_peers_for_family, filter_tracks_for_genre_coherence, genre_family_for_label,
@@ -337,6 +338,7 @@ pub struct AppSnapshot {
     pub playlists_created_count: u32,
     pub lyrics_stage_opens: u32,
     pub cabin_visits_triggered: u32,
+    pub abyssal_treasures_found: u32,
     pub providers: Vec<ProviderSummary>,
     pub home: DynamicHomeData,
     pub lyrics: LyricsPayload,
@@ -2417,6 +2419,7 @@ impl BackendState {
             playlists_created_count: self.store.playlists_created_count,
             lyrics_stage_opens: self.store.lyrics_stage_opens,
             cabin_visits_triggered: self.store.cabin_visits_triggered,
+            abyssal_treasures_found: self.store.abyssal_treasures_found,
             providers: provider::catalog_providers(),
             home: self.build_dynamic_home(),
             lyrics: lyrics_payload,
@@ -5155,12 +5158,18 @@ fn search_and_play(app: AppHandle, state: State<'_, SharedState>, query: String,
         };
         let is_podcast = genre_family_for_label(&locked_context) == Some("podcast");
 
-        let res = ensure_valid_access_token(&mut auth)
-            .and_then(|token| fetch_suggested_music(&token, &query));
         let strict_artist = label
             .strip_prefix("Artist Mix:")
+            .or_else(|| label.strip_prefix("Artist:"))
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        let is_artist_or_track = strict_artist.is_some()
+            || label.contains(" — ")
+            || label.contains(" · ")
+            || locked_context.is_empty();
+
+        let token_opt = ensure_valid_access_token(&mut auth).ok();
+        let res = fetch_suggested_music_ex(token_opt.as_deref(), &query, is_artist_or_track);
 
         match res {
             Ok(raw_tracks) => {
@@ -5218,7 +5227,7 @@ fn search_and_play(app: AppHandle, state: State<'_, SharedState>, query: String,
                 } else {
                     raw_tracks
                 };
-                let coherent = if !locked_context.is_empty() && !is_podcast {
+                let coherent = if !locked_context.is_empty() && !is_podcast && !is_artist_or_track {
                     let f = filter_tracks_for_genre_coherence(
                         raw_tracks.clone(),
                         &locked_context,
@@ -5971,12 +5980,19 @@ async fn search_dropdown(state: State<'_, SharedState>, query: String) -> Result
         }
         guard.store.yt_auth.clone()
     };
-    let result = match ensure_valid_access_token(&mut auth) {
-        Ok(token) => search_music_ranked(&token, &q).or_else(|_| search_music_ranked_zero_quota(&q)),
-        Err(_) => search_music_ranked_zero_quota(&q),
-    }?;
-    if let Ok(mut guard) = state.lock() {
-        guard.search_cache.insert(cache_key, (now, result.clone()));
+    let q_bg = q.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        match ensure_valid_access_token(&mut auth) {
+            Ok(token) => search_music_ranked(&token, &q_bg).or_else(|_| search_music_ranked_zero_quota(&q_bg)),
+            Err(_) => search_music_ranked_zero_quota(&q_bg),
+        }
+    })
+    .await
+    .map_err(|e| format!("Search worker failed: {e}"))??;
+    if !result.tracks.is_empty() || !result.artists.is_empty() || !result.playlists.is_empty() {
+        if let Ok(mut guard) = state.lock() {
+            guard.search_cache.insert(cache_key, (now, result.clone()));
+        }
     }
     Ok(result)
 }
@@ -6888,6 +6904,9 @@ fn record_ui_milestone(
             }
             "cabin_visit" => {
                 guard.store.cabin_visits_triggered = guard.store.cabin_visits_triggered.saturating_add(1);
+            }
+            "abyssal_treasure" => {
+                guard.store.abyssal_treasures_found = guard.store.abyssal_treasures_found.saturating_add(1);
             }
             _ => return Ok(()),
         }

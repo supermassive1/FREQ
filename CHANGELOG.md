@@ -4,6 +4,16 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.5.35] - 2026-12-30
+
+### SEARCH & PLAYBACK FIXES, INTERACTIVE ARTIST ORBIT ZOOM/PAN & 60 FPS GENRE ICEBERG OCEAN LIFE
+
+- **Fixed Track Search & Play Top Tracks:** Resolved `"No genre-matched tracks returned."` errors when playing Artist Info top tracks, clicking artists from the top search bar, or launching artist mixes from Artist Orbit and Genre Iceberg by lifting the 2-track artist cap on direct artist/track queries, raising zero-quota search depth, and hardening balanced-JSON YouTube parsing.
+- **Artist Discography Portraits & Empty State Fix:** Artist Discography pages for artists outside your saved playlists now populate artist portraits from cached Artist Info and verified discography covers, keep **Play Top Tracks** / **Shuffle** active, and hide the misleading `"No tracks found in this collection yet."` box.
+- **Interactive Artist Orbit (Zoom, Pan & Outer Scene Clusters):** Added smooth scroll-wheel zoom, click-and-drag panning, a floating zoom HUD (`−`, `%`, `+`, `Reset`), and soft unlabeled ambient scene-peer cluster bubbles fanning out toward the four corner genres as you zoom out.
+- **60 FPS Sea Monster & Living Genre Iceberg Ocean:** Rebuilt the Genre Iceberg renderer with offscreen static backdrop caching so the sea monster glides smoothly at 60 FPS and periodically hunts smaller deep-water fish; added counter-swimming reef fish, a gliding manta ray, extra jellyfish, and a bobbing surface boat with a fisherman (who periodically hooks deep iceberg artist names) and a music-playing boombox.
+- **Abyssal Treasure Chest & Secret Achievement:** Added an interactive sunken treasure chest on the abyssal ocean floor that opens with golden light rays and floating golden music notes (`♫`), unlocking the hidden **Sunken Hoard** achievement.
+
 ## [v0.5.30] - 2026-12-30
 
 ### ILLUSTRATED 6-TIER GENRE ICEBERG, ARTIST ORBIT COMPASS, ALBUM ARTWORK & FULLSCREEN MODE

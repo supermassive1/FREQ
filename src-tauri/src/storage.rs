@@ -569,6 +569,8 @@ pub struct FreqProfileStore {
     #[serde(default)]
     pub cabin_visits_triggered: u32,
     #[serde(default)]
+    pub abyssal_treasures_found: u32,
+    #[serde(default)]
     pub playlist_folders: Vec<PlaylistFolder>,
     #[serde(default)]
     pub library_artists: Vec<String>,
@@ -635,6 +637,7 @@ impl Default for FreqProfileStore {
             playlists_created_count: 0,
             lyrics_stage_opens: 0,
             cabin_visits_triggered: 0,
+            abyssal_treasures_found: 0,
             playlist_folders: Vec::new(),
             library_artists: Vec::new(),
             artist_collaborations: HashMap::new(),

@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.30) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.35) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.30) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.35) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -2507,6 +2507,17 @@
       unit: "themes",
       secret: true,
       measure: (m) => m.retroThemesVisited
+    },
+    {
+      id: "abyssal_treasure",
+      icon: "♫",
+      title: "Sunken Hoard",
+      desc: "Uncovered the golden treasure chest resting on the abyssal ocean floor",
+      secretHint: "Hidden abyssal discovery — explore the bottom of the Genre Iceberg.",
+      target: 1,
+      unit: "chest",
+      secret: true,
+      measure: (m) => m.abyssalTreasures
     }
   ];
 
@@ -2536,6 +2547,7 @@
       nightPlays,
       lyricsOpens: Number(state?.lyrics_stage_opens) || 0,
       cabinVisits: Number(state?.cabin_visits_triggered) || 0,
+      abyssalTreasures: Number(state?.abyssal_treasures_found) || 0,
       retroThemesVisited: visitedRetroThemes.length
     };
   }
@@ -2583,7 +2595,7 @@
   let lastAchEvalSig = "";
   function evaluateAchievements(silent = false) {
     if (!state) return;
-    const achSig = `${silent ? 1 : 0}|${state.scrobbles?.length || 0}|${state.liked_tracks?.length || 0}|${state.playlists?.length || 0}|${state.subscribed_artists?.length || 0}|${state.spotify_playlists?.length || 0}|${state.spotify_liked_tracks?.length || 0}|${state.theme_mode || ""}|${Object.keys(state.unlocked_achievements || {}).length}|${Object.keys(localUnlockedAchievements || {}).length}`;
+    const achSig = `${silent ? 1 : 0}|${state.scrobbles?.length || 0}|${state.liked_tracks?.length || 0}|${state.playlists?.length || 0}|${state.subscribed_artists?.length || 0}|${state.spotify_playlists?.length || 0}|${state.spotify_liked_tracks?.length || 0}|${state.theme_mode || ""}|${state.lyrics_stage_opens || 0}|${state.cabin_visits_triggered || 0}|${state.abyssal_treasures_found || 0}|${Object.keys(state.unlocked_achievements || {}).length}|${Object.keys(localUnlockedAchievements || {}).length}`;
     if (achSig === lastAchEvalSig) return;
     lastAchEvalSig = achSig;
     const metrics = computeAchievementMetrics();
@@ -3365,8 +3377,24 @@
       collectFrom(state?.tracks, "");
     }
 
+    const cachedInfo = artistInfoCache[artistKeyLower]?.data || null;
+    const cachedInfoArt =
+      cachedInfo?.image_url ||
+      (Array.isArray(cachedInfo?.top_track_items)
+        ? cachedInfo.top_track_items.find((x) => x?.artwork_url)?.artwork_url
+        : "") ||
+      "";
+    const subArt = (state?.subscribed_artists || []).find(
+      (a) => cleanArtist(a?.name || "").toLowerCase() === artistKeyLower
+    )?.thumbnail_url || "";
     const cur = typeof currentTrack === "function" ? currentTrack() : null;
-    const thumb = (matchedTracks.find((x) => x?.thumbnail_url)?.thumbnail_url) || (cur?.thumbnail_url) || "";
+    const curMatchesArtist = cur && cleanArtist(cur.artist || "").toLowerCase() === artistKeyLower;
+    const thumb =
+      cachedInfoArt ||
+      subArt ||
+      (matchedTracks.find((x) => x?.thumbnail_url)?.thumbnail_url) ||
+      (curMatchesArtist ? cur?.thumbnail_url : "") ||
+      "";
     const plArr = Array.from(matchedPlaylists);
 
     const alreadyOnSameArtist =
@@ -3398,6 +3426,25 @@
       renderAll();
       const mv = $("main-view");
       if (mv) mv.scrollTop = 0;
+      if (!thumb && invoke) {
+        invoke("get_artist_info", { artistName, trackTitle: null })
+          .then((infoData) => {
+            if (!infoData) return;
+            const entry = { loading: false, data: infoData, error: null };
+            artistInfoCache[artistKeyLower] = entry;
+            const artUrl =
+              infoData.image_url ||
+              (Array.isArray(infoData.top_track_items)
+                ? infoData.top_track_items.find((x) => x?.artwork_url)?.artwork_url
+                : "") ||
+              "";
+            if (artUrl && activeTab === "collection" && collectionView?.key === colKey && !collectionView.cover_url) {
+              collectionView.cover_url = artUrl;
+              renderCollectionView();
+            }
+          })
+          .catch(() => {});
+      }
       await loadArtistDiscography(colKey, artistName);
     }
 
@@ -3722,7 +3769,7 @@
       invoke?.("check_for_updates", { manual: true }).catch(() => {});
       return;
     }
-    const curVer = state?.version || info.current_version || "0.5.30";
+    const curVer = state?.version || info.current_version || "0.5.35";
     const latestVer = info.latest_version || curVer;
     const inProgress = !!state?.update_in_progress;
     const pct = Math.max(0, Math.min(100, Number(state?.update_progress_pct || 0)));
@@ -6025,6 +6072,17 @@
         sources_used: [],
         wikipedia_url: ""
       };
+      if (collectionView && collectionView.key === artistKey && !collectionView.cover_url) {
+        const allRels = [
+          ...(Array.isArray(artistDiscographyState.data.albums) ? artistDiscographyState.data.albums : []),
+          ...(Array.isArray(artistDiscographyState.data.singles) ? artistDiscographyState.data.singles : []),
+          ...(Array.isArray(artistDiscographyState.data.collaborations) ? artistDiscographyState.data.collaborations : [])
+        ];
+        const firstVerifiedCover = allRels.find((r) => r?.artwork_verified && r?.cover_url)?.cover_url || "";
+        if (firstVerifiedCover) {
+          collectionView.cover_url = firstVerifiedCover;
+        }
+      }
       renderCollectionView();
     } catch (err) {
       if (
@@ -7077,18 +7135,32 @@
       }
     }
 
+    const isArtistPage = cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist";
+    const discoDs = isArtistPage && artistDiscographyState && artistDiscographyState.artistKey === cv.key
+      ? artistDiscographyState
+      : null;
+    const discoTotalReleases = discoDs?.data
+      ? ((discoDs.data.albums?.length || 0) + (discoDs.data.singles?.length || 0) + (discoDs.data.collaborations?.length || 0))
+      : 0;
+
     const metaParts = [];
     if (!cv.loading) {
-      metaParts.push(`${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`);
-      if (totalMins > 0) metaParts.push(`${totalMins} min`);
+      if (tracks.length > 0 || !isArtistPage) {
+        metaParts.push(`${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}`);
+        if (totalMins > 0) metaParts.push(`${totalMins} min`);
+      } else if (discoDs?.loading) {
+        metaParts.push("Loading discography…");
+      } else if (discoTotalReleases > 0) {
+        metaParts.push(`${discoTotalReleases} ${discoTotalReleases === 1 ? "release" : "releases"}`);
+      }
     }
-    if ((cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist") && cv.subtitle) {
+    if (isArtistPage && cv.subtitle) {
       metaParts.push(cv.subtitle);
     }
     metaParts.push(isSpCol ? "Spotify space · playback stays untouched until you press Play" : "Browsing · playback stays untouched until you press Play");
 
-    const isArtistPage = cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist";
     const navNote = cv.loading ? "Loading tracklist..." : (cv.kicker || "");
+    const canPlayHero = !cv.loading && (tracks.length > 0 || isArtistPage);
 
     main.innerHTML = `
       <div class="collection-page ${collectionEditMode ? "is-editing-playlist" : ""}">
@@ -7107,8 +7179,8 @@
             <h1 class="collection-hero-title">${esc(cv.title)}</h1>
             <div class="collection-hero-sub">${esc(metaParts.join(" · "))}</div>
             <div class="collection-hero-actions">
-              <button type="button" class="${isSpCol ? "btn-spotify" : "btn-primary"}" id="btn-col-play" ${cv.loading || !tracks.length ? "disabled" : ""}>${cv.kind === "channel" ? "Play Channel" : "Play"}</button>
-              <button type="button" class="btn-secondary" id="btn-col-shuffle" ${cv.loading || !tracks.length ? "disabled" : ""}>Shuffle</button>
+              <button type="button" class="${isSpCol ? "btn-spotify" : "btn-primary"}" id="btn-col-play" ${!canPlayHero ? "disabled" : ""}>${cv.kind === "channel" ? "Play Channel" : (isArtistPage && !tracks.length ? "Play Top Tracks" : "Play")}</button>
+              <button type="button" class="btn-secondary" id="btn-col-shuffle" ${!canPlayHero ? "disabled" : ""}>Shuffle</button>
               ${cv.kind === "channel" || isArtistPage ? `<button type="button" class="btn-secondary" id="btn-col-artist-info">Artist Info</button>` : ""}
               ${(cv.kind === "channel" || cv.kind === "playlist_artist") && cv.id ? `<button type="button" class="btn-secondary" id="btn-col-open-yt">Open on YouTube ↗</button>` : ""}
               ${isEditablePl ? `<button type="button" class="btn-secondary ${collectionEditMode ? "is-edit-active" : ""}" id="btn-col-edit">${collectionEditMode ? "Done Editing" : "Edit Playlist"}</button>` : ""}
@@ -7126,49 +7198,51 @@
           </div>
         ` : ""}
 
-        <div class="panel-box" style="padding:14px">
-          ${isArtistPage && tracks.length ? `<div class="artist-saved-tracks-head">In Your Playlists</div>` : ""}
-          ${cv.loading
-            ? `<div style="padding:28px 16px;text-align:center;color:var(--text-muted);font-size:13.5px">Loading tracks for ${esc(cv.title)}...</div>`
-            : cv.error
-              ? `<div style="padding:24px 16px;text-align:center;color:#f87171;font-size:13.5px">${esc(cv.error)}</div>`
-              : !tracks.length
-                ? `<div style="padding:28px 16px;text-align:center;color:var(--text-muted);font-size:13.5px">No tracks found in this collection yet.</div>`
-                : `<div class="track-list">
-                    ${tracks.map((t, i) => {
-                      const { artist: displayArtist } = resolveTrackArtist(t.artist, t.title);
-                      const trackKey = isSpCol ? (t.id || `${t.title}::${t.artist}`) : (t.video_id || "");
-                      const isLiked = Boolean(trackKey && likedIds.has(trackKey));
-                      const isCurrent = Boolean(curVid && trackKey === curVid);
-                      return `
-                        <div class="collection-track-row ${isCurrent ? "active" : ""}" data-col-play-idx="${i}">
-                          <span class="collection-track-num">${i + 1}</span>
-                          <div class="track-thumb">${artHtml(t.thumbnail_url, t.title, false)}</div>
-                          <div class="track-info">
-                            <div class="track-title">${esc(t.title)}</div>
-                            <div class="track-sub">${esc(displayArtist)}${t.album && t.album !== t.title ? ` • ${esc(t.album)}` : ""}</div>
-                          </div>
-                          <div class="collection-track-actions">
-                            <button type="button" class="qp-icon-btn ${isLiked ? "liked" : ""}" data-col-like="${i}" title="${isLiked ? "Liked" : "Like song"}">
-                              <svg viewBox="0 0 24 24" width="13" height="13" fill="${isLiked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z"></path><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>
-                            </button>
-                            <button type="button" class="qp-icon-btn" data-col-info="${i}" title="More info about ${esc(displayArtist)}">
-                              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-                            </button>
-                            ${isEditablePl ? `
-                              <button type="button" class="qp-icon-btn col-remove-track-btn ${collectionEditMode ? "is-edit-visible" : ""}" data-col-remove="${i}" aria-label="Remove ${esc(t.title)} from playlist" title="Remove from playlist">
-                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-                                ${collectionEditMode ? `<span>Remove</span>` : ""}
+        ${(!isArtistPage || tracks.length > 0 || cv.loading || cv.error) ? `
+          <div class="panel-box" style="padding:14px">
+            ${isArtistPage && tracks.length ? `<div class="artist-saved-tracks-head">In Your Playlists</div>` : ""}
+            ${cv.loading
+              ? `<div style="padding:28px 16px;text-align:center;color:var(--text-muted);font-size:13.5px">Loading tracks for ${esc(cv.title)}...</div>`
+              : cv.error
+                ? `<div style="padding:24px 16px;text-align:center;color:#f87171;font-size:13.5px">${esc(cv.error)}</div>`
+                : !tracks.length
+                  ? `<div style="padding:28px 16px;text-align:center;color:var(--text-muted);font-size:13.5px">No tracks found in this collection yet.</div>`
+                  : `<div class="track-list">
+                      ${tracks.map((t, i) => {
+                        const { artist: displayArtist } = resolveTrackArtist(t.artist, t.title);
+                        const trackKey = isSpCol ? (t.id || `${t.title}::${t.artist}`) : (t.video_id || "");
+                        const isLiked = Boolean(trackKey && likedIds.has(trackKey));
+                        const isCurrent = Boolean(curVid && trackKey === curVid);
+                        return `
+                          <div class="collection-track-row ${isCurrent ? "active" : ""}" data-col-play-idx="${i}">
+                            <span class="collection-track-num">${i + 1}</span>
+                            <div class="track-thumb">${artHtml(t.thumbnail_url, t.title, false)}</div>
+                            <div class="track-info">
+                              <div class="track-title">${esc(t.title)}</div>
+                              <div class="track-sub">${esc(displayArtist)}${t.album && t.album !== t.title ? ` • ${esc(t.album)}` : ""}</div>
+                            </div>
+                            <div class="collection-track-actions">
+                              <button type="button" class="qp-icon-btn ${isLiked ? "liked" : ""}" data-col-like="${i}" title="${isLiked ? "Liked" : "Like song"}">
+                                <svg viewBox="0 0 24 24" width="13" height="13" fill="${isLiked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3H14z"></path><path d="M7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"></path></svg>
                               </button>
-                            ` : ""}
+                              <button type="button" class="qp-icon-btn" data-col-info="${i}" title="More info about ${esc(displayArtist)}">
+                                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+                              </button>
+                              ${isEditablePl ? `
+                                <button type="button" class="qp-icon-btn col-remove-track-btn ${collectionEditMode ? "is-edit-visible" : ""}" data-col-remove="${i}" aria-label="Remove ${esc(t.title)} from playlist" title="Remove from playlist">
+                                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                                  ${collectionEditMode ? `<span>Remove</span>` : ""}
+                                </button>
+                              ` : ""}
+                            </div>
+                            <div class="track-dur">${t.duration_sec > 0 ? fmtTime(t.duration_sec) : ""}</div>
                           </div>
-                          <div class="track-dur">${t.duration_sec > 0 ? fmtTime(t.duration_sec) : ""}</div>
-                        </div>
-                      `;
-                    }).join("")}
-                  </div>`
-          }
-        </div>
+                        `;
+                      }).join("")}
+                    </div>`
+            }
+          </div>
+        ` : ""}
 
         ${isArtistPage ? renderArtistDiscographySection(cv, tracks, isSpCol) : ""}
       </div>
@@ -7178,7 +7252,14 @@
 
     $("btn-col-back")?.addEventListener("click", closeCollectionView);
     $("btn-col-play")?.addEventListener("click", () => {
-      if (!tracks.length) return;
+      if (!tracks.length) {
+        if (isArtistPage && cv.title) {
+          invoke("search_and_play", { query: `${cv.title} official audio`, label: `Artist Mix: ${cv.title}` });
+          activeTab = "nowplaying";
+          renderAll();
+        }
+        return;
+      }
       if (isSpCol) {
         spPlayQueue(tracks, 0, cv.title, cv.kind === "sp_playlist" ? cv.id : null, false);
         return;
@@ -7193,7 +7274,14 @@
       });
     });
     $("btn-col-shuffle")?.addEventListener("click", () => {
-      if (!tracks.length) return;
+      if (!tracks.length) {
+        if (isArtistPage && cv.title) {
+          invoke("search_and_play", { query: `${cv.title} top songs official audio`, label: `Artist Mix: ${cv.title}` });
+          activeTab = "nowplaying";
+          renderAll();
+        }
+        return;
+      }
       const randIdx = Math.floor(Math.random() * tracks.length);
       if (isSpCol) {
         spPlayQueue(tracks, randIdx, cv.title, cv.kind === "sp_playlist" ? cv.id : null, true);
@@ -7444,7 +7532,10 @@
     originGenre: "",
     trail: [],
     activeRing: null,
-    activeQuadrant: null
+    activeQuadrant: null,
+    zoom: 1,
+    panX: 0,
+    panY: 0
   };
   const icebergState = { query: "", loading: false, error: "", data: null };
   const ICEBERG_QUICK_GENRES = [
@@ -7555,6 +7646,9 @@
     orbitState.selected = null;
     orbitState.activeRing = null;
     orbitState.activeQuadrant = null;
+    orbitState.zoom = 1;
+    orbitState.panX = 0;
+    orbitState.panY = 0;
     if (activeTab === "explore" && exploreSubMode === "orbit") renderExplore();
     try {
       const res = await invoke("get_artist_orbit", {
@@ -7839,12 +7933,95 @@
         `;
       }).join("");
 
+      // Generate deterministic unlabeled scene-peer clusters fanning outward toward the four genre directions
+      const buildAmbientSceneClusters = (seedName) => {
+        let h = 2166136261;
+        const s = String(seedName || "freq");
+        for (let i = 0; i < s.length; i++) {
+          h ^= s.charCodeAt(i);
+          h = Math.imul(h, 16777619) >>> 0;
+        }
+        const rand = () => {
+          h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+          return h / 4294967296;
+        };
+        const quadAngles = [
+          [-Math.PI + 0.10, -Math.PI / 2 - 0.10], // NW
+          [-Math.PI / 2 + 0.10, -0.10],           // NE
+          [Math.PI / 2 + 0.10, Math.PI - 0.10],   // SW
+          [0.10, Math.PI / 2 - 0.10]              // SE
+        ];
+        const quadColors = [
+          ["#38bdf8", "#818cf8", "#c084fc"], // NW
+          ["#22d3ee", "#a855f7", "#f472b6"], // NE
+          ["#34d399", "#38bdf8", "#a78bfa"], // SW
+          ["#60a5fa", "#c084fc", "#fb7185"]  // SE
+        ];
+        const dots = [];
+        const links = [];
+        for (let q = 0; q < 4; q++) {
+          const [aMin, aMax] = quadAngles[q];
+          const pal = quadColors[q];
+          // 4 distinct peer-group pods per quadrant fanning outward into deep space
+          const podConfigs = [
+            { dist: 248, count: 6, spread: 40, color: pal[0] },
+            { dist: 318, count: 8, spread: 54, color: pal[1] },
+            { dist: 392, count: 7, spread: 64, color: pal[2] },
+            { dist: 458, count: 6, spread: 72, color: pal[1] }
+          ];
+          for (let p = 0; p < podConfigs.length; p++) {
+            const cfg = podConfigs[p];
+            const podAngle = aMin + ((p + 0.55 + (rand() - 0.5) * 0.45) / podConfigs.length) * (aMax - aMin);
+            const podX = cx + Math.cos(podAngle) * (cfg.dist + (rand() - 0.5) * 26);
+            const podY = cy + Math.sin(podAngle) * (cfg.dist * 0.84 + (rand() - 0.5) * 24);
+            const podDots = [];
+            for (let k = 0; k < cfg.count; k++) {
+              const localAng = rand() * Math.PI * 2;
+              const localR = 8 + rand() * cfg.spread;
+              const dx = Math.round((podX + Math.cos(localAng) * localR) * 10) / 10;
+              const dy = Math.round((podY + Math.sin(localAng) * localR * 0.82) * 10) / 10;
+              const r = Math.round((2.6 + rand() * 3.8) * 10) / 10;
+              const item = { x: dx, y: dy, r, color: cfg.color, q, alpha: (0.36 + rand() * 0.44).toFixed(2) };
+              dots.push(item);
+              podDots.push(item);
+            }
+            // Delicate constellation links inside each distant peer pod
+            for (let k = 1; k < podDots.length; k++) {
+              const a = podDots[k];
+              const b = podDots[Math.max(0, k - 1 - (k % 2))];
+              links.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: cfg.color, q });
+            }
+          }
+        }
+        return { dots, links };
+      };
+
+      const ambientClusters = buildAmbientSceneClusters(d.center);
+      const baseW = 680, baseH = 490;
+      const curZoom = Math.max(0.46, Math.min(2.4, Number(orbitState.zoom) || 1));
+      const vbW = baseW / curZoom;
+      const vbH = baseH / curZoom;
+      const vbX = (baseW - vbW) / 2 - (Number(orbitState.panX) || 0);
+      const vbY = (baseH - vbH) / 2 - (Number(orbitState.panY) || 0);
+      // Unlabeled peer clusters stay subtle at 100% and bloom vividly as the user zooms out
+      const ambientOpacity = Math.max(0.14, Math.min(0.92, 0.14 + Math.max(0, 1.04 - curZoom) * 1.42));
+
       const hasFilter = activeRing !== null || activeQuadrant !== null;
 
       svgHtml = `
-        <svg class="orbit-svg" viewBox="0 0 680 490" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Artist orbit map for ${esc(d.center)}">
+        <svg id="orbit-svg" class="orbit-svg" viewBox="${vbX.toFixed(1)} ${vbY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Artist orbit map for ${esc(d.center)}">
           ${defsHtml}
           <circle cx="${cx}" cy="${cy}" r="224" fill="url(#orbit-plane-glow)" />
+          <g id="orbit-ambient-clusters" class="orbit-ambient-clusters" style="opacity:${ambientOpacity.toFixed(2)}">
+            ${ambientClusters.links.map((lk) => {
+              const isDim = activeQuadrant !== null && activeQuadrant !== lk.q;
+              return `<line x1="${lk.x1}" y1="${lk.y1}" x2="${lk.x2}" y2="${lk.y2}" stroke="${lk.color}" stroke-opacity="${isDim ? "0.06" : "0.18"}" stroke-width="1" />`;
+            }).join("")}
+            ${ambientClusters.dots.map((dt) => {
+              const isDim = activeQuadrant !== null && activeQuadrant !== dt.q;
+              return `<circle cx="${dt.x}" cy="${dt.y}" r="${dt.r}" fill="${dt.color}" fill-opacity="${isDim ? "0.14" : dt.alpha}" />`;
+            }).join("")}
+          </g>
           ${cornersHtml}
           ${positioned.map((n, idx) => {
             const isSel = sel?.name === n.name;
@@ -7983,8 +8160,17 @@
               ` : ""}
             </aside>
 
-            <div class="panel-box orbit-canvas-wrap">
+            <div class="panel-box orbit-canvas-wrap" id="orbit-canvas-wrap">
               ${svgHtml}
+              <div class="orbit-zoom-hud" aria-label="Orbit map zoom and navigation controls">
+                <span class="orbit-zoom-hint">Scroll to zoom · Drag to pan</span>
+                <div class="orbit-zoom-btns">
+                  <button type="button" class="orbit-zoom-btn" id="btn-orbit-zoom-out" title="Zoom out to explore outer scene clusters" aria-label="Zoom out">−</button>
+                  <span class="orbit-zoom-readout" id="orbit-zoom-readout">${Math.round((Number(orbitState.zoom) || 1) * 100)}%</span>
+                  <button type="button" class="orbit-zoom-btn" id="btn-orbit-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+                  <button type="button" class="orbit-zoom-btn orbit-zoom-reset" id="btn-orbit-zoom-reset" title="Reset zoom and position">Reset</button>
+                </div>
+              </div>
             </div>
 
             <aside class="panel-box orbit-inspector">
@@ -8136,6 +8322,128 @@
     main.querySelectorAll("[data-orbit-artist-info]").forEach((btn) => {
       btn.addEventListener("click", () => openArtistInfo(btn.dataset.orbitArtistInfo, { tab: "explore", reopenStage: false }));
     });
+
+    // Interactive smooth zoom & drag-pan on the Artist Orbit SVG
+    const orbitWrap = $("orbit-canvas-wrap");
+    const orbitSvg = $("orbit-svg");
+    if (orbitWrap && orbitSvg) {
+      const BASE_W = 680;
+      const BASE_H = 490;
+      const MIN_ZOOM = 0.46;
+      const MAX_ZOOM = 2.4;
+      const ambientGroup = $("orbit-ambient-clusters");
+      const zoomReadout = $("orbit-zoom-readout");
+
+      const applyOrbitCamera = () => {
+        orbitState.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(orbitState.zoom) || 1));
+        const maxPanX = 340 / Math.min(1, orbitState.zoom);
+        const maxPanY = 260 / Math.min(1, orbitState.zoom);
+        orbitState.panX = Math.max(-maxPanX, Math.min(maxPanX, Number(orbitState.panX) || 0));
+        orbitState.panY = Math.max(-maxPanY, Math.min(maxPanY, Number(orbitState.panY) || 0));
+        const vbW = BASE_W / orbitState.zoom;
+        const vbH = BASE_H / orbitState.zoom;
+        const vbX = (BASE_W - vbW) / 2 - orbitState.panX;
+        const vbY = (BASE_H - vbH) / 2 - orbitState.panY;
+        orbitSvg.setAttribute("viewBox", `${vbX.toFixed(1)} ${vbY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}`);
+        if (zoomReadout) zoomReadout.textContent = `${Math.round(orbitState.zoom * 100)}%`;
+        if (ambientGroup) {
+          const op = Math.max(0.14, Math.min(0.92, 0.14 + Math.max(0, 1.04 - orbitState.zoom) * 1.42));
+          ambientGroup.style.opacity = op.toFixed(2);
+        }
+      };
+
+      const zoomByFactor = (factor, clientX = null, clientY = null) => {
+        const oldZoom = orbitState.zoom || 1;
+        const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, oldZoom * factor));
+        if (Math.abs(nextZoom - oldZoom) < 0.001) return;
+        if (clientX !== null && clientY !== null) {
+          const rect = orbitSvg.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            const relX = (clientX - rect.left) / rect.width - 0.5;
+            const relY = (clientY - rect.top) / rect.height - 0.5;
+            const oldW = BASE_W / oldZoom;
+            const oldH = BASE_H / oldZoom;
+            const newW = BASE_W / nextZoom;
+            const newH = BASE_H / nextZoom;
+            orbitState.panX -= relX * (oldW - newW);
+            orbitState.panY -= relY * (oldH - newH);
+          }
+        }
+        orbitState.zoom = nextZoom;
+        applyOrbitCamera();
+      };
+
+      orbitWrap.addEventListener("wheel", (ev) => {
+        ev.preventDefault();
+        const factor = ev.deltaY < 0 ? 1.14 : 1 / 1.14;
+        zoomByFactor(factor, ev.clientX, ev.clientY);
+      }, { passive: false });
+
+      let isPanning = false;
+      let panMoved = false;
+      let startX = 0;
+      let startY = 0;
+      let startPanX = 0;
+      let startPanY = 0;
+
+      orbitSvg.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        isPanning = true;
+        panMoved = false;
+        startX = ev.clientX;
+        startY = ev.clientY;
+        startPanX = orbitState.panX || 0;
+        startPanY = orbitState.panY || 0;
+        orbitWrap.classList.add("is-panning");
+        try { orbitSvg.setPointerCapture(ev.pointerId); } catch {}
+      });
+
+      orbitSvg.addEventListener("pointermove", (ev) => {
+        if (!isPanning) return;
+        const dxPx = ev.clientX - startX;
+        const dyPx = ev.clientY - startY;
+        if (!panMoved && Math.hypot(dxPx, dyPx) > 4) {
+          panMoved = true;
+        }
+        if (!panMoved) return;
+        const rect = orbitSvg.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const vbW = BASE_W / (orbitState.zoom || 1);
+          const vbH = BASE_H / (orbitState.zoom || 1);
+          const scale = Math.max(vbW / rect.width, vbH / rect.height);
+          orbitState.panX = startPanX + dxPx * scale;
+          orbitState.panY = startPanY + dyPx * scale;
+          applyOrbitCamera();
+        }
+      });
+
+      const endPan = (ev) => {
+        if (!isPanning) return;
+        isPanning = false;
+        orbitWrap.classList.remove("is-panning");
+        try { orbitSvg.releasePointerCapture(ev.pointerId); } catch {}
+      };
+      orbitSvg.addEventListener("pointerup", endPan);
+      orbitSvg.addEventListener("pointercancel", endPan);
+
+      // Suppress accidental node click right after dragging the orbit canvas
+      orbitSvg.addEventListener("click", (ev) => {
+        if (panMoved) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          panMoved = false;
+        }
+      }, true);
+
+      $("btn-orbit-zoom-in")?.addEventListener("click", () => zoomByFactor(1.22));
+      $("btn-orbit-zoom-out")?.addEventListener("click", () => zoomByFactor(1 / 1.22));
+      $("btn-orbit-zoom-reset")?.addEventListener("click", () => {
+        orbitState.zoom = 1;
+        orbitState.panX = 0;
+        orbitState.panY = 0;
+        applyOrbitCamera();
+      });
+    }
   }
 
   function renderGenreIcebergView(main) {
@@ -8225,7 +8533,16 @@
 
     const canvasEl = $("iceberg-scene-canvas");
     if (canvasEl && window.FreqIcebergScene) {
-      window.FreqIcebergScene.mount(canvasEl);
+      const stageArtists = (d?.tiers || [])
+        .flatMap((t) => (t.artists || []).map((a) => a?.name).filter(Boolean));
+      const treasureAlreadyFound = Boolean(
+        (Number(state?.abyssal_treasures_found) || 0) > 0 ||
+        getMergedUnlockedAchievements()?.abyssal_treasure
+      );
+      window.FreqIcebergScene.mount(canvasEl, {
+        artists: stageArtists,
+        treasureFound: treasureAlreadyFound
+      });
     }
   }
 
@@ -12222,7 +12539,7 @@
 
   function openReleaseNotesModal(markSeenOnClose = true) {
     const rn = state?.release_notes || {};
-    const curVer = rn.current_version || state?.version || "0.5.30";
+    const curVer = rn.current_version || state?.version || "0.5.35";
     const sections = (Array.isArray(rn.sections) && rn.sections.length)
       ? rn.sections
       : [
@@ -12230,11 +12547,11 @@
             version: curVer,
             header: `[v${curVer}] — Latest Release`,
             lines: [
-              "### Last.fm Scrobbling, Lyrics Waterfall, Verified Track Scoring & Custom Scrub Bar Colors",
-              "- **Last.fm Scrobbling:** Connect your Last.fm account in Settings -> Accounts & Imports for live Now Playing and 30-second scrobble sync.",
-              "- **Lyrics Fix & Lazy Waterfall:** Fixed LRCLIB lookups and added automatic fallback across Lastwave and LyricsPlus.",
-              "- **Verified Track Scoring & Swap Official:** Play-count weighted official audio matching plus one-click Swap Official in Now Playing.",
-              "- **Custom Scrub Bar Colors & Listen Again Sync:** Per-theme scrub bar colors with a custom picker in Settings -> Appearance, plus hover-only Listen Again play overlays.",
+              "### Search & Playback Fixes, Interactive Artist Orbit Zoom/Pan & 60 FPS Genre Iceberg Ocean Life",
+              "- **Fixed Track Search & Play Top Tracks:** Resolved \"No genre-matched tracks returned.\" errors across the top search bar, Artist Info, Artist Orbit, and Genre Iceberg.",
+              "- **Artist Discography Portraits & Empty State Fix:** Populates portraits from Artist Info / verified covers, keeps Play & Shuffle enabled, and removes misleading empty collection notices.",
+              "- **Interactive Artist Orbit (Zoom, Pan & Outer Scene Clusters):** Scroll-wheel zoom, click-and-drag panning, floating zoom HUD, and unlabeled ambient scene-peer bubbles fanning toward corner genres.",
+              "- **60 FPS Sea Monster, Boat & Abyssal Treasure Chest:** Smooth 60 FPS sea monster that hunts smaller fish, surface fisherman boat with music-playing boombox, and clickable abyssal treasure chest unlocking the hidden Sunken Hoard achievement.",
             ],
           },
         ];
@@ -16729,6 +17046,17 @@
     window.addEventListener("freq-cabin-clicked", () => {
       if (invoke) {
         invoke("record_ui_milestone", { kind: "cabin_visit" }).catch(() => {});
+      }
+    });
+
+    // Secret abyssal treasure chest discovery in the Genre Iceberg ocean floor
+    window.addEventListener("freq-iceberg-treasure-opened", () => {
+      if (state) {
+        state.abyssal_treasures_found = (Number(state.abyssal_treasures_found) || 0) + 1;
+        evaluateAchievements(false);
+      }
+      if (invoke) {
+        invoke("record_ui_milestone", { kind: "abyssal_treasure" }).catch(() => {});
       }
     });
 
