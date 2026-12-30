@@ -1690,12 +1690,6 @@
     c.save();
     c.globalAlpha = monster.alpha;
 
-    // Ultra-fast soft bioluminescent silhouette aura behind torso (simple translucent ellipse, zero gradient cost)
-    c.fillStyle = "rgba(45, 212, 191, 0.075)";
-    c.beginPath();
-    c.ellipse(pts[4].x, pts[4].y, 130 * s, 44 * s, 0, 0, Math.PI * 2);
-    c.fill();
-
     // Compute smooth contour normals
     const upper = [];
     const lower = [];
@@ -1846,11 +1840,7 @@
       c.fill();
     }
 
-    // Glowing deep-sea eye (fast layered circles instead of radialGradient)
-    c.fillStyle = "rgba(45, 212, 191, 0.25)";
-    c.beginPath();
-    c.arc(6 * s, -4.5 * s, 9.5 * s, 0, Math.PI * 2);
-    c.fill();
+    // Crisp deep-sea eye without surrounding light halo
     c.fillStyle = "#e0f2fe";
     c.beginPath();
     c.ellipse(6 * s, -4.5 * s, 3.2 * s, 2.0 * s, -0.15, 0, Math.PI * 2);
@@ -2049,11 +2039,6 @@
     const skY = floorBase + 4;
     c.translate(skX, skY);
     c.scale(s, s);
-
-    c.fillStyle = "rgba(120, 186, 218, 0.08)";
-    c.beginPath();
-    c.ellipse(0, -4, 54, 26, 0, 0, Math.PI * 2);
-    c.fill();
 
     const boneFill = "rgba(198, 216, 228, 0.78)";
     const boneShade = "rgba(130, 158, 182, 0.66)";

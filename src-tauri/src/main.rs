@@ -6963,8 +6963,15 @@ async fn get_artist_info(
 async fn get_artist_orbit(
     artist_name: String,
     origin_artist: Option<String>,
+    force_refresh: Option<bool>,
 ) -> Result<lastfm::ArtistOrbitResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        if force_refresh.unwrap_or(false) {
+            lastfm::clear_orbit_cache_entry(&artist_name);
+            if let Some(orig) = origin_artist.as_deref() {
+                lastfm::clear_orbit_cache_entry(orig);
+            }
+        }
         lastfm::fetch_artist_orbit("", &artist_name, origin_artist.as_deref())
     })
     .await
@@ -6972,8 +6979,16 @@ async fn get_artist_orbit(
 }
 
 #[tauri::command]
-async fn get_genre_iceberg(genre_name: String) -> Result<lastfm::GenreIcebergResult, String> {
-    tauri::async_runtime::spawn_blocking(move || lastfm::fetch_genre_iceberg("", &genre_name))
+async fn get_genre_iceberg(
+    genre_name: String,
+    force_refresh: Option<bool>,
+) -> Result<lastfm::GenreIcebergResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if force_refresh.unwrap_or(false) {
+            lastfm::clear_iceberg_cache_entry(&genre_name);
+        }
+        lastfm::fetch_genre_iceberg("", &genre_name)
+    })
         .await
         .map_err(|e| format!("Genre iceberg worker failed: {e}"))?
 }

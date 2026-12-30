@@ -228,7 +228,7 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   height: 60px;
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 240px 1fr 260px;
+  grid-template-columns: minmax(320px, auto) 1fr minmax(180px, auto);
   align-items: center;
   padding: 0 18px;
   background: rgba(8, 9, 13, 0.88);
@@ -242,6 +242,21 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   align-items: center;
   gap: 10px;
   margin-top: 16px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.top-nav-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+.top-nav-controls .icon-btn {
+  width: 32px;
+  height: 32px;
 }
 
 .icon-btn {
@@ -613,6 +628,104 @@ body[data-theme="IslandLife"] .brand-update-indicator:hover {
 }
 .sidebar.collapsed .nav-label {
   font-size: 10px;
+}
+
+/* EXPLORE SIDEBAR DROPDOWN */
+.nav-explore-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-explore-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.nav-explore-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.nav-dropdown-toggle {
+  width: 32px;
+  height: 38px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.nav-dropdown-toggle:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.nav-dropdown-toggle svg {
+  transition: transform 0.2s ease;
+}
+.nav-explore-group.is-open .nav-dropdown-toggle svg {
+  transform: rotate(180deg);
+}
+.nav-submenu {
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 4px 26px;
+  margin-left: 12px;
+  border-left: 1px solid var(--border-subtle);
+}
+.nav-explore-group.is-open .nav-submenu {
+  display: flex;
+}
+.nav-subitem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.nav-subitem svg {
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+.nav-subitem:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+.nav-subitem:hover svg,
+.nav-subitem.active svg {
+  opacity: 1;
+}
+.nav-subitem.active {
+  background: var(--surface-hover);
+  color: var(--text);
+  font-weight: 600;
+}
+body[data-theme="Light"] .nav-subitem.active,
+body[data-theme="AppleMusic"] .nav-subitem.active {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+body[data-theme="Light"] .nav-dropdown-toggle:hover,
+body[data-theme="AppleMusic"] .nav-dropdown-toggle:hover {
+  background: rgba(15, 23, 42, 0.06);
+  color: #0f172a;
+}
+.sidebar.collapsed .nav-dropdown-toggle,
+.sidebar.collapsed .nav-submenu {
+  display: none !important;
+}
+.sidebar.collapsed .nav-explore-row {
+  display: block;
+}
+.sidebar.collapsed .nav-explore-main {
+  width: 100%;
 }
 
 .sidebar-divider {
@@ -11156,6 +11269,39 @@ body[data-theme="Light"] .orbit-zoom-readout,
 body[data-theme="AppleMusic"] .orbit-zoom-readout {
   color: #334155;
 }
+.orbit-ring-guide {
+  fill: none;
+  stroke: rgba(148, 197, 255, 0.22);
+  stroke-width: 1.15;
+  stroke-dasharray: 4 6;
+  pointer-events: none;
+  transition: opacity 0.18s ease, stroke-width 0.18s ease, stroke 0.18s ease;
+}
+.orbit-ring-guide.ring-1 {
+  stroke: rgba(56, 189, 248, 0.28);
+}
+.orbit-ring-guide.ring-2 {
+  stroke: rgba(168, 85, 247, 0.24);
+}
+.orbit-ring-guide.ring-3 {
+  stroke: rgba(244, 114, 182, 0.22);
+}
+.orbit-ring-guide.dimmed {
+  opacity: 0.28;
+}
+.orbit-ring-guide.active {
+  stroke-width: 1.7;
+  opacity: 0.92;
+}
+.orbit-ring-guide.ring-1.active {
+  stroke: rgba(56, 189, 248, 0.62);
+}
+.orbit-ring-guide.ring-2.active {
+  stroke: rgba(168, 85, 247, 0.58);
+}
+.orbit-ring-guide.ring-3.active {
+  stroke: rgba(244, 114, 182, 0.56);
+}
 .orbit-link {
   stroke: rgba(148, 197, 255, 0.16);
   stroke-width: 1.1;
@@ -11507,6 +11653,18 @@ body[data-theme="AppleMusic"] .orbit-zoom-readout {
 .orbit-match-fill.r3 {
   background: linear-gradient(90deg, #22c55e, #c084fc, #f472b6);
 }
+.orbit-match-meter-origin {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+}
+.orbit-match-meter-origin .orbit-match-val {
+  font-size: 14px;
+  color: var(--text-muted);
+}
+.orbit-match-fill.origin {
+  background: linear-gradient(90deg, #4ade80, #38bdf8);
+}
 .orbit-sel-actions {
   display: flex;
   flex-direction: column;
@@ -11525,6 +11683,18 @@ body[data-theme="AppleMusic"] .orbit-zoom-readout {
 }
 
 /* Cross-Theme Visual Clarity Sweep for Artist Orbit (Light, AppleMusic, Live Scenes) */
+body[data-theme="Light"] .orbit-ring-guide.ring-1,
+body[data-theme="AppleMusic"] .orbit-ring-guide.ring-1 {
+  stroke: rgba(2, 132, 199, 0.32);
+}
+body[data-theme="Light"] .orbit-ring-guide.ring-2,
+body[data-theme="AppleMusic"] .orbit-ring-guide.ring-2 {
+  stroke: rgba(126, 34, 206, 0.26);
+}
+body[data-theme="Light"] .orbit-ring-guide.ring-3,
+body[data-theme="AppleMusic"] .orbit-ring-guide.ring-3 {
+  stroke: rgba(219, 39, 119, 0.24);
+}
 body[data-theme="Light"] .orbit-link,
 body[data-theme="AppleMusic"] .orbit-link {
   stroke: rgba(15, 23, 42, 0.16);

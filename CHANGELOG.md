@@ -4,6 +4,17 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.5.39] - 2026-12-30
+
+### ARTIST ORBIT NAVIGATION & MATCH RADIAL SPREAD, TOP-LEFT NAV & PAGE REFRESH, EXPLORE DROPDOWN & ICEBERG CLEANUP
+
+- **Fixed Artist Orbit Selection, Colored Links & Multi-Hop Navigation:** Deferred SVG drag pointer-capture until dragging exceeds 5px and added delegated click/double-click hit handling so clicking any orbiting artist highlights them, draws the colored gradient link from the center, updates the Selected Satellite inspector, and supports double-clicking or clicking Re-center to hop further out.
+- **Restored Corner Genre Compass Clicking & Live Match Percentages:** Clicking any of the four corner `"HEADING TOWARD [Genre]"` circles now highlights and jumps cleanly into artists heading toward that genre; the inspector now displays live **Match %** to the centered artist (plus match % back to your origin artist during multi-hop journeys).
+- **Dynamic Match-Distance Positioning & Dashed Concentric Rings:** Restored the three subtle dashed concentric reference rings (**Inner Orbit**, **Scene Peers**, **Outer Bridges**) while letting artist bubbles float dynamically by match percentage—stronger matches sit closer to center and lower matches drift outward toward Outer Bridges.
+- **Top-Left Navigation Bar & True Page-Specific Refresh:** Moved the **Back (`<`)**, **Forward (`>`)**, and **Refresh (`↻`)** controls to the left side of the top bar beside the FREQ logo, and rewired Refresh to reload only the currently open page (including cache-busted refreshes for Artist Orbit and Genre Iceberg) without reloading the entire application.
+- **Explore Sidebar Dropdown Menu:** Turned the left-hand **Explore** sidebar button into an expandable dropdown—clicking **Explore** opens the Explore Feed while expanding the menu gives instant one-click access to **Artist Orbit** and **Genre Iceberg**.
+- **Genre Iceberg Visual Polish & Synced App Updates:** Removed the ambient light/glow halos around the sea monster and sunken skeleton in the Genre Iceberg ocean scene, and integrated the latest v0.5.38 app icon and live update card improvements.
+
 ## [v0.5.35] - 2026-12-30
 
 ### SEARCH & PLAYBACK FIXES, INTERACTIVE ARTIST ORBIT ZOOM/PAN & 60 FPS GENRE ICEBERG OCEAN LIFE

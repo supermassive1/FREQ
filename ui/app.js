@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.35) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.39) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.35) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.39) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -3769,7 +3769,7 @@
       invoke?.("check_for_updates", { manual: true }).catch(() => {});
       return;
     }
-    const curVer = state?.version || info.current_version || "0.5.35";
+    const curVer = state?.version || info.current_version || "0.5.39";
     const latestVer = info.latest_version || curVer;
     const inProgress = !!state?.update_in_progress;
     const pct = Math.max(0, Math.min(100, Number(state?.update_progress_pct || 0)));
@@ -4302,8 +4302,27 @@
         ? (collectionView?.returnTab || "library")
         : activeTab;
     document.querySelectorAll(".nav-item").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.tab === sidebarTab);
+      if (btn.dataset.tab === "explore") {
+        btn.classList.toggle("active", sidebarTab === "explore" && (isSpotifyMode() || exploreSubMode === "feed"));
+      } else {
+        btn.classList.toggle("active", btn.dataset.tab === sidebarTab);
+      }
     });
+    const exploreGroup = $("nav-explore-group");
+    if (exploreGroup) {
+      const spMode = isSpotifyMode();
+      exploreGroup.classList.toggle("spotify-hidden-sub", spMode);
+      if (!spMode && sidebarTab === "explore" && (exploreSubMode === "orbit" || exploreSubMode === "iceberg")) {
+        exploreDropdownOpen = true;
+      }
+      exploreGroup.classList.toggle("is-open", !spMode && exploreDropdownOpen);
+      const chevBtn = $("btn-explore-dropdown-toggle");
+      if (chevBtn) chevBtn.setAttribute("aria-expanded", String(!spMode && exploreDropdownOpen));
+      exploreGroup.querySelectorAll(".nav-subitem").forEach((subBtn) => {
+        const isSubActive = !spMode && sidebarTab === "explore" && subBtn.dataset.exploreNav === exploreSubMode;
+        subBtn.classList.toggle("active", isSubActive);
+      });
+    }
 
     const plWrap = $("sidebar-playlists");
     const currentOriginTab = (activeTab === "collection" && collectionView?.returnTab)
@@ -7623,6 +7642,8 @@
     `;
   }
 
+  let exploreDropdownOpen = false;
+
   async function loadArtistOrbit(artistName, opts = {}) {
     const clean = cleanArtist(artistName || "").trim();
     if (!clean) return;
@@ -7634,7 +7655,7 @@
       } else {
         orbitState.trail = [...orbitState.trail, clean];
       }
-    } else {
+    } else if (!opts.preserveTrail) {
       orbitState.origin = clean;
       orbitState.originGenre = "";
       orbitState.trail = [clean];
@@ -7653,7 +7674,8 @@
     try {
       const res = await invoke("get_artist_orbit", {
         artistName: clean,
-        originArtist: orbitState.origin || clean
+        originArtist: orbitState.origin || clean,
+        forceRefresh: Boolean(opts.forceRefresh)
       });
       orbitState.data = res;
       if (res?.center && orbitState.trail.length) {
@@ -7681,13 +7703,14 @@
     const seed = cleanArtist(artistName || currentTrack()?.artist || "").trim();
     activeTab = "explore";
     exploreSubMode = "orbit";
+    exploreDropdownOpen = true;
     renderAll();
     if (seed && (!orbitState.data || orbitState.data.center.toLowerCase() !== seed.toLowerCase())) {
       loadArtistOrbit(seed, { fromRecenter: false });
     }
   }
 
-  async function loadGenreIceberg(genreName) {
+  async function loadGenreIceberg(genreName, opts = {}) {
     const clean = String(genreName || "").trim();
     if (!clean) return;
     icebergState.query = clean;
@@ -7695,7 +7718,10 @@
     icebergState.error = "";
     if (activeTab === "explore" && exploreSubMode === "iceberg") renderExplore();
     try {
-      const res = await invoke("get_genre_iceberg", { genreName: clean });
+      const res = await invoke("get_genre_iceberg", {
+        genreName: clean,
+        forceRefresh: Boolean(opts.forceRefresh)
+      });
       icebergState.data = res;
     } catch (e) {
       icebergState.error = String(e || "Failed to load Genre Iceberg.");
@@ -7740,9 +7766,11 @@
     ];
   }
 
+  const ORBIT_RING_RADII = { 1: 104, 2: 152, 3: 200 };
+
   function computeOrbitPositions(nodes, cx, cy) {
-    const rMin = 62;
-    const rMax = 192;
+    const rMin = 56;
+    const rMax = 204;
     // Quadrant angular spans (NW, NE, SW, SE) padded cleanly away from cardinal axes
     const PAD = 0.16;
     const Q_BOUNDS = [
@@ -7751,6 +7779,11 @@
       [Math.PI / 2 + PAD, Math.PI - PAD],   // 2: SW
       [PAD, Math.PI / 2 - PAD]              // 3: SE
     ];
+
+    const sims = nodes.map((n) => Math.max(0.04, Math.min(1.0, Number(n.similarity || 0))));
+    const maxSim = sims.length ? Math.max(...sims) : 1.0;
+    const minSim = sims.length ? Math.min(...sims) : 0.1;
+    const simSpan = Math.max(0.18, maxSim - minSim);
 
     const buckets = [[], [], [], []];
     nodes.forEach((node, idx) => {
@@ -7777,13 +7810,23 @@
       }
 
       bucket.forEach((node, idx) => {
-        const sim = Math.max(0.05, Math.min(0.99, Number(node.similarity || 0)));
-        const radius = rMin + (1 - sim) * (rMax - rMin);
+        const sim = Math.max(0.04, Math.min(1.0, Number(node.similarity || 0)));
+        // Continuous radial distance: higher match % sits closer to center, lower match % moves outward toward Outer Bridges
+        const absDist = 1 - sim;
+        const relDist = (maxSim - sim) / simSpan;
+        const effDist = Math.max(0, Math.min(1, 0.72 * absDist + 0.28 * relDist));
+        const radius = rMin + effDist * (rMax - rMin);
+        const computedRing = radius <= ORBIT_RING_RADII[1]
+          ? 1
+          : radius <= ORBIT_RING_RADII[2]
+            ? 2
+            : 3;
         const slot = spreadSlots[idx] ?? idx;
         const t = n <= 1 ? 0.5 : slot / (n - 1);
         const angle = aMin + t * (aMax - aMin);
         items.push({
           ...node,
+          ring: computedRing,
           radius,
           angle,
           aMin,
@@ -7794,10 +7837,10 @@
       });
     }
 
-    // Angular-only relaxation clamped within each node's quadrant: prevents label overlaps while keeping exact match-% distance
+    // Angular-only relaxation clamped within each node's quadrant: prevents label overlaps while keeping exact match-% radius
     const minSepX = 76;
     const minSepY = 24;
-    for (let iter = 0; iter < 28; iter++) {
+    for (let iter = 0; iter < 30; iter++) {
       for (let i = 0; i < items.length; i++) {
         for (let j = i + 1; j < items.length; j++) {
           const a = items[i];
@@ -7848,7 +7891,6 @@
     ].filter((v, i, a) => a.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === i).slice(0, 6);
 
     const d = orbitState.data;
-    const sel = orbitState.selected;
     const activeRing = orbitState.activeRing;
     const activeQuadrant = orbitState.activeQuadrant;
     const originName = orbitState.origin || d?.origin || d?.center || "";
@@ -7859,19 +7901,28 @@
       ? d.corner_genres.slice(0, 4)
       : ["Dream Folk", "Chamber Folk", "Americana", "Alt-Rock"];
 
+    const cx = 340, cy = 245;
+    const positioned = (d && Array.isArray(d.nodes) && d.nodes.length)
+      ? computeOrbitPositions(d.nodes, cx, cy)
+      : [];
+
     const ringCounts = { 1: 0, 2: 0, 3: 0 };
-    if (d && Array.isArray(d.nodes)) {
-      for (const n of d.nodes) {
-        const rk = n.ring === 1 ? 1 : n.ring === 2 ? 2 : 3;
-        ringCounts[rk] += 1;
-      }
+    for (const n of positioned) {
+      const rk = n.ring === 1 ? 1 : n.ring === 2 ? 2 : 3;
+      ringCounts[rk] += 1;
+    }
+
+    const selRaw = orbitState.selected;
+    const selPositioned = selRaw
+      ? (positioned.find((p) => p.name.toLowerCase() === String(selRaw.name || "").toLowerCase()) || positioned[0] || null)
+      : (positioned[0] || null);
+    const sel = selPositioned || selRaw;
+    if (selPositioned && orbitState.selected?.name !== selPositioned.name) {
+      orbitState.selected = selPositioned;
     }
 
     let svgHtml = "";
-    if (d && Array.isArray(d.nodes) && d.nodes.length) {
-      const cx = 340, cy = 245;
-      const positioned = computeOrbitPositions(d.nodes, cx, cy);
-      const selPositioned = sel ? positioned.find((p) => p.name === sel.name) : null;
+    if (d && positioned.length) {
       const selQuad = selPositioned ? selPositioned.quadrant : (Number.isInteger(sel?.quadrant) ? sel.quadrant : null);
 
       const defsHtml = `
@@ -7894,6 +7945,12 @@
         </defs>
       `;
 
+      const ringsGuideHtml = [1, 2, 3].map((rNum) => {
+        const isRingActive = activeRing === rNum || (!activeRing && sel?.ring === rNum);
+        const isRingDim = activeRing !== null && activeRing !== rNum;
+        return `<circle cx="${cx}" cy="${cy}" r="${ORBIT_RING_RADII[rNum]}" class="orbit-ring-guide ring-${rNum} ${isRingActive ? "active" : ""} ${isRingDim ? "dimmed" : ""}" />`;
+      }).join("");
+
       const cornersHtml = ORBIT_CORNER_META.map((cm) => {
         const genreLabel = cornerGenres[cm.q] || "Indie";
         const lines = wrapOrbitCornerLabel(genreLabel);
@@ -7903,7 +7960,6 @@
         const isDiverging = Boolean(originGenre && genreLabel.toLowerCase() !== originGenre.toLowerCase());
         const cornerR = 60;
         const rad = (cm.angleDeg * Math.PI) / 180;
-        // Outward directional arrow tucked neatly inside the corner circle along its diagonal
         const arrowAnchorX = cm.cx + Math.cos(rad) * 37;
         const arrowAnchorY = cm.cy + Math.sin(rad) * 37;
         const isTop = cm.q === 0 || cm.q === 1;
@@ -7933,7 +7989,6 @@
         `;
       }).join("");
 
-      // Generate deterministic unlabeled scene-peer clusters fanning outward toward the four genre directions
       const buildAmbientSceneClusters = (seedName) => {
         let h = 2166136261;
         const s = String(seedName || "freq");
@@ -7946,23 +8001,22 @@
           return h / 4294967296;
         };
         const quadAngles = [
-          [-Math.PI + 0.10, -Math.PI / 2 - 0.10], // NW
-          [-Math.PI / 2 + 0.10, -0.10],           // NE
-          [Math.PI / 2 + 0.10, Math.PI - 0.10],   // SW
-          [0.10, Math.PI / 2 - 0.10]              // SE
+          [-Math.PI + 0.10, -Math.PI / 2 - 0.10],
+          [-Math.PI / 2 + 0.10, -0.10],
+          [Math.PI / 2 + 0.10, Math.PI - 0.10],
+          [0.10, Math.PI / 2 - 0.10]
         ];
         const quadColors = [
-          ["#38bdf8", "#818cf8", "#c084fc"], // NW
-          ["#22d3ee", "#a855f7", "#f472b6"], // NE
-          ["#34d399", "#38bdf8", "#a78bfa"], // SW
-          ["#60a5fa", "#c084fc", "#fb7185"]  // SE
+          ["#38bdf8", "#818cf8", "#c084fc"],
+          ["#22d3ee", "#a855f7", "#f472b6"],
+          ["#34d399", "#38bdf8", "#a78bfa"],
+          ["#60a5fa", "#c084fc", "#fb7185"]
         ];
         const dots = [];
         const links = [];
         for (let q = 0; q < 4; q++) {
           const [aMin, aMax] = quadAngles[q];
           const pal = quadColors[q];
-          // 4 distinct peer-group pods per quadrant fanning outward into deep space
           const podConfigs = [
             { dist: 248, count: 6, spread: 40, color: pal[0] },
             { dist: 318, count: 8, spread: 54, color: pal[1] },
@@ -7985,7 +8039,6 @@
               dots.push(item);
               podDots.push(item);
             }
-            // Delicate constellation links inside each distant peer pod
             for (let k = 1; k < podDots.length; k++) {
               const a = podDots[k];
               const b = podDots[Math.max(0, k - 1 - (k % 2))];
@@ -8003,7 +8056,6 @@
       const vbH = baseH / curZoom;
       const vbX = (baseW - vbW) / 2 - (Number(orbitState.panX) || 0);
       const vbY = (baseH - vbH) / 2 - (Number(orbitState.panY) || 0);
-      // Unlabeled peer clusters stay subtle at 100% and bloom vividly as the user zooms out
       const ambientOpacity = Math.max(0.14, Math.min(0.92, 0.14 + Math.max(0, 1.04 - curZoom) * 1.42));
 
       const hasFilter = activeRing !== null || activeQuadrant !== null;
@@ -8022,9 +8074,10 @@
               return `<circle cx="${dt.x}" cy="${dt.y}" r="${dt.r}" fill="${dt.color}" fill-opacity="${isDim ? "0.14" : dt.alpha}" />`;
             }).join("")}
           </g>
+          <g class="orbit-rings-layer" pointer-events="none">${ringsGuideHtml}</g>
           ${cornersHtml}
           ${positioned.map((n, idx) => {
-            const isSel = sel?.name === n.name;
+            const isSel = sel?.name?.toLowerCase() === n.name.toLowerCase();
             const isRingMatch = activeRing === n.ring;
             const isQuadMatch = activeQuadrant === n.quadrant;
             const isActiveLink = isSel || isRingMatch || isQuadMatch;
@@ -8034,12 +8087,13 @@
                 x1="${cx}" y1="${cy}" x2="${n.x}" y2="${n.y}"
                 class="orbit-link ring-${n.ring} ${isActiveLink ? "active" : ""} ${isSel ? "selected" : ""} ${isDimmed ? "dimmed" : ""}"
                 ${isActiveLink ? `stroke="url(#orbit-grad-${idx})"` : ""}
+                pointer-events="none"
               />
             `;
           }).join("")}
           ${positioned.map((n) => {
             const label = n.name.length > 18 ? `${n.name.slice(0, 17)}…` : n.name;
-            const isSel = sel?.name === n.name;
+            const isSel = sel?.name?.toLowerCase() === n.name.toLowerCase();
             const isRingMatch = activeRing === n.ring;
             const isQuadMatch = activeQuadrant === n.quadrant;
             const isHighlighted = isRingMatch || isQuadMatch;
@@ -8053,13 +8107,14 @@
                 role="button"
                 aria-label="${esc(n.name)}"
               >
+                <circle cx="${n.x}" cy="${n.y}" r="${nodeR + 9}" fill="transparent" />
                 ${isSel ? `<circle cx="${n.x}" cy="${n.y}" r="${nodeR + 5.5}" class="orbit-node-halo" />` : ""}
                 <circle cx="${n.x}" cy="${n.y}" r="${nodeR}" class="orbit-node-dot" />
                 <text x="${n.x}" y="${n.y + nodeR + 13}" text-anchor="middle">${esc(label)}</text>
               </g>
             `;
           }).join("")}
-          <g class="orbit-center-node">
+          <g class="orbit-center-node" pointer-events="none">
             <circle cx="${cx}" cy="${cy}" r="18" class="orbit-center-core" />
             <text x="${cx}" y="${cy + 4}" text-anchor="middle">${esc(d.center.length > 18 ? `${d.center.slice(0, 17)}…` : d.center)}</text>
           </g>
@@ -8067,8 +8122,9 @@
       `;
     }
 
-    // Compute selected satellite distance from origin & match % to origin artist
+    // Compute selected satellite distance from origin & match % to centered artist AND origin artist
     let selHopsFromOrigin = centerHops + 1;
+    let selCenterMatchPct = 0;
     let selOriginMatchPct = 0;
     let selDirectionMeta = null;
     let selDirectionGenre = "";
@@ -8081,7 +8137,13 @@
       } else {
         selHopsFromOrigin = centerHops + 1;
       }
-      const rawOriginSim = typeof sel.origin_similarity === "number" ? sel.origin_similarity : (sel.similarity || 0);
+      const rawCenterSim = Number(sel.similarity);
+      selCenterMatchPct = Number.isFinite(rawCenterSim)
+        ? Math.round(Math.max(0, Math.min(1, rawCenterSim)) * 100)
+        : 0;
+      const rawOriginSim = typeof sel.origin_similarity === "number" && Number.isFinite(sel.origin_similarity)
+        ? sel.origin_similarity
+        : (Number.isFinite(rawCenterSim) ? rawCenterSim : 0);
       selOriginMatchPct = Math.round(Math.max(0, Math.min(1, rawOriginSim)) * 100);
       const qIdx = Number.isInteger(sel.quadrant) && sel.quadrant >= 0 && sel.quadrant <= 3 ? sel.quadrant : 0;
       selDirectionMeta = ORBIT_CORNER_META[qIdx];
@@ -8090,6 +8152,7 @@
 
     const selPalette = sel ? orbitRingPalette(sel.ring) : null;
     const activeCornerLabel = activeQuadrant !== null ? cornerGenres[activeQuadrant] : "";
+    const isHoppedFromOrigin = Boolean(originName && d?.center && originName.toLowerCase() !== d.center.toLowerCase());
 
     main.innerHTML = `
       <div class="orbit-workspace">
@@ -8150,7 +8213,7 @@
                   ? `Highlighting ${orbitRingPalette(activeRing).label} · click again to clear`
                   : (activeCornerLabel
                     ? `Heading toward ${esc(activeCornerLabel)} · click corner to clear`
-                    : "Click a tier or corner genre to highlight connections")}
+                    : "Click a tier, artist bubble, or corner genre to highlight")}
               </div>
               ${d.center_tags?.length ? `
                 <div class="orbit-rail-tags">
@@ -8214,13 +8277,24 @@
 
                   <div class="orbit-match-meter">
                     <div class="orbit-match-row">
-                      <span class="orbit-match-label">Match to ${esc(originName)}</span>
-                      <strong class="orbit-match-val">${selOriginMatchPct}%</strong>
+                      <span class="orbit-match-label">Match to ${esc(d.center)}</span>
+                      <strong class="orbit-match-val">${selCenterMatchPct}%</strong>
                     </div>
                     <div class="orbit-match-track">
-                      <div class="orbit-match-fill ${selPalette.cls}" style="width:${Math.max(4, selOriginMatchPct)}%"></div>
+                      <div class="orbit-match-fill ${selPalette.cls}" style="width:${Math.max(4, selCenterMatchPct)}%"></div>
                     </div>
                   </div>
+                  ${isHoppedFromOrigin ? `
+                    <div class="orbit-match-meter orbit-match-meter-origin">
+                      <div class="orbit-match-row">
+                        <span class="orbit-match-label">Match to ${esc(originName)} (origin)</span>
+                        <strong class="orbit-match-val">${selOriginMatchPct}%</strong>
+                      </div>
+                      <div class="orbit-match-track">
+                        <div class="orbit-match-fill r2" style="width:${Math.max(4, selOriginMatchPct)}%"></div>
+                      </div>
+                    </div>
+                  ` : ""}
 
                   <div class="orbit-sel-actions">
                     <button type="button" class="more-btn orbit-recenter-btn" data-orbit-recenter="${esc(sel.name)}">Re-center Orbit</button>
@@ -8261,61 +8335,52 @@
         const rNum = Number(btn.dataset.orbitRing);
         orbitState.activeQuadrant = null;
         orbitState.activeRing = orbitState.activeRing === rNum ? null : rNum;
-        if (orbitState.activeRing && orbitState.data?.nodes?.length) {
-          if (!orbitState.selected || orbitState.selected.ring !== orbitState.activeRing) {
-            const firstInRing = orbitState.data.nodes.find((n) => n.ring === orbitState.activeRing);
+        if (orbitState.activeRing && positioned.length) {
+          if (!sel || sel.ring !== orbitState.activeRing) {
+            const firstInRing = positioned.find((n) => n.ring === orbitState.activeRing);
             if (firstInRing) orbitState.selected = firstInRing;
           }
         }
         renderArtistOrbitView(main);
       });
     });
-    main.querySelectorAll("[data-orbit-corner]").forEach((el) => {
-      const toggleCorner = () => {
-        const qNum = Number(el.dataset.orbitCorner);
-        orbitState.activeRing = null;
-        orbitState.activeQuadrant = orbitState.activeQuadrant === qNum ? null : qNum;
-        if (orbitState.activeQuadrant !== null && orbitState.data?.nodes?.length) {
-          const inQuad = orbitState.data.nodes.find((n, idx) => {
-            const nq = Number.isInteger(n.quadrant) ? n.quadrant : idx % 4;
-            return nq === orbitState.activeQuadrant;
-          });
-          if (inQuad) orbitState.selected = inQuad;
+    const toggleCornerByQuad = (qNum) => {
+      orbitState.activeRing = null;
+      orbitState.activeQuadrant = orbitState.activeQuadrant === qNum ? null : qNum;
+      if (orbitState.activeQuadrant !== null && positioned.length) {
+        const inQuad = positioned.find((n) => n.quadrant === orbitState.activeQuadrant);
+        if (inQuad) orbitState.selected = inQuad;
+      }
+      renderArtistOrbitView(main);
+    };
+    const selectNodeByName = (name) => {
+      if (!name) return;
+      const found = positioned.find((n) => n.name.toLowerCase() === name.toLowerCase())
+        || (orbitState.data?.nodes || []).find((n) => n.name.toLowerCase() === name.toLowerCase());
+      if (found) {
+        orbitState.selected = found;
+        if (orbitState.activeRing && found.ring !== orbitState.activeRing) {
+          orbitState.activeRing = null;
+        }
+        if (orbitState.activeQuadrant !== null && found.quadrant !== orbitState.activeQuadrant) {
+          orbitState.activeQuadrant = null;
         }
         renderArtistOrbitView(main);
-      };
-      el.addEventListener("click", toggleCorner);
+      }
+    };
+    main.querySelectorAll("[data-orbit-corner]").forEach((el) => {
       el.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
-          toggleCorner();
+          toggleCornerByQuad(Number(el.dataset.orbitCorner));
         }
       });
     });
     main.querySelectorAll("[data-orbit-select]").forEach((el) => {
-      const selectNode = () => {
-        const name = el.dataset.orbitSelect;
-        const found = (orbitState.data?.nodes || []).find((n) => n.name === name);
-        if (found) {
-          orbitState.selected = found;
-          if (orbitState.activeRing && found.ring !== orbitState.activeRing) {
-            orbitState.activeRing = null;
-          }
-          if (orbitState.activeQuadrant !== null && found.quadrant !== orbitState.activeQuadrant) {
-            orbitState.activeQuadrant = null;
-          }
-          renderArtistOrbitView(main);
-        }
-      };
-      el.addEventListener("click", selectNode);
-      el.addEventListener("dblclick", () => {
-        const name = el.dataset.orbitSelect;
-        if (name) loadArtistOrbit(name, { fromRecenter: true });
-      });
       el.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
-          selectNode();
+          selectNodeByName(el.dataset.orbitSelect);
         }
       });
     });
@@ -8323,7 +8388,7 @@
       btn.addEventListener("click", () => openArtistInfo(btn.dataset.orbitArtistInfo, { tab: "explore", reopenStage: false }));
     });
 
-    // Interactive smooth zoom & drag-pan on the Artist Orbit SVG
+    // Interactive smooth zoom, drag-pan, AND reliable delegated click/dblclick on Artist Orbit SVG
     const orbitWrap = $("orbit-canvas-wrap");
     const orbitSvg = $("orbit-svg");
     if (orbitWrap && orbitSvg) {
@@ -8381,6 +8446,8 @@
 
       let isPanning = false;
       let panMoved = false;
+      let capturedPointerId = null;
+      let lastDragEndMs = 0;
       let startX = 0;
       let startY = 0;
       let startPanX = 0;
@@ -8390,20 +8457,25 @@
         if (ev.button !== 0) return;
         isPanning = true;
         panMoved = false;
+        capturedPointerId = null;
         startX = ev.clientX;
         startY = ev.clientY;
         startPanX = orbitState.panX || 0;
         startPanY = orbitState.panY || 0;
-        orbitWrap.classList.add("is-panning");
-        try { orbitSvg.setPointerCapture(ev.pointerId); } catch {}
       });
 
       orbitSvg.addEventListener("pointermove", (ev) => {
         if (!isPanning) return;
         const dxPx = ev.clientX - startX;
         const dyPx = ev.clientY - startY;
-        if (!panMoved && Math.hypot(dxPx, dyPx) > 4) {
+        if (!panMoved && Math.hypot(dxPx, dyPx) > 5) {
           panMoved = true;
+          orbitWrap.classList.add("is-panning");
+          // Only capture pointer AFTER an intentional drag begins so clicks on child nodes/corners are never hijacked!
+          try {
+            orbitSvg.setPointerCapture(ev.pointerId);
+            capturedPointerId = ev.pointerId;
+          } catch {}
         }
         if (!panMoved) return;
         const rect = orbitSvg.getBoundingClientRect();
@@ -8421,19 +8493,43 @@
         if (!isPanning) return;
         isPanning = false;
         orbitWrap.classList.remove("is-panning");
-        try { orbitSvg.releasePointerCapture(ev.pointerId); } catch {}
+        if (panMoved) {
+          lastDragEndMs = Date.now();
+          panMoved = false;
+        }
+        if (capturedPointerId !== null) {
+          try { orbitSvg.releasePointerCapture(capturedPointerId); } catch {}
+          capturedPointerId = null;
+        }
       };
       orbitSvg.addEventListener("pointerup", endPan);
       orbitSvg.addEventListener("pointercancel", endPan);
 
-      // Suppress accidental node click right after dragging the orbit canvas
+      // Single delegated click handler guarantees artist nodes and corner genre circles always respond cleanly
       orbitSvg.addEventListener("click", (ev) => {
-        if (panMoved) {
+        if (Date.now() - lastDragEndMs < 110) {
           ev.preventDefault();
-          ev.stopPropagation();
-          panMoved = false;
+          return;
         }
-      }, true);
+        const nodeEl = ev.target?.closest?.("[data-orbit-select]");
+        if (nodeEl) {
+          selectNodeByName(nodeEl.dataset.orbitSelect);
+          return;
+        }
+        const cornerEl = ev.target?.closest?.("[data-orbit-corner]");
+        if (cornerEl) {
+          toggleCornerByQuad(Number(cornerEl.dataset.orbitCorner));
+        }
+      });
+
+      orbitSvg.addEventListener("dblclick", (ev) => {
+        if (Date.now() - lastDragEndMs < 110) return;
+        const nodeEl = ev.target?.closest?.("[data-orbit-select]");
+        if (nodeEl) {
+          const name = nodeEl.dataset.orbitSelect;
+          if (name) loadArtistOrbit(name, { fromRecenter: true });
+        }
+      });
 
       $("btn-orbit-zoom-in")?.addEventListener("click", () => zoomByFactor(1.22));
       $("btn-orbit-zoom-out")?.addEventListener("click", () => zoomByFactor(1 / 1.22));
@@ -8546,21 +8642,31 @@
     }
   }
 
+  function openExploreSubmode(nextMode) {
+    if (!nextMode) return;
+    clearGuideSpotlight();
+    activeTab = "explore";
+    exploreSubMode = nextMode;
+    if (nextMode === "orbit" || nextMode === "iceberg") {
+      exploreDropdownOpen = true;
+    }
+    if (exploreSubMode === "orbit" && !orbitState.data && !orbitState.loading) {
+      const seed = cleanArtist(currentTrack()?.artist || state.subscribed_artists?.[0]?.name || "Ben Howard");
+      if (seed) loadArtistOrbit(seed);
+    }
+    if (exploreSubMode === "iceberg" && !icebergState.data && !icebergState.loading) {
+      const defaultGenre = icebergState.query || getIcebergQuickGenres()[0]?.genre || "indie folk";
+      loadGenreIceberg(defaultGenre);
+    }
+    renderAll();
+  }
+
   document.addEventListener("click", (ev) => {
     const modeBtn = ev.target?.closest?.("[data-explore-submode]");
     if (modeBtn) {
       const nextMode = modeBtn.dataset.exploreSubmode;
       if (nextMode && nextMode !== exploreSubMode) {
-        exploreSubMode = nextMode;
-        if (exploreSubMode === "orbit" && !orbitState.data && !orbitState.loading) {
-          const seed = cleanArtist(currentTrack()?.artist || state.subscribed_artists?.[0]?.name || "");
-          if (seed) loadArtistOrbit(seed);
-        }
-        if (exploreSubMode === "iceberg" && !icebergState.data && !icebergState.loading) {
-          const defaultGenre = icebergState.query || getIcebergQuickGenres()[0]?.genre || "indie folk";
-          loadGenreIceberg(defaultGenre);
-        }
-        renderExplore();
+        openExploreSubmode(nextMode);
       }
       return;
     }
@@ -12539,7 +12645,7 @@
 
   function openReleaseNotesModal(markSeenOnClose = true) {
     const rn = state?.release_notes || {};
-    const curVer = rn.current_version || state?.version || "0.5.35";
+    const curVer = rn.current_version || state?.version || "0.5.39";
     const sections = (Array.isArray(rn.sections) && rn.sections.length)
       ? rn.sections
       : [
@@ -12547,11 +12653,11 @@
             version: curVer,
             header: `[v${curVer}] — Latest Release`,
             lines: [
-              "### Search & Playback Fixes, Interactive Artist Orbit Zoom/Pan & 60 FPS Genre Iceberg Ocean Life",
-              "- **Fixed Track Search & Play Top Tracks:** Resolved \"No genre-matched tracks returned.\" errors across the top search bar, Artist Info, Artist Orbit, and Genre Iceberg.",
-              "- **Artist Discography Portraits & Empty State Fix:** Populates portraits from Artist Info / verified covers, keeps Play & Shuffle enabled, and removes misleading empty collection notices.",
-              "- **Interactive Artist Orbit (Zoom, Pan & Outer Scene Clusters):** Scroll-wheel zoom, click-and-drag panning, floating zoom HUD, and unlabeled ambient scene-peer bubbles fanning toward corner genres.",
-              "- **60 FPS Sea Monster, Boat & Abyssal Treasure Chest:** Smooth 60 FPS sea monster that hunts smaller fish, surface fisherman boat with music-playing boombox, and clickable abyssal treasure chest unlocking the hidden Sunken Hoard achievement.",
+              "### Artist Orbit Navigation & Match Radial Spread, Top-Left Nav & Page Refresh, Explore Dropdown & Iceberg Cleanup",
+              "- **Fixed Artist Orbit Clicking, Colored Links & Genre Compass:** Clicking orbiting artists highlights them, draws colored gradient paths, updates match %, and supports hopping further out; clicking corner genre circles jumps directly toward that genre.",
+              "- **Dynamic Match-Distance Positioning & Dashed Concentric Rings:** Restored three subtle dashed reference rings while positioning artist bubbles dynamically by match percentage.",
+              "- **Top-Left Nav & Page-Specific Refresh:** Moved Back, Forward, and Refresh beside the FREQ logo and scoped Refresh to reload only the active page.",
+              "- **Explore Sidebar Dropdown & Iceberg Polish:** Turned Explore into a dropdown revealing Artist Orbit and Genre Iceberg, and removed light/glow halos around the sea monster and skeleton.",
             ],
           },
         ];
@@ -15987,6 +16093,7 @@
       artistInfoName: activeTab === "artist-info" ? String(artistInfoName || "") : "",
       collectionView: activeTab === "collection" && collectionView ? { ...collectionView } : null,
       exploreGenreFilter: activeTab === "explore" ? String(exploreGenreFilter || "") : "",
+      exploreSubMode: activeTab === "explore" ? String(exploreSubMode || "feed") : "feed",
       helpSubTab: activeTab === "help" ? String(helpSubTab || "") : "",
     };
   }
@@ -15998,7 +16105,7 @@
       const cv = e.collectionView || {};
       return `collection:${cv.kind || ""}:${cv.id || ""}:${cv.title || ""}`;
     }
-    if (e.tab === "explore") return `explore:${(e.exploreGenreFilter || "").toLowerCase()}`;
+    if (e.tab === "explore") return `explore:${(e.exploreSubMode || "feed")}:${(e.exploreGenreFilter || "").toLowerCase()}`;
     if (e.tab === "help") return `help:${e.helpSubTab || ""}`;
     return String(e.tab || "home");
   }
@@ -16053,6 +16160,7 @@
         if (!collectionView) activeTab = "home";
       } else if (activeTab === "explore") {
         exploreGenreFilter = entry.exploreGenreFilter || "";
+        exploreSubMode = entry.exploreSubMode || "feed";
       } else if (activeTab === "help" && entry.helpSubTab) {
         helpSubTab = entry.helpSubTab;
       }
@@ -16182,15 +16290,107 @@
       }
     });
     updateNavHistoryButtons();
-    $("btn-refresh").onclick = async () => {
-      $("btn-refresh").classList.add("spinning");
-      if (isSpotifyMode()) {
-        renderAll();
-        showToast("Spotify library is up to date.", false);
-      } else {
-        await invoke("bootstrap_profile");
+    async function refreshCurrentPage() {
+      const btn = $("btn-refresh");
+      btn?.classList.add("spinning");
+      try {
+        if (activeTab === "explore" && !isSpotifyMode()) {
+          if (exploreSubMode === "orbit") {
+            const target = orbitState.data?.center || orbitState.query || cleanArtist(currentTrack()?.artist || "Ben Howard");
+            await loadArtistOrbit(target, { preserveTrail: true, forceRefresh: true });
+            showToast(`Refreshed Artist Orbit for ${target}.`, false);
+            return;
+          }
+          if (exploreSubMode === "iceberg") {
+            const targetGenre = icebergState.data?.genre || icebergState.query || getIcebergQuickGenres()[0]?.genre || "indie folk";
+            await loadGenreIceberg(targetGenre, { forceRefresh: true });
+            showToast(`Refreshed Genre Iceberg for ${targetGenre}.`, false);
+            return;
+          }
+          if (exploreGenreFilter && exploreGenreFilter !== "All") {
+            const gKey = exploreGenreFilter.toLowerCase();
+            delete exploreGenreTracksCache[gKey];
+            await loadExploreGenreTracks(exploreGenreFilter, true);
+          } else {
+            renderExplore();
+          }
+          showToast("Refreshed Explore feed.", false);
+          return;
+        }
+        if (activeTab === "artist-info" && artistInfoName) {
+          const key = artistInfoName.toLowerCase();
+          delete artistInfoCache[key];
+          await ensureArtistInfoLoaded(artistInfoName, "", artistInfoName);
+          renderArtistInfo();
+          showToast(`Refreshed ${artistInfoName}.`, false);
+          return;
+        }
+        if (activeTab === "collection" && collectionView) {
+          const cv = collectionView;
+          if (cv.kind === "playlist_artist" || cv.kind === "sp_playlist_artist") {
+            const aName = cleanArtist(cv.title || "");
+            if (aName) {
+              delete artistDiscographyCache[aName.toLowerCase()];
+              delete artistInfoCache[aName.toLowerCase()];
+              loadArtistDiscography(aName);
+            }
+            renderCollectionView();
+            showToast(`Refreshed ${cv.title} discography.`, false);
+            return;
+          }
+          if (cv.kind === "playlist" && cv.id && !isSpotifyMode()) {
+            await openPlaylistCollection(cv.id, cv.title, { returnTab: cv.returnTab || "library" });
+            showToast(`Refreshed ${cv.title}.`, false);
+            return;
+          }
+          renderCollectionView();
+          showToast(`Refreshed ${cv.title || "collection"}.`, false);
+          return;
+        }
+        if (activeTab === "nowplaying") {
+          if (!isSpotifyMode() && currentTrack()) {
+            await invoke("resync_lyrics").catch(() => {});
+          }
+          renderNowPlaying();
+          showToast("Refreshed Now Playing.", false);
+          return;
+        }
+        if (activeTab === "stats") {
+          renderStats();
+          showToast("Refreshed Stats.", false);
+          return;
+        }
+        if (activeTab === "socials") {
+          renderSocials();
+          showToast("Refreshed Socials.", false);
+          return;
+        }
+        if (activeTab === "settings") {
+          renderSettings();
+          showToast("Refreshed Settings.", false);
+          return;
+        }
+        if (activeTab === "help") {
+          renderHelp();
+          showToast("Refreshed Help.", false);
+          return;
+        }
+        // Home or Library
+        if (isSpotifyMode()) {
+          renderMain();
+          showToast(`Refreshed ${activeTab === "library" ? "Library" : "Home"}.`, false);
+        } else {
+          await invoke("bootstrap_profile");
+          showToast(`Refreshed ${activeTab === "library" ? "Library" : "Home"}.`, false);
+        }
+      } catch (e) {
+        showToast(String(e || "Could not refresh page."), true);
+      } finally {
+        setTimeout(() => btn?.classList.remove("spinning"), 550);
       }
-      setTimeout(() => $("btn-refresh").classList.remove("spinning"), 700);
+    }
+    $("btn-refresh").onclick = () => {
+      refreshCurrentPage();
     };
     $("btn-account").onclick = () => {
       if (state?.active_platform === "Spotify") {
@@ -16432,7 +16632,31 @@
     });
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
-      btn.onclick = () => { clearGuideSpotlight(); activeTab = btn.dataset.tab; renderAll(); };
+      btn.onclick = () => {
+        clearGuideSpotlight();
+        const nextTab = btn.dataset.tab;
+        if (nextTab === "explore") {
+          activeTab = "explore";
+          exploreSubMode = "feed";
+          if (!isSpotifyMode()) exploreDropdownOpen = true;
+          renderAll();
+          return;
+        }
+        activeTab = nextTab;
+        renderAll();
+      };
+    });
+    $("btn-explore-dropdown-toggle")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (isSpotifyMode()) return;
+      exploreDropdownOpen = !exploreDropdownOpen;
+      renderTopAndSidebar();
+    });
+    document.querySelectorAll("[data-explore-nav]").forEach((subBtn) => {
+      subBtn.addEventListener("click", () => {
+        const sub = subBtn.dataset.exploreNav;
+        if (sub) openExploreSubmode(sub);
+      });
     });
 
     $("btn-prev").onclick = () => {

@@ -633,13 +633,32 @@ fn fetch_origin_profile_cached(
         map.insert(name.to_ascii_lowercase(), score.clamp(0.0, 1.0));
     }
     let tags = fetch_artist_top_tags(api_key, origin, 8);
-    if let Ok(mut guard) = origin_similar_cache().lock() {
-        if guard.len() > 48 {
-            guard.clear();
+    if !map.is_empty() || !tags.is_empty() {
+        if let Ok(mut guard) = origin_similar_cache().lock() {
+            if guard.len() > 48 {
+                guard.clear();
+            }
+            guard.insert(key, (std::time::Instant::now(), map.clone(), tags.clone()));
         }
-        guard.insert(key, (std::time::Instant::now(), map.clone(), tags.clone()));
     }
     (map, tags)
+}
+
+pub fn clear_orbit_cache_entry(artist: &str) {
+    let key = artist.trim().to_ascii_lowercase();
+    if let Ok(mut guard) = orbit_cache().lock() {
+        guard.remove(&key);
+    }
+    if let Ok(mut guard) = origin_similar_cache().lock() {
+        guard.remove(&key);
+    }
+}
+
+pub fn clear_iceberg_cache_entry(genre: &str) {
+    let key = genre.trim().to_ascii_lowercase();
+    if let Ok(mut guard) = iceberg_cache().lock() {
+        guard.remove(&key);
+    }
 }
 
 fn tag_overlap_similarity(a: &[String], b: &[String]) -> f32 {
@@ -819,11 +838,16 @@ pub fn fetch_artist_orbit(
         });
 
         let center_primary = pick_primary_genre(&center_tags, "Alternative");
+        let max_sim = peers.iter().map(|(_, s)| *s).fold(0.0_f32, f32::max);
+        let min_sim = peers.iter().map(|(_, s)| *s).fold(1.0_f32, f32::min);
+        let sim_span = (max_sim - min_sim).max(0.18);
         let mut nodes = Vec::with_capacity(peers.len());
         for (idx, (name, sim)) in peers.into_iter().enumerate() {
-            let ring = if idx < 6 {
+            let clamped = sim.clamp(0.04, 1.0);
+            let eff_dist = (0.72 * (1.0 - clamped) + 0.28 * ((max_sim - clamped) / sim_span)).clamp(0.0, 1.0);
+            let ring = if eff_dist <= 0.33 {
                 1
-            } else if idx < 14 {
+            } else if eff_dist <= 0.66 {
                 2
             } else {
                 3
@@ -833,8 +857,8 @@ pub fn fetch_artist_orbit(
             let url = format!("https://www.last.fm/music/{}", urlencoding::encode(&name));
             nodes.push(OrbitNode {
                 name,
-                similarity: sim,
-                origin_similarity: sim,
+                similarity: clamped,
+                origin_similarity: clamped,
                 ring,
                 genre,
                 quadrant: (idx % 4) as u8,
