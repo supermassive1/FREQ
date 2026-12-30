@@ -4,6 +4,15 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.5.25] - 2026-12-30
+
+### ARTIST ORBIT, GENRE ICEBERG, PLAYLIST CONTROLS & WINDOW VERSION SYNC
+
+- **Artist Orbit (Discover Lab):** Interactive radial similarity map in Explore and Artist Info that plots Inner Orbit, Scene Peers, and Outer Bridges with one-click re-centering to explore adjacent scenes.
+- **Genre Iceberg (Discover Lab):** Five-tier depth explorer (Surface to Abyssal) that samples Last.fm tag strata to surface cult staples and underground picks, with direct links into Artist Info and Artist Orbit.
+- **Playlist-Only Add & Live Sync:** Adding a song to a playlist no longer forces it into Liked Music, and playlist track counts and open views refresh immediately on add.
+- **Unlike Toggle & Right-Click Remove:** Clicking the thumbs-up button on a liked track now unlikes it on YouTube Music, and right-clicking a track in Now Playing or Discovery lets you remove it directly from any playlist it belongs to.
+- **Window Title Version Sync:** Synced the application window title bar to match the active FREQ version.
 ## [v0.5.1] - 2026-12-29
 ### Last.fm Scrobbling, Lyrics Waterfall, Verified Track Scoring & Custom Scrub Bar Colors
 - **Last.fm Scrobbling Integration:** Native desktop Last.fm authentication, live Now Playing updates, automatic 30-second scrobble submission, offline retry queue, and similar-artist graph integration.
