@@ -525,6 +525,8 @@ pub struct FreqProfileStore {
     #[serde(default = "default_true")]
     pub apply_theme_to_launcher: bool,
     #[serde(default)]
+    pub fullscreen_mode: bool,
+    #[serde(default)]
     pub github_token: String,
     pub yt_auth: YouTubeAuthState,
     #[serde(default)]
@@ -609,6 +611,7 @@ impl Default for FreqProfileStore {
             show_stage_queue_history: true,
             remember_platform: false,
             apply_theme_to_launcher: true,
+            fullscreen_mode: false,
             github_token: String::new(),
             yt_auth: YouTubeAuthState::default(),
             spotify_auth: SpotifyAuthState::default(),

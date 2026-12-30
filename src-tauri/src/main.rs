@@ -312,6 +312,7 @@ pub struct AppSnapshot {
     pub debug_logging: bool,
     pub remember_platform: bool,
     pub apply_theme_to_launcher: bool,
+    pub fullscreen_mode: bool,
     pub experience_level: ExperienceLevel,
     pub experience_onboarding_done: bool,
     pub learned_guide_terms: Vec<String>,
@@ -359,6 +360,7 @@ pub struct SettingsPatch {
     pub debug_logging: Option<bool>,
     pub remember_platform: Option<bool>,
     pub apply_theme_to_launcher: Option<bool>,
+    pub fullscreen_mode: Option<bool>,
     pub experience_level: Option<ExperienceLevel>,
     pub experience_onboarding_done: Option<bool>,
     pub learned_guide_terms: Option<Vec<String>>,
@@ -2382,6 +2384,7 @@ impl BackendState {
             debug_logging: self.store.debug_logging,
             remember_platform: self.store.remember_platform,
             apply_theme_to_launcher: self.store.apply_theme_to_launcher,
+            fullscreen_mode: self.store.fullscreen_mode,
             experience_level: self.store.experience_level,
             experience_onboarding_done: self.store.experience_onboarding_done,
             learned_guide_terms: self.store.learned_guide_terms.clone(),
@@ -5703,6 +5706,7 @@ fn resync_lyrics(app: AppHandle, state: State<'_, SharedState>) -> Result<f32, S
 
 #[tauri::command]
 fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: SettingsPatch) -> Result<(), String> {
+    let mut fullscreen_to_apply: Option<bool> = None;
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         if let Some(v) = patch.theme_mode { guard.store.theme_mode = v; }
@@ -5748,6 +5752,10 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
         if let Some(v) = patch.apply_theme_to_launcher {
             guard.store.apply_theme_to_launcher = v;
         }
+        if let Some(v) = patch.fullscreen_mode {
+            guard.store.fullscreen_mode = v;
+            fullscreen_to_apply = Some(v);
+        }
         if let Some(v) = patch.experience_level {
             guard.store.experience_level = v;
             guard.store.experience_onboarding_done = true;
@@ -5781,6 +5789,11 @@ fn update_settings(app: AppHandle, state: State<'_, SharedState>, patch: Setting
         }
         let _ = guard.store.save();
     }
+    if let Some(fs) = fullscreen_to_apply {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_fullscreen(fs);
+        }
+    }
     emit_snapshot(&app, &state);
     Ok(())
 }
@@ -5808,23 +5821,31 @@ fn check_for_updates(app: AppHandle, state: State<'_, SharedState>, manual: bool
         Ok(info) => {
             let note = info.status_note.clone();
             let avail = info.available;
-            if let Ok(mut guard) = shared.lock() {
+            let already_seen = if let Ok(mut guard) = shared.lock() {
+                let prev_same = guard
+                    .update_info
+                    .as_ref()
+                    .map(|prev| prev.available && prev.latest_version == info.latest_version)
+                    .unwrap_or(false);
                 guard.update_checking = false;
                 guard.update_error.clear();
                 guard.update_info = Some(info);
-            }
+                prev_same
+            } else {
+                false
+            };
             emit_snapshot(&app, &shared);
-            if avail {
+            if avail && (manual || !already_seen) {
                 if let Some(win) = app.get_webview_window("main") {
                     let _ = win.request_user_attention(Some(UserAttentionType::Critical));
                 }
-                logger::log_event("UPDATER", "Update check found a newer release; flashing taskbar & showing toast.");
+                logger::log_event("UPDATER", "Update check found a newer release; notifying UI.");
                 emit_toast(
                     &app,
-                    format!("{note} Click 'Update & Relaunch' on the Launcher or top bar."),
+                    format!("{note} Click (update available) next to the FREQ logo to update."),
                     false,
                 );
-            } else if manual {
+            } else if !avail && manual {
                 emit_toast(&app, note, false);
             }
         }
@@ -6709,6 +6730,14 @@ fn main() {
                     spawn_scrobble_genre_backfill(app_for_genres, state_for_genres, false);
                 });
 
+            if let Ok(guard) = state_for_events.lock() {
+                if guard.store.fullscreen_mode {
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.set_fullscreen(true);
+                    }
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -6887,17 +6916,40 @@ async fn get_artist_info(
     let raw_artist = artist_name.clone();
     let title_owned = track_title.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        fetch_artist_info(&raw_artist, title_owned.as_deref(), cached_graph.as_ref())
+        let mut info = fetch_artist_info(&raw_artist, title_owned.as_deref(), cached_graph.as_ref());
+        if info.top_tracks.is_empty() && !info.top_track_items.is_empty() {
+            info.top_tracks = info.top_track_items.iter().map(|t| t.title.clone()).collect();
+        }
+        if info.top_tracks.is_empty() {
+            info.top_tracks = lastfm::fetch_artist_top_tracks_quick("", &info.name, 8);
+        }
+        if info.top_track_items.is_empty() && !info.top_tracks.is_empty() {
+            info.top_track_items = info
+                .top_tracks
+                .iter()
+                .map(|title| crate::api::ArtistTopTrackItem {
+                    title: title.clone(),
+                    album: String::new(),
+                    artwork_url: info.image_url.clone(),
+                })
+                .collect();
+        }
+        info
     })
         .await
         .map_err(|e| format!("Artist info lookup failed: {e}"))
 }
 
 #[tauri::command]
-async fn get_artist_orbit(artist_name: String) -> Result<lastfm::ArtistOrbitResult, String> {
-    tauri::async_runtime::spawn_blocking(move || lastfm::fetch_artist_orbit("", &artist_name))
-        .await
-        .map_err(|e| format!("Artist orbit worker failed: {e}"))?
+async fn get_artist_orbit(
+    artist_name: String,
+    origin_artist: Option<String>,
+) -> Result<lastfm::ArtistOrbitResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        lastfm::fetch_artist_orbit("", &artist_name, origin_artist.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Artist orbit worker failed: {e}"))?
 }
 
 #[tauri::command]

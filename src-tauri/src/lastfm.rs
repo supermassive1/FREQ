@@ -433,14 +433,20 @@ pub fn fetch_similar_artists_with_scores(
 pub struct OrbitNode {
     pub name: String,
     pub similarity: f32,
+    pub origin_similarity: f32,
     pub ring: u8,
+    pub genre: String,
+    pub quadrant: u8, // 0 = NW, 1 = NE, 2 = SW, 3 = SE
     pub url: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ArtistOrbitResult {
     pub center: String,
+    pub origin: String,
+    pub origin_genre: String,
     pub center_tags: Vec<String>,
+    pub corner_genres: Vec<String>, // [NW, NE, SW, SE]
     pub nodes: Vec<OrbitNode>,
 }
 
@@ -472,6 +478,16 @@ fn orbit_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+fn origin_similar_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, std::collections::HashMap<String, f32>, Vec<String>)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, std::collections::HashMap<String, f32>, Vec<String>)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn artist_tags_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<String>)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Vec<String>)>>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 fn iceberg_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, GenreIcebergResult)>> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, GenreIcebergResult)>>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
@@ -490,7 +506,68 @@ fn is_noise_tag(tag: &str) -> bool {
         || t == "under 2000 listeners"
 }
 
+fn is_generic_corner_tag(tag: &str) -> bool {
+    let t = tag.trim().to_ascii_lowercase();
+    matches!(
+        t.as_str(),
+        "british"
+            | "uk"
+            | "english"
+            | "american"
+            | "usa"
+            | "canadian"
+            | "australian"
+            | "swedish"
+            | "german"
+            | "french"
+            | "irish"
+            | "male vocalists"
+            | "female vocalists"
+            | "duo"
+            | "all"
+            | "music"
+            | "2010s"
+            | "2020s"
+            | "2000s"
+            | "90s"
+            | "80s"
+            | "chill"
+            | "mellow"
+            | "sad"
+    )
+}
+
+fn format_genre_label(raw: &str) -> String {
+    raw.split_whitespace()
+        .map(|word| {
+            word.split('-')
+                .map(|part| {
+                    let mut chars = part.chars();
+                    match chars.next() {
+                        Some(first) => {
+                            let mut s = first.to_uppercase().to_string();
+                            s.push_str(&chars.as_str().to_lowercase());
+                            s
+                        }
+                        None => String::new(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("-")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn fetch_artist_top_tags(api_key: &str, artist: &str, limit: usize) -> Vec<String> {
+    let key = artist.trim().to_ascii_lowercase();
+    if let Ok(guard) = artist_tags_cache().lock() {
+        if let Some((ts, cached)) = guard.get(&key) {
+            if ts.elapsed().as_secs() < 3600 {
+                return cached.iter().take(limit).cloned().collect();
+            }
+        }
+    }
     let url = format!(
         "{LASTFM_API_URL}?method=artist.gettoptags&artist={}&api_key={}&autocorrect=1&format=json",
         urlencoding::encode(artist),
@@ -522,73 +599,316 @@ fn fetch_artist_top_tags(api_key: &str, artist: &str, limit: usize) -> Vec<Strin
         if !out.iter().any(|x: &String| x.eq_ignore_ascii_case(name)) {
             out.push(name.to_string());
         }
-        if out.len() >= limit {
+        if out.len() >= 8 {
             break;
         }
     }
-    out
+    if !out.is_empty() {
+        if let Ok(mut guard) = artist_tags_cache().lock() {
+            if guard.len() > 256 {
+                guard.clear();
+            }
+            guard.insert(key, (std::time::Instant::now(), out.clone()));
+        }
+    }
+    out.into_iter().take(limit).collect()
 }
 
-pub fn fetch_artist_orbit(custom_api_key: &str, artist: &str) -> Result<ArtistOrbitResult, String> {
+fn fetch_origin_profile_cached(
+    custom_api_key: &str,
+    api_key: &str,
+    origin: &str,
+) -> (std::collections::HashMap<String, f32>, Vec<String>) {
+    let key = origin.trim().to_ascii_lowercase();
+    if let Ok(guard) = origin_similar_cache().lock() {
+        if let Some((ts, map, tags)) = guard.get(&key) {
+            if ts.elapsed().as_secs() < 1800 {
+                return (map.clone(), tags.clone());
+            }
+        }
+    }
+    let peers = fetch_similar_artists_with_scores(custom_api_key, origin, 100);
+    let mut map = std::collections::HashMap::with_capacity(peers.len());
+    for (name, score) in peers {
+        map.insert(name.to_ascii_lowercase(), score.clamp(0.0, 1.0));
+    }
+    let tags = fetch_artist_top_tags(api_key, origin, 8);
+    if let Ok(mut guard) = origin_similar_cache().lock() {
+        if guard.len() > 48 {
+            guard.clear();
+        }
+        guard.insert(key, (std::time::Instant::now(), map.clone(), tags.clone()));
+    }
+    (map, tags)
+}
+
+fn tag_overlap_similarity(a: &[String], b: &[String]) -> f32 {
+    if a.is_empty() || b.is_empty() {
+        return 0.16;
+    }
+    let set_a: std::collections::HashSet<String> = a.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let set_b: std::collections::HashSet<String> = b.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let inter = set_a.intersection(&set_b).count() as f32;
+    let union = set_a.union(&set_b).count().max(1) as f32;
+    (0.08 + 0.36 * (inter / union)).clamp(0.08, 0.44)
+}
+
+fn pick_primary_genre(tags: &[String], fallback: &str) -> String {
+    for t in tags {
+        if !is_generic_corner_tag(t) {
+            return format_genre_label(t);
+        }
+    }
+    if let Some(first) = tags.first() {
+        return format_genre_label(first);
+    }
+    format_genre_label(fallback)
+}
+
+fn compute_corners_and_quadrants(
+    nodes: &mut [OrbitNode],
+    node_tags_list: &[Vec<String>],
+    center_tags: &[String],
+    origin_genre: &str,
+) -> Vec<String> {
+    let origin_lc = origin_genre.trim().to_ascii_lowercase();
+    let mut freq: std::collections::HashMap<String, (String, usize)> = std::collections::HashMap::new();
+
+    for (idx, tags) in node_tags_list.iter().enumerate() {
+        let weight = if nodes.get(idx).map(|n| n.ring).unwrap_or(2) == 3 {
+            3
+        } else if nodes.get(idx).map(|n| n.ring).unwrap_or(2) == 2 {
+            2
+        } else {
+            1
+        };
+        for t in tags.iter().take(4) {
+            if is_generic_corner_tag(t) {
+                continue;
+            }
+            let lc = t.to_ascii_lowercase();
+            let entry = freq.entry(lc).or_insert_with(|| (format_genre_label(t), 0));
+            entry.1 += weight;
+        }
+    }
+
+    let mut ranked: Vec<(String, String, usize)> = freq
+        .into_iter()
+        .map(|(lc, (disp, score))| (lc, disp, score))
+        .collect();
+    ranked.sort_by(|a, b| {
+        let a_is_origin = a.0 == origin_lc;
+        let b_is_origin = b.0 == origin_lc;
+        a_is_origin.cmp(&b_is_origin).then_with(|| b.2.cmp(&a.2))
+    });
+
+    let mut corners: Vec<String> = Vec::with_capacity(4);
+    let mut corner_lcs: Vec<String> = Vec::with_capacity(4);
+    for (lc, disp, _) in ranked {
+        if corner_lcs.contains(&lc) {
+            continue;
+        }
+        corner_lcs.push(lc);
+        corners.push(disp);
+        if corners.len() >= 4 {
+            break;
+        }
+    }
+    for t in center_tags {
+        if corners.len() >= 4 {
+            break;
+        }
+        if is_generic_corner_tag(t) {
+            continue;
+        }
+        let lc = t.to_ascii_lowercase();
+        if !corner_lcs.contains(&lc) {
+            corner_lcs.push(lc);
+            corners.push(format_genre_label(t));
+        }
+    }
+    let fallbacks = ["Indie", "Alternative", "Acoustic", "Atmospheric"];
+    for fb in fallbacks {
+        if corners.len() >= 4 {
+            break;
+        }
+        let lc = fb.to_ascii_lowercase();
+        if !corner_lcs.contains(&lc) {
+            corner_lcs.push(lc);
+            corners.push(fb.to_string());
+        }
+    }
+
+    let mut q_counts = [0usize; 4];
+    for (idx, node) in nodes.iter_mut().enumerate() {
+        let tags = node_tags_list.get(idx).map(|v| v.as_slice()).unwrap_or(&[]);
+        let mut best_q: Option<usize> = None;
+        for t in tags {
+            let t_lc = t.to_ascii_lowercase();
+            if let Some(pos) = corner_lcs.iter().position(|c| c == &t_lc) {
+                best_q = Some(pos);
+                break;
+            }
+        }
+        let q = match best_q {
+            Some(pos) if q_counts[pos] < 8 => pos,
+            _ => q_counts
+                .iter()
+                .enumerate()
+                .min_by_key(|&(_, &cnt)| cnt)
+                .map(|(i, _)| i)
+                .unwrap_or(idx % 4),
+        };
+        q_counts[q] += 1;
+        node.quadrant = q as u8;
+        if node.genre.is_empty() {
+            node.genre = corners.get(q).cloned().unwrap_or_default();
+        }
+    }
+
+    corners
+}
+
+pub fn fetch_artist_orbit(
+    custom_api_key: &str,
+    artist: &str,
+    origin_artist: Option<&str>,
+) -> Result<ArtistOrbitResult, String> {
     let clean = artist.trim();
     if clean.len() < 2 {
         return Err("Enter an artist name to map their orbit.".to_string());
     }
-    let cache_key = clean.to_ascii_lowercase();
-    if let Ok(guard) = orbit_cache().lock() {
-        if let Some((ts, cached)) = guard.get(&cache_key) {
-            if ts.elapsed().as_secs() < 1800 {
-                return Ok(cached.clone());
-            }
-        }
-    }
+    let origin_clean = origin_artist
+        .map(str::trim)
+        .filter(|s| s.len() >= 2)
+        .unwrap_or(clean);
     let api_key = resolve_api_key_only(custom_api_key)
         .ok_or_else(|| "Last.fm API key is not configured.".to_string())?;
 
-    let center_tags = fetch_artist_top_tags(&api_key, clean, 6);
-    let peers = fetch_similar_artists_with_scores(custom_api_key, clean, 24);
-    if peers.is_empty() {
-        return Err(format!("No similar artists found for '{clean}'."));
-    }
-
-    let mut nodes = Vec::with_capacity(peers.len());
-    for (idx, (name, sim)) in peers.into_iter().enumerate() {
-        let ring = if idx < 6 {
-            1
-        } else if idx < 14 {
-            2
-        } else {
-            3
-        };
-        let url = format!("https://www.last.fm/music/{}", urlencoding::encode(&name));
-        nodes.push(OrbitNode {
-            name,
-            similarity: sim,
-            ring,
-            url,
-        });
-    }
-
-    let result = ArtistOrbitResult {
-        center: clean.to_string(),
-        center_tags,
-        nodes,
+    let cache_key = clean.to_ascii_lowercase();
+    let mut result = if let Ok(guard) = orbit_cache().lock() {
+        guard
+            .get(&cache_key)
+            .filter(|(ts, _)| ts.elapsed().as_secs() < 1800)
+            .map(|(_, cached)| cached.clone())
+    } else {
+        None
     };
 
-    if let Ok(mut guard) = orbit_cache().lock() {
-        if guard.len() > 64 {
-            guard.clear();
+    if result.is_none() {
+        let center_tags = fetch_artist_top_tags(&api_key, clean, 6);
+        let peers = fetch_similar_artists_with_scores(custom_api_key, clean, 24);
+        if peers.is_empty() {
+            return Err(format!("No similar artists found for '{clean}'."));
         }
-        guard.insert(cache_key, (std::time::Instant::now(), result.clone()));
+
+        // Fetch top genre tags for orbiting peers in parallel (cached) so directional corners reflect real branching genres
+        let peer_names: Vec<String> = peers.iter().map(|(n, _)| n.clone()).collect();
+        let node_tags_list: Vec<Vec<String>> = std::thread::scope(|s| {
+            let handles: Vec<_> = peer_names
+                .iter()
+                .map(|name| {
+                    let key_ref = api_key.as_str();
+                    s.spawn(move || fetch_artist_top_tags(key_ref, name, 4))
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_default())
+                .collect()
+        });
+
+        let center_primary = pick_primary_genre(&center_tags, "Alternative");
+        let mut nodes = Vec::with_capacity(peers.len());
+        for (idx, (name, sim)) in peers.into_iter().enumerate() {
+            let ring = if idx < 6 {
+                1
+            } else if idx < 14 {
+                2
+            } else {
+                3
+            };
+            let tags = node_tags_list.get(idx).map(|v| v.as_slice()).unwrap_or(&[]);
+            let genre = pick_primary_genre(tags, &center_primary);
+            let url = format!("https://www.last.fm/music/{}", urlencoding::encode(&name));
+            nodes.push(OrbitNode {
+                name,
+                similarity: sim,
+                origin_similarity: sim,
+                ring,
+                genre,
+                quadrant: (idx % 4) as u8,
+                url,
+            });
+        }
+
+        let corner_genres = compute_corners_and_quadrants(
+            &mut nodes,
+            &node_tags_list,
+            &center_tags,
+            &center_primary,
+        );
+
+        let fresh = ArtistOrbitResult {
+            center: clean.to_string(),
+            origin: clean.to_string(),
+            origin_genre: center_primary,
+            center_tags,
+            corner_genres,
+            nodes,
+        };
+
+        if let Ok(mut guard) = orbit_cache().lock() {
+            if guard.len() > 64 {
+                guard.clear();
+            }
+            guard.insert(cache_key, (std::time::Instant::now(), fresh.clone()));
+        }
+        result = Some(fresh);
     }
-    Ok(result)
+
+    let mut out = result.unwrap();
+    out.origin = origin_clean.to_string();
+
+    if !origin_clean.eq_ignore_ascii_case(&out.center) {
+        let (origin_map, origin_tags) = fetch_origin_profile_cached(custom_api_key, &api_key, origin_clean);
+        out.origin_genre = pick_primary_genre(&origin_tags, &out.origin_genre);
+        let center_to_origin = origin_map
+            .get(&out.center.to_ascii_lowercase())
+            .copied()
+            .unwrap_or_else(|| tag_overlap_similarity(&origin_tags, &out.center_tags));
+
+        for node in &mut out.nodes {
+            if node.name.eq_ignore_ascii_case(origin_clean) {
+                node.origin_similarity = 1.0;
+            } else if let Some(&direct) = origin_map.get(&node.name.to_ascii_lowercase()) {
+                node.origin_similarity = direct.clamp(0.01, 1.0);
+            } else {
+                node.origin_similarity = (center_to_origin * (0.38 + 0.62 * node.similarity)).clamp(0.02, 0.90);
+            }
+        }
+    } else {
+        for node in &mut out.nodes {
+            node.origin_similarity = node.similarity;
+        }
+    }
+
+    Ok(out)
 }
 
-fn fetch_tag_artists_page(api_key: &str, genre: &str, page: usize, limit: usize) -> Vec<(String, usize, String)> {
+pub fn fetch_artist_top_tracks_quick(custom_api_key: &str, artist_name: &str, limit: usize) -> Vec<String> {
+    let clean = artist_name.trim();
+    if clean.len() < 2 {
+        return Vec::new();
+    }
+    let Some(api_key) = resolve_api_key_only(custom_api_key) else {
+        return Vec::new();
+    };
     let url = format!(
-        "{LASTFM_API_URL}?method=tag.gettopartists&tag={}&api_key={}&page={page}&limit={limit}&format=json",
-        urlencoding::encode(genre),
-        urlencoding::encode(api_key)
+        "{LASTFM_API_URL}?method=artist.gettoptracks&artist={}&api_key={}&autocorrect=1&limit={}&format=json",
+        urlencoding::encode(clean),
+        urlencoding::encode(&api_key),
+        limit.clamp(1, 15)
     );
     let Ok(resp) = lastfm_agent().get(&url).call() else {
         return Vec::new();
@@ -597,11 +917,62 @@ fn fetch_tag_artists_page(api_key: &str, genre: &str, page: usize, limit: usize)
         return Vec::new();
     };
     let Some(arr) = val
+        .get("toptracks")
+        .and_then(|t| t.get("track"))
+        .and_then(|a| a.as_array())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    let mut seen = std::collections::HashSet::<String>::new();
+    for item in arr {
+        let title = item
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if title.len() < 2 {
+            continue;
+        }
+        if seen.insert(title.to_ascii_lowercase()) {
+            out.push(title);
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn fetch_tag_artists_page(api_key: &str, genre: &str, page: usize, limit: usize) -> (Vec<(String, usize, String)>, usize) {
+    let url = format!(
+        "{LASTFM_API_URL}?method=tag.gettopartists&tag={}&api_key={}&page={page}&limit={limit}&format=json",
+        urlencoding::encode(genre),
+        urlencoding::encode(api_key)
+    );
+    let Ok(resp) = lastfm_agent().get(&url).call() else {
+        return (Vec::new(), 0);
+    };
+    let Ok(val) = resp.into_json::<Value>() else {
+        return (Vec::new(), 0);
+    };
+    let total_pages = val
+        .get("topartists")
+        .and_then(|t| t.get("@attr"))
+        .and_then(|a| a.get("totalPages"))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .or_else(|| v.as_u64().map(|n| n as usize))
+        })
+        .unwrap_or(0);
+    let Some(arr) = val
         .get("topartists")
         .and_then(|t| t.get("artist"))
         .and_then(|a| a.as_array())
     else {
-        return Vec::new();
+        return (Vec::new(), total_pages);
     };
     let base_rank = (page.saturating_sub(1)) * limit;
     let mut out = Vec::with_capacity(arr.len());
@@ -624,7 +995,7 @@ fn fetch_tag_artists_page(api_key: &str, genre: &str, page: usize, limit: usize)
             .to_string();
         out.push((name, base_rank + i + 1, url));
     }
-    out
+    (out, total_pages)
 }
 
 pub fn fetch_genre_iceberg(custom_api_key: &str, genre: &str) -> Result<GenreIcebergResult, String> {
@@ -643,14 +1014,325 @@ pub fn fetch_genre_iceberg(custom_api_key: &str, genre: &str) -> Result<GenreIce
     let api_key = resolve_api_key_only(custom_api_key)
         .ok_or_else(|| "Last.fm API key is not configured.".to_string())?;
 
-    // Sample 4 depth strata: Page 1 (1-30), Page 4 (91-120), Page 10 (271-300), Page 22 (631-660)
-    let p1 = fetch_tag_artists_page(&api_key, clean, 1, 30);
+    // Resolve Last.fm tag spelling variants (e.g. "death core" -> "deathcore", "post rock" -> "post-rock")
+    let mut tag_candidates: Vec<String> = Vec::new();
+    let mut push_cand = |s: String| {
+        let t = s.trim().to_string();
+        if t.len() >= 2 && !tag_candidates.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+            tag_candidates.push(t);
+        }
+    };
+    let lower_q = clean.to_ascii_lowercase();
+    match lower_q.as_str() {
+        "dnb" | "d&b" | "drum & bass" | "drum n bass" => push_cand("drum and bass".to_string()),
+        "hip-hop / rap" | "hip hop / rap" | "hiphop" => {
+            push_cand("hip-hop".to_string());
+            push_cand("hip hop".to_string());
+        }
+        "r&b" | "rnb" | "r&b / soul" => {
+            push_cand("rnb".to_string());
+            push_cand("soul".to_string());
+        }
+        "lofi" | "lo fi" | "lofi hip hop" => push_cand("lo-fi".to_string()),
+        _ => {}
+    }
+    push_cand(clean.to_string());
+    if clean.contains(' ') {
+        push_cand(clean.replace(' ', ""));
+        push_cand(clean.replace(' ', "-"));
+    } else if clean.contains('-') {
+        push_cand(clean.replace('-', " "));
+        push_cand(clean.replace('-', ""));
+    }
+
+    // Page 1 reveals the genre's mainstream peak + total tag depth on Last.fm
+    let mut resolved_tag = clean.to_string();
+    let mut p1: Vec<(String, usize, String)> = Vec::new();
+    let mut total_pages_raw: usize = 0;
+    for cand in &tag_candidates {
+        let (rows, pages) = fetch_tag_artists_page(&api_key, cand, 1, 30);
+        if rows.len() > p1.len() || (rows.len() == p1.len() && pages > total_pages_raw) {
+            resolved_tag = cand.clone();
+            p1 = rows;
+            total_pages_raw = pages;
+        }
+        if p1.len() >= 24 && total_pages_raw >= 12 {
+            break;
+        }
+    }
     if p1.is_empty() {
         return Err(format!("No artists found for genre '{clean}'."));
     }
-    let p4 = fetch_tag_artists_page(&api_key, clean, 4, 24);
-    let p10 = fetch_tag_artists_page(&api_key, clean, 10, 24);
-    let p22 = fetch_tag_artists_page(&api_key, clean, 22, 24);
+
+    // Calibrate 6 depth strata pushing deeply into Last.fm's tag pages so Abyssal Depths
+    // is genuinely underground and Ocean Floor reaches widely unknown purist-lore bands
+    // that still have real listeners (verified via artist.getInfo global stats + tags).
+    let usable_pages = if total_pages_raw >= 8 {
+        total_pages_raw.min(850)
+    } else {
+        64
+    };
+    let page_shallow = ((usable_pages as f64 * 0.08).round() as usize)
+        .clamp(2, usable_pages.max(2).min(16));
+    let page_deep = ((usable_pages as f64 * 0.30).round() as usize)
+        .max(page_shallow + 1)
+        .min(usable_pages.max(page_shallow + 1).min(90));
+    let page_abyss = ((usable_pages as f64 * 0.72).round() as usize)
+        .max(page_deep + 1)
+        .min(usable_pages.max(page_deep + 1).min(480));
+    let page_floor = ((usable_pages as f64 * 0.94).round() as usize)
+        .max(page_abyss + 1)
+        .min(usable_pages.max(page_abyss + 1).min(820));
+
+    let tag_ref = resolved_tag.as_str();
+    let (p_shallow, p_deep, mut p_abyss, mut p_floor) = std::thread::scope(|s| {
+        let key_ref = api_key.as_str();
+        let h1 = s.spawn(move || fetch_tag_artists_page(key_ref, tag_ref, page_shallow, 24).0);
+        let h2 = s.spawn(move || fetch_tag_artists_page(key_ref, tag_ref, page_deep, 24).0);
+        let h3 = s.spawn(move || fetch_tag_artists_page(key_ref, tag_ref, page_abyss, 30).0);
+        let h4 = s.spawn(move || fetch_tag_artists_page(key_ref, tag_ref, page_floor, 30).0);
+        (
+            h1.join().unwrap_or_default(),
+            h2.join().unwrap_or_default(),
+            h3.join().unwrap_or_default(),
+            h4.join().unwrap_or_default(),
+        )
+    });
+
+    // If deep pages were sparse on a smaller micro-genre tag, step upward cleanly
+    if p_abyss.len() < 4 && page_abyss > page_deep + 2 {
+        let fallback_page = (page_deep + page_abyss) / 2;
+        let (fb, _) = fetch_tag_artists_page(&api_key, tag_ref, fallback_page, 30);
+        if fb.len() > p_abyss.len() {
+            p_abyss = fb;
+        }
+    }
+    if p_floor.len() < 4 && page_floor > page_abyss + 2 {
+        let fallback_page = (page_abyss + page_floor) / 2;
+        let (fb, _) = fetch_tag_artists_page(&api_key, tag_ref, fallback_page, 30);
+        if fb.len() > p_floor.len() {
+            p_floor = fb;
+        }
+    }
+
+    // Parallel global stats + tag verification on Abyssal & Ocean Floor candidates.
+    // Returns (global_listeners, global_playcount, top_tags_lowercase).
+    fn fetch_artist_depth_stats(key: &str, name: &str) -> Option<(u64, u64, Vec<String>)> {
+        let url = format!(
+            "{LASTFM_API_URL}?method=artist.getinfo&artist={}&api_key={}&autocorrect=1&format=json",
+            urlencoding::encode(name),
+            urlencoding::encode(key)
+        );
+        let resp = lastfm_agent().get(&url).call().ok()?;
+        let val = resp.into_json::<Value>().ok()?;
+        let artist_obj = val.get("artist")?;
+        let stats = artist_obj.get("stats")?;
+        let listeners = stats
+            .get("listeners")
+            .and_then(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .or_else(|| v.as_u64())
+            })?;
+        let playcount = stats
+            .get("playcount")
+            .and_then(|v| {
+                v.as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .or_else(|| v.as_u64())
+            })
+            .unwrap_or(0);
+        let mut tags = Vec::new();
+        if let Some(arr) = artist_obj
+            .get("tags")
+            .and_then(|t| t.get("tag"))
+            .and_then(|a| a.as_array())
+        {
+            for item in arr {
+                if let Some(tn) = item.get("name").and_then(|v| v.as_str()) {
+                    let clean_t = tn.trim().to_ascii_lowercase();
+                    if clean_t.len() >= 2 {
+                        tags.push(clean_t);
+                    }
+                }
+            }
+        }
+        Some((listeners, playcount, tags))
+    }
+
+    let genre_tokens: Vec<String> = resolved_tag
+        .to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 3 && !matches!(*w, "and" | "the" | "music"))
+        .map(|w| w.to_string())
+        .collect();
+    let resolved_compact = resolved_tag
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>();
+
+    let tags_align = |tags: &[String]| -> bool {
+        if tags.is_empty() || genre_tokens.is_empty() {
+            return true;
+        }
+        for t in tags {
+            let t_compact: String = t.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+            if t_compact.contains(&resolved_compact) || resolved_compact.contains(&t_compact) {
+                return true;
+            }
+            for tok in &genre_tokens {
+                if t.contains(tok.as_str()) {
+                    return true;
+                }
+                // Match shared roots like metalcore <-> metal / hardcore, deathcore <-> death / hardcore, shoegaze <-> gaze
+                if tok.ends_with("core") && (t.contains("core") || t.contains("metal") || t.contains("hardcore")) {
+                    return true;
+                }
+                if tok.ends_with("wave") && (t.contains("wave") || t.contains("synth") || t.contains("post-punk") || t.contains("goth")) {
+                    return true;
+                }
+                if tok.ends_with("folk") && (t.contains("folk") || t.contains("acoustic") || t.contains("americana") || t.contains("singer-songwriter")) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+
+    type ScoredRow = (String, usize, String, Option<(u64, u64, Vec<String>)>);
+
+    let score_candidates = |rows: &[(String, usize, String)], max_check: usize| -> Vec<ScoredRow> {
+        let sample: Vec<(String, usize, String)> = rows.iter().take(max_check).cloned().collect();
+        std::thread::scope(|s| {
+            let key_ref = api_key.as_str();
+            let handles: Vec<_> = sample
+                .iter()
+                .map(|row| {
+                    let name = row.0.clone();
+                    let rank = row.1;
+                    let url = row.2.clone();
+                    s.spawn(move || {
+                        let stats = fetch_artist_depth_stats(key_ref, &name);
+                        (name, rank, url, stats)
+                    })
+                })
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        })
+    };
+
+    // Strict, hard-capped obscurity selector: NEVER permits high-listener popular bands into Abyssal or Ocean Floor.
+    let select_strict_band = |scored: &[ScoredRow],
+                              min_strict: u64,
+                              max_strict: u64,
+                              min_plays_strict: u64,
+                              min_soft: u64,
+                              max_soft: u64,
+                              min_plays_soft: u64,
+                              hard_ceiling: u64|
+     -> Vec<(String, usize, String)> {
+        let mut strict = Vec::new();
+        let mut soft = Vec::new();
+        let mut near_cap = Vec::new();
+        let mut dedup = std::collections::HashSet::<String>::new();
+        for (name, rank, url, stats) in scored {
+            let lk = name.to_ascii_lowercase();
+            if !dedup.insert(lk) {
+                continue;
+            }
+            let Some((listeners, playcount, tags)) = stats else {
+                continue;
+            };
+            // Hard floor (drop 1-play spam / dead typos) AND hard ceiling (NEVER let popular bands sneak in)
+            if *listeners < min_soft || *playcount < min_plays_soft || *listeners > hard_ceiling {
+                continue;
+            }
+            let aligned = tags_align(tags);
+            if *listeners >= min_strict && *listeners <= max_strict && *playcount >= min_plays_strict && aligned {
+                strict.push((name.clone(), *rank, url.clone(), *listeners));
+            } else if *listeners >= min_soft && *listeners <= max_soft && aligned {
+                soft.push((name.clone(), *rank, url.clone(), *listeners));
+            } else if *listeners <= hard_ceiling && aligned {
+                near_cap.push((name.clone(), *rank, url.clone(), *listeners));
+            }
+        }
+        strict.sort_by_key(|x| x.3);
+        soft.sort_by_key(|x| x.3);
+        near_cap.sort_by_key(|x| x.3);
+        strict
+            .into_iter()
+            .chain(soft)
+            .chain(near_cap)
+            .map(|(n, r, u, _)| (n, r, u))
+            .collect()
+    };
+
+    let median_listeners = |scored: &[ScoredRow]| -> Option<u64> {
+        let mut vals: Vec<u64> = scored
+            .iter()
+            .filter_map(|row| row.3.as_ref().map(|(l, _, _)| *l))
+            .collect();
+        if vals.is_empty() {
+            return None;
+        }
+        vals.sort_unstable();
+        Some(vals[vals.len() / 2])
+    };
+
+    let mut abyss_scored = score_candidates(&p_abyss, 16);
+    let mut floor_scored = score_candidates(&p_floor, 18);
+
+    // Tier 5 (Abyssal Depths): strict 400..=20k, soft 250..=30k, HARD CAP 35,000 global listeners
+    let mut abyss_filtered = select_strict_band(&abyss_scored, 400, 20_000, 1_200, 250, 30_000, 600, 35_000);
+    // Tier 6 (Ocean Floor): strict 100..=4,500, soft 60..=7,500, HARD CAP 8,500 global listeners
+    let mut floor_filtered = select_strict_band(&floor_scored, 100, 4_500, 350, 60, 7_500, 180, 8_500);
+
+    // Adaptive Pass 2: if Ocean Floor is still thin because the genre is huge (median > 7.5k) or too sparse (median < 120),
+    // dynamically probe deeper or slightly shallower pages in parallel and verify them under the same hard ceilings.
+    let max_probe_page = total_pages_raw.min(1800).max(page_floor);
+    if floor_filtered.len() < 5 {
+        let med = median_listeners(&floor_scored).unwrap_or(10_000);
+        let (probe_a, probe_b) = if med > 7_500 && max_probe_page > page_floor + 4 {
+            let mid = (page_floor + max_probe_page) / 2;
+            (mid, max_probe_page.saturating_sub(2).max(mid + 1))
+        } else if med < 120 && page_floor > page_abyss + 4 {
+            let mid = (page_abyss + page_floor) / 2;
+            (mid, (mid + page_abyss) / 2)
+        } else {
+            (page_floor.saturating_add(12).min(max_probe_page), page_abyss.saturating_add(10).min(max_probe_page))
+        };
+        let (extra_a, extra_b) = std::thread::scope(|s| {
+            let key_ref = api_key.as_str();
+            let ha = s.spawn(move || fetch_tag_artists_page(key_ref, tag_ref, probe_a, 28).0);
+            let hb = s.spawn(move || {
+                if probe_b != probe_a {
+                    fetch_tag_artists_page(key_ref, tag_ref, probe_b, 28).0
+                } else {
+                    Vec::new()
+                }
+            });
+            (ha.join().unwrap_or_default(), hb.join().unwrap_or_default())
+        });
+        let mut combined_extra = extra_a;
+        combined_extra.extend(extra_b);
+        if !combined_extra.is_empty() {
+            let extra_scored = score_candidates(&combined_extra, 20);
+            floor_scored.extend(extra_scored.clone());
+            abyss_scored.extend(extra_scored);
+            floor_filtered = select_strict_band(&floor_scored, 100, 4_500, 350, 60, 7_500, 180, 8_500);
+            abyss_filtered = select_strict_band(&abyss_scored, 400, 20_000, 1_200, 250, 30_000, 600, 35_000);
+        }
+    }
+
+    // If a tiny micro-genre still had < 3 verified Ocean Floor hits, allow a slightly wider strict ceiling (12k)
+    // ONLY from verified candidates — still NEVER pulling unverified 50k+ bands!
+    if floor_filtered.len() < 3 {
+        floor_filtered = select_strict_band(&floor_scored, 80, 7_500, 250, 50, 12_000, 150, 14_000);
+    }
+    if abyss_filtered.len() < 4 {
+        abyss_filtered = select_strict_band(&abyss_scored, 300, 35_000, 800, 180, 48_000, 400, 55_000);
+    }
 
     let mut seen = std::collections::HashSet::<String>::new();
     let mut take_unique = |src: &[(String, usize, String)], max_n: usize, depth_base: u8| -> Vec<IcebergArtist> {
@@ -660,7 +1342,7 @@ pub fn fetch_genre_iceberg(custom_api_key: &str, genre: &str) -> Result<GenreIce
             if !seen.insert(key) {
                 continue;
             }
-            let score = depth_base.saturating_add((idx as u8).min(15)).min(100);
+            let score = depth_base.saturating_add((idx as u8).min(8)).min(100);
             res.push(IcebergArtist {
                 name: name.clone(),
                 rank: *rank,
@@ -674,20 +1356,22 @@ pub fn fetch_genre_iceberg(custom_api_key: &str, genre: &str) -> Result<GenreIce
         res
     };
 
-    let t1 = take_unique(&p1[..p1.len().min(10)], 8, 5);
-    let t2 = take_unique(if p1.len() > 10 { &p1[10..] } else { &[] }, 8, 25);
-    let t3 = take_unique(&p4, 8, 48);
-    let t4 = take_unique(&p10, 8, 70);
-    let t5 = take_unique(&p22, 8, 86);
+    let t1 = take_unique(&p1[..p1.len().min(10)], 6, 5);
+    let t2 = take_unique(if p1.len() > 10 { &p1[10..] } else { &[] }, 7, 22);
+    let t3 = take_unique(&p_shallow, 8, 42);
+    let t4 = take_unique(&p_deep, 8, 62);
+    let t5 = take_unique(&abyss_filtered, 8, 80);
+    let t6 = take_unique(&floor_filtered, 8, 94);
 
-    let total_scanned = p1.len() + p4.len() + p10.len() + p22.len();
+    let total_scanned = p1.len() + p_shallow.len() + p_deep.len() + p_abyss.len() + p_floor.len();
     let mut tiers = Vec::new();
     let specs = [
-        (1u8, "Surface", "Mainstream icons & genre gateways", t1),
-        (2u8, "Sunlight", "Core scene staples & festival regulars", t2),
-        (3u8, "Twilight", "Critically acclaimed & touring mainstays", t3),
-        (4u8, "Midnight", "Cult discographies & dedicated followings", t4),
-        (5u8, "Abyssal", "Deep underground & purist hidden gems", t5),
+        (1u8, "Peak", "Mainstream radio & genre icons", t1),
+        (2u8, "Waterline", "Well-known A-list staples", t2),
+        (3u8, "Below Surface", "Lesser-known scene favorites", t3),
+        (4u8, "Deep Waters", "Underground & niche picks", t4),
+        (5u8, "Abyssal Depths", "Cult followings & deep cuts", t5),
+        (6u8, "Ocean Floor", "Deepest obscure cuts & purist lore", t6),
     ];
     for (tier, label, subtitle, artists) in specs {
         if !artists.is_empty() {

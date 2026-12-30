@@ -4,6 +4,16 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.5.30] - 2026-12-30
+
+### ILLUSTRATED 6-TIER GENRE ICEBERG, ARTIST ORBIT COMPASS, ALBUM ARTWORK & FULLSCREEN MODE
+
+- **Illustrated 6-Tier Genre Iceberg (Discover Lab):** Seamless animated ocean illustration (sky, shimmering waterline, submerged glacier, pelagic marine life, abyssal anglerfish, periodic slithering sea monster, and seabed skeleton) spanning **Peak**, **Waterline**, **Below Surface**, **Deep Waters**, **Abyssal Depths**, and the new **Ocean Floor** tier for ultra-obscure purist-lore bands.
+- **Bulletproof Ocean Floor Obscurity Filtering & Arbitrary Genre Search:** Strict global Last.fm listener ceilings, playcount minimums, genre-tag alignment checks, and adaptive deeper-page probing ensure popular bands never slip onto the Ocean Floor while filtering out dead one-play spam; supports searching any genre plus library-aware preset chips.
+- **Artist Orbit Refinements:** Centered no-scroll layout, vertical clickable tier legend with smooth gradient path coloring (green → blue / purple / rose), live distance-from-origin tracking across multi-hop journeys, flat consistent origin node, directional corner genre compasses, and theme-wide contrast clarity.
+- **Verified Artist Profile & Track Album Artwork:** Clicking any artist from the Genre Iceberg or Artist Orbit now populates hero artwork and individual top-track album covers using Apple Music, Deezer, and Cover Art Archive fallbacks whenever Wikipedia has no image.
+- **App-Wide Fullscreen Mode & Brand Refresh:** Added a persistent **Fullscreen Application** toggle in Settings → Appearance (also via `File → Toggle Fullscreen` and `F11`), updated the FREQ application icon & in-app logo branding, and restored 30-minute GitHub update polling with a subtle clickable `(update available)` indicator beside the top-left logo.
+
 ## [v0.5.25] - 2026-12-30
 
 ### ARTIST ORBIT, GENRE ICEBERG, PLAYLIST CONTROLS & WINDOW VERSION SYNC

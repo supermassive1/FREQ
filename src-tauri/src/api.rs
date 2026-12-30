@@ -5006,6 +5006,19 @@ pub struct ArtistInfo {
     pub uploaded_by_label: String,
     #[serde(default)]
     pub official_verified: bool,
+    #[serde(default)]
+    pub top_tracks: Vec<String>,
+    #[serde(default)]
+    pub top_track_items: Vec<ArtistTopTrackItem>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ArtistTopTrackItem {
+    pub title: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub artwork_url: String,
 }
 
 fn looks_like_music_wiki(text: &str) -> bool {
@@ -5191,6 +5204,7 @@ fn fetch_artist_info_core(
     let mut genres: Vec<String> = Vec::new();
     let mut genre_seen: HashSet<String> = HashSet::new();
     let mut mb_verified = false;
+    let mut mbid = String::new();
 
     let mb_query = format!("artist:\"{}\"", display_name.replace('"', ""));
     let mb_url = format!(
@@ -5204,6 +5218,9 @@ fn fetch_artist_info_core(
                 if score >= 80 {
                     mb_verified = score >= 85;
                     source_parts.push("MusicBrainz");
+                    if let Some(id_str) = first.get("id").and_then(|v| v.as_str()) {
+                        mbid = id_str.trim().to_string();
+                    }
                     if let Some(t) = first.get("type").and_then(|v| v.as_str()) {
                         artist_type = t.to_string();
                     }
@@ -5265,6 +5282,203 @@ fn fetch_artist_info_core(
         }
     }
 
+    // 2b. Enrich with iTunes album artwork & top tracks (plus Deezer & Cover Art Archive hero fallbacks)
+    fn norm_artist_key(s: &str) -> String {
+        let low = s.to_lowercase().replace('&', " and ");
+        let mut out = String::with_capacity(low.len());
+        let mut prev_space = true;
+        for ch in low.chars() {
+            if ch.is_ascii_alphanumeric() {
+                out.push(ch);
+                prev_space = false;
+            } else if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        }
+        out.trim().to_string()
+    }
+    fn same_artist_name(cand: &str, target_norm: &str, target_no_the: &str) -> bool {
+        let c = norm_artist_key(cand);
+        if c.is_empty() {
+            return false;
+        }
+        let c_no_the = c.strip_prefix("the ").unwrap_or(&c);
+        c == target_norm || (target_no_the.len() >= 3 && c_no_the == target_no_the)
+    }
+    fn upgrade_itunes_cover(raw: &str) -> String {
+        let u = raw.trim();
+        if !u.starts_with("https://") || !u.contains("mzstatic.com/") {
+            return String::new();
+        }
+        if let Some(pos) = u.rfind('/') {
+            let tail = &u[pos + 1..];
+            if tail.contains("bb.") {
+                return format!("{}/600x600bb.jpg", &u[..pos]);
+            }
+        }
+        u.to_string()
+    }
+
+    let target_norm = norm_artist_key(display_name);
+    let target_no_the = target_norm.strip_prefix("the ").unwrap_or(&target_norm).to_string();
+    let mut top_track_items: Vec<ArtistTopTrackItem> = Vec::new();
+    let mut seen_track_keys: HashSet<String> = HashSet::new();
+    let mut first_album_art = String::new();
+
+    let it_song_url = format!(
+        "https://itunes.apple.com/search?term={}&entity=song&limit=20",
+        urlencoding::encode(display_name)
+    );
+    if let Ok(resp) = agent.get(&it_song_url).call() {
+        if let Ok(val) = resp.into_json::<serde_json::Value>() {
+            if let Some(rows) = val.get("results").and_then(|r| r.as_array()) {
+                for item in rows {
+                    let a_name = item.get("artistName").and_then(|v| v.as_str()).unwrap_or("");
+                    if !same_artist_name(a_name, &target_norm, &target_no_the) {
+                        continue;
+                    }
+                    let t_name = item.get("trackName").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if t_name.is_empty() {
+                        continue;
+                    }
+                    let alb_name = item.get("collectionName").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    let raw_art = item
+                        .get("artworkUrl100")
+                        .or_else(|| item.get("artworkUrl60"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let art = upgrade_itunes_cover(raw_art);
+                    if first_album_art.is_empty() && !art.is_empty() {
+                        first_album_art = art.clone();
+                    }
+                    if let Some(g) = item.get("primaryGenreName").and_then(|v| v.as_str()) {
+                        let g_clean = g.trim();
+                        if !g_clean.is_empty() && genre_seen.insert(g_clean.to_lowercase()) && genres.len() < 6 {
+                            genres.push(g_clean.to_string());
+                        }
+                    }
+                    let tk = t_name.to_lowercase();
+                    if seen_track_keys.insert(tk) && top_track_items.len() < 8 {
+                        top_track_items.push(ArtistTopTrackItem {
+                            title: t_name.to_string(),
+                            album: alb_name.to_string(),
+                            artwork_url: art,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if first_album_art.is_empty() {
+        let it_alb_url = format!(
+            "https://itunes.apple.com/search?term={}&entity=album&limit=10",
+            urlencoding::encode(display_name)
+        );
+        if let Ok(resp) = agent.get(&it_alb_url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(rows) = val.get("results").and_then(|r| r.as_array()) {
+                    for item in rows {
+                        let a_name = item.get("artistName").and_then(|v| v.as_str()).unwrap_or("");
+                        if !same_artist_name(a_name, &target_norm, &target_no_the) {
+                            continue;
+                        }
+                        let raw_art = item
+                            .get("artworkUrl100")
+                            .or_else(|| item.get("artworkUrl60"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let art = upgrade_itunes_cover(raw_art);
+                        if !art.is_empty() {
+                            first_album_art = art;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if image_url.is_empty() {
+        // Try Deezer artist portrait first, then verified iTunes album art, then Cover Art Archive
+        let dz_url = format!(
+            "https://api.deezer.com/search/artist?q={}&limit=4",
+            urlencoding::encode(display_name)
+        );
+        if let Ok(resp) = agent.get(&dz_url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(rows) = val.get("data").and_then(|d| d.as_array()) {
+                    for item in rows {
+                        let a_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                        if !same_artist_name(a_name, &target_norm, &target_no_the) {
+                            continue;
+                        }
+                        let pic = item
+                            .get("picture_xl")
+                            .or_else(|| item.get("picture_big"))
+                            .or_else(|| item.get("picture_medium"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim();
+                        if pic.starts_with("https://") && !pic.contains("/images/artist//") {
+                            image_url = pic.to_string();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if image_url.is_empty() && !first_album_art.is_empty() {
+        image_url = first_album_art.clone();
+    }
+    if image_url.is_empty() && !mbid.is_empty() {
+        let rg_url = format!(
+            "https://musicbrainz.org/ws/2/release-group?artist={}&fmt=json&limit=6",
+            urlencoding::encode(&mbid)
+        );
+        if let Ok(resp) = agent.get(&rg_url).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(rgs) = val.get("release-groups").and_then(|r| r.as_array()) {
+                    for rg in rgs.iter().take(4) {
+                        let Some(rgid) = rg.get("id").and_then(|v| v.as_str()) else {
+                            continue;
+                        };
+                        let caa_url = format!("https://coverartarchive.org/release-group/{rgid}");
+                        if let Ok(c_resp) = agent.get(&caa_url).call() {
+                            if let Ok(c_val) = c_resp.into_json::<serde_json::Value>() {
+                                if let Some(imgs) = c_val.get("images").and_then(|i| i.as_array()) {
+                                    let chosen = imgs
+                                        .iter()
+                                        .find(|i| i.get("front").and_then(|f| f.as_bool()).unwrap_or(false))
+                                        .or_else(|| imgs.first());
+                                    if let Some(img) = chosen {
+                                        let raw_u = img
+                                            .get("thumbnails")
+                                            .and_then(|t| t.get("500").or_else(|| t.get("large")).or_else(|| t.get("250")))
+                                            .or_else(|| img.get("image"))
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("")
+                                            .trim();
+                                        if !raw_u.is_empty() {
+                                            image_url = raw_u.replace("http://", "https://");
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !top_track_items.is_empty() && !source_parts.contains(&"Apple Music") {
+        source_parts.push("Apple Music");
+    }
+    let top_tracks: Vec<String> = top_track_items.iter().map(|t| t.title.clone()).collect();
+
     // 3. Merge cached FREQ Artist Scene Graph peers & genres
     let mut related_artists: Vec<String> = Vec::new();
     let mut affiliated_artists: Vec<String> = Vec::new();
@@ -5304,6 +5518,8 @@ fn fetch_artist_info_core(
             source_label,
             uploaded_by_label,
             official_verified,
+            top_tracks,
+            top_track_items,
         },
         wiki_is_label_only,
     )

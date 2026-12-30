@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FREQ v0.5.25</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='2' y='2' width='60' height='60' rx='13' fill='%23000000' stroke='%23282828' stroke-width='2'/%3E%3Cpath d='M21 14H45V20.5H29V29.5H42.5V36H29V50H21Z' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <title>FREQ v0.5.30</title>
+  <link rel="icon" type="image/png" href="freq-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&family=Open+Sans:wght@400;600;700;800&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
@@ -21,6 +21,7 @@
           <button type="button" class="mb-item" data-cmd="new-folder"><span>New Playlist Folder...</span><kbd>Ctrl+Shift+N</kbd></button>
           <div class="mb-sep"></div>
           <button type="button" class="mb-item" data-cmd="open-launcher"><span>Open Launcher Hub</span><kbd></kbd></button>
+          <button type="button" class="mb-item" data-cmd="toggle-fullscreen"><span>Toggle Fullscreen</span><kbd>F11</kbd></button>
           <button type="button" class="mb-item" data-cmd="preferences"><span>Preferences</span><kbd>Ctrl+P</kbd></button>
           <button type="button" class="mb-item" data-cmd="reload-app"><span>Reload Application</span><kbd>Ctrl+Shift+R</kbd></button>
           <div class="mb-sep"></div>
@@ -90,10 +91,13 @@
             <line x1="3" y1="18" x2="21" y2="18"></line>
           </svg>
         </button>
-        <div class="brand" id="btn-brand-home" role="button" tabindex="0" aria-label="Go to Home">
-          <span class="brand-f-badge" aria-hidden="true">F</span>
-          <span class="brand-name">FREQ</span>
-          <span class="brand-ver" id="app-version">v0.5.25</span>
+        <div class="brand-group">
+          <div class="brand" id="btn-brand-home" role="button" tabindex="0" aria-label="Go to Home">
+            <img src="freq-icon.png" alt="" class="brand-logo-img" width="28" height="28" aria-hidden="true" />
+            <span class="brand-name">FREQ</span>
+            <span class="brand-ver" id="app-version">v0.5.30</span>
+          </div>
+          <button type="button" id="brand-update-indicator" class="brand-update-indicator hidden" title="An update is available — click for details">(update available)</button>
         </div>
       </div>
 
@@ -270,6 +274,10 @@
       <div class="stage-pill-group">
         <button id="stage-btn-options" class="stage-pill-btn">Options</button>
         <button id="stage-btn-resync" class="stage-pill-btn" title="Re-sync lyrics to current playback position without restarting">Resync Lyrics</button>
+        <button id="stage-btn-immersion" class="stage-pill-btn stage-immersion-toggle" title="Enter Immersion Mode to explore and interact with the live environment while listening">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M3 12h18"/></svg>
+          <span>Immersion</span>
+        </button>
         <button id="stage-btn-close" class="stage-pill-btn stage-home-btn" aria-label="Return Home" title="Return to Home">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg>
           <span>Home</span>
@@ -301,6 +309,18 @@
       <div id="stage-prev-card" class="stage-track-card"></div>
       <div id="stage-next-card" class="stage-track-card"></div>
     </div>
+
+    <!-- Immersion Mode Minimal Floating Controls & Optional Active Lyric Ribbon -->
+    <div id="stage-immersion-bar" class="stage-immersion-bar hidden" aria-label="Immersion controls">
+      <button type="button" id="immersion-btn-caption" class="immersion-btn active" title="Toggle subtle floating lyric line">Lyrics Line</button>
+      <span class="immersion-sep" aria-hidden="true"></span>
+      <button type="button" id="immersion-btn-exit" class="immersion-btn immersion-exit-btn" title="Return to Lyrics Stage (Esc)">Exit Immersion</button>
+      <button type="button" id="immersion-btn-home" class="immersion-btn immersion-home-btn" title="Return directly to Home screen">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/></svg>
+        <span>Home</span>
+      </button>
+    </div>
+    <div id="stage-immersion-lyric" class="stage-immersion-lyric hidden" aria-live="polite"></div>
   </div>
 
   <!-- PLATFORM LAUNCHER HUB OVERLAY -->
@@ -310,8 +330,9 @@
       <div class="launcher-header">
         <div class="launcher-kicker">FREQ LAUNCHER</div>
         <div class="launcher-brand">
+          <img src="freq-icon.png" alt="" class="launcher-logo-img" width="54" height="54" aria-hidden="true" />
           <span class="launcher-title">FREQ</span>
-          <span class="launcher-ver" id="launcher-version">v0.5.25</span>
+          <span class="launcher-ver" id="launcher-version">v0.5.30</span>
         </div>
         <p class="launcher-sub" id="launcher-sub">Choose a platform</p>
       </div>
@@ -379,6 +400,7 @@
   <div id="achievement-toast" class="achievement-toast hidden" role="status" aria-live="polite"></div>
 
   <!-- Live theme canvases & scripts are lazy-loaded on demand only when a user activates a Live Theme -->
+  <script src="iceberg-scene.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
