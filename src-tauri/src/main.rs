@@ -6374,6 +6374,9 @@ mod single_instance {
     }
 }
 
+#[tauri::command]
+fn toggle_devtools(app: tauri::AppHandle) { if let Some(w) = app.get_webview_window("main") { if w.is_devtools_open() { w.close_devtools(); } else { w.open_devtools(); } } }
+
 fn main() {
     if std::env::args().any(|a| a == "--engine") {
         player::run_engine_process();
@@ -6798,6 +6801,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            toggle_devtools,
             get_state,
             get_artist_orbit,
             get_genre_iceberg,

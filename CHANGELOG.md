@@ -1,3 +1,7 @@
+## v0.5.61 (2026-12-31)
+- **Release DevTools:** Enabled Tauri devtools and bound Ctrl+Shift+I / F12.
+- **Version Sync:** Updated perf trace fallbacks to v0.5.61.
+
 ## v0.5.60 (2026-12-31)
 - **150-Achievement System & 7-Card Hub:** Replaced the flat achievement grid with 7 compact category cards (A–G) and an on-demand overlay modal with live progress tracking.
 - **Spoiler-Proof Secrets:** Locked Rare Easter Eggs now mask titles, descriptions, hints, and progress behind ? placeholders until unlocked.

@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.39) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.61) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.39) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.61) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -3603,7 +3603,7 @@
       invoke?.("check_for_updates", { manual: true }).catch(() => {});
       return;
     }
-    const curVer = state?.version || info.current_version || "0.5.39";
+    const curVer = state?.version || info.current_version || "0.5.61";
     const latestVer = info.latest_version || curVer;
     const inProgress = !!state?.update_in_progress;
     const pct = Math.max(0, Math.min(100, Number(state?.update_progress_pct || 0)));
@@ -12518,7 +12518,7 @@
 
   function openReleaseNotesModal(markSeenOnClose = true) {
     const rn = state?.release_notes || {};
-    const curVer = rn.current_version || state?.version || "0.5.39";
+    const curVer = rn.current_version || state?.version || "0.5.61";
     const sections = (Array.isArray(rn.sections) && rn.sections.length)
       ? rn.sections
       : [
@@ -17786,3 +17786,5 @@
 
   setTimeout(initFreqCloudBridge, 600);
 })();
+
+window.addEventListener('keydown',(e)=>{if((e.ctrlKey&&e.shiftKey&&(e.key==='I'||e.key==='i'))||e.key==='F12'){e.preventDefault();window.__TAURI__?.core?.invoke?.('toggle_devtools')?.catch?.(()=>{});}});
