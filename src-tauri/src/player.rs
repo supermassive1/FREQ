@@ -760,6 +760,7 @@ enum PlayerCmd {
     Pause,
     SeekTo { sec: f32 },
     SetVolume { volume_pct: f32 },
+    SetEq { enabled: bool, preamp: f32, bands: Vec<f32> },
     OpenSessionLogin { volume_pct: f32 },
     CloseSessionLogin,
     SessionLoginCompleted,
@@ -1206,6 +1207,72 @@ pub fn run_engine_process() {
                     );
                     let _ = webview.evaluate_script(&js);
                 }
+                PlayerCmd::SetEq { enabled, preamp, bands } => {
+                    let clean_bands: Vec<f32> = (0..10)
+                        .map(|i| bands.get(i).copied().unwrap_or(0.0).clamp(-12.0, 12.0))
+                        .collect();
+                    let cfg_json = serde_json::json!({
+                        "enabled": enabled,
+                        "preamp": preamp.clamp(-12.0, 12.0),
+                        "bands": clean_bands,
+                    })
+                    .to_string();
+                    let js = format!(
+                        r#"(function(cfg){{
+                            window.__freqEqCfg = cfg;
+                            if (!window.__freqApplyEq) {{
+                                const FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+                                window.__freqApplyEq = function(c) {{
+                                    try {{
+                                        const v = document.querySelector('video');
+                                        if (!v) return;
+                                        if (!v.__freqEqGraph) {{
+                                            if (!c.enabled) return;
+                                            const AC = window.AudioContext || window.webkitAudioContext;
+                                            if (!AC) return;
+                                            const ctx = window.__freqAudioCtx || new AC();
+                                            window.__freqAudioCtx = ctx;
+                                            const src = ctx.createMediaElementSource(v);
+                                            const preampNode = ctx.createGain();
+                                            const filters = FREQS.map(function(f, idx) {{
+                                                const b = ctx.createBiquadFilter();
+                                                b.type = idx === 0 ? 'lowshelf' : (idx === FREQS.length - 1 ? 'highshelf' : 'peaking');
+                                                b.frequency.value = f;
+                                                b.Q.value = 1.4;
+                                                b.gain.value = 0;
+                                                return b;
+                                            }});
+                                            src.connect(preampNode);
+                                            let last = preampNode;
+                                            for (let i = 0; i < filters.length; i++) {{
+                                                last.connect(filters[i]);
+                                                last = filters[i];
+                                            }}
+                                            last.connect(ctx.destination);
+                                            v.__freqEqGraph = {{ ctx: ctx, preamp: preampNode, filters: filters }};
+                                        }}
+                                        const g = v.__freqEqGraph;
+                                        if (g.ctx.state === 'suspended') {{ g.ctx.resume().catch(function(){{}}); }}
+                                        const now = g.ctx.currentTime;
+                                        const preGain = c.enabled ? Math.pow(10, (Number(c.preamp) || 0) / 20) : 1.0;
+                                        g.preamp.gain.setTargetAtTime(preGain, now, 0.015);
+                                        for (let i = 0; i < g.filters.length; i++) {{
+                                            const db = c.enabled ? (Number(c.bands[i]) || 0) : 0;
+                                            g.filters[i].gain.setTargetAtTime(db, now, 0.015);
+                                        }}
+                                    }} catch (e) {{}}
+                                }};
+                                document.addEventListener('playing', function() {{
+                                    if (window.__freqEqCfg && window.__freqEqCfg.enabled && window.__freqApplyEq) {{
+                                        window.__freqApplyEq(window.__freqEqCfg);
+                                    }}
+                                }}, true);
+                            }}
+                            window.__freqApplyEq(cfg);
+                        }})({cfg_json});"#
+                    );
+                    let _ = webview.evaluate_script(&js);
+                }
                 PlayerCmd::OpenSessionLogin { volume_pct } => {
                     on_player_page = false;
                     awaiting_spotify_login.store(false, Ordering::Relaxed);
@@ -1462,6 +1529,17 @@ impl YouTubePlayerBridge {
         if self.child.is_some() {
             self.send_cmd(PlayerCmd::CloseSessionLogin);
         }
+    }
+
+    pub fn set_eq(&mut self, enabled: bool, preamp: f32, bands: Vec<f32>) {
+        if self.child.is_none() {
+            return;
+        }
+        self.send_cmd(PlayerCmd::SetEq {
+            enabled,
+            preamp: preamp.clamp(-12.0, 12.0),
+            bands: bands.into_iter().take(10).map(|b| b.clamp(-12.0, 12.0)).collect(),
+        });
     }
 
     pub fn open_spotify_login(&mut self) {

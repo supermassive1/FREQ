@@ -9,6 +9,7 @@ mod media_keys;
 mod platform;
 mod player;
 mod provider;
+mod local_files;
 mod storage;
 mod updater;
 
@@ -4318,6 +4319,45 @@ fn set_volume(state: State<'_, SharedState>, volume: f32, persist: Option<bool>)
     Ok(())
 }
 
+#[tauri::command]
+fn set_eq(
+    state: State<'_, SharedState>,
+    enabled: bool,
+    preamp: f32,
+    bands: Vec<f32>,
+) -> Result<(), String> {
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
+    guard.player.set_eq(enabled, preamp, bands);
+    Ok(())
+}
+
+#[tauri::command]
+fn get_default_music_dir() -> Option<String> {
+    local_files::default_music_dir()
+}
+
+#[tauri::command]
+async fn pick_local_music_folder() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(local_files::pick_folder_dialog)
+        .await
+        .map_err(|e| format!("Folder picker worker failed: {e}"))?
+}
+
+#[tauri::command]
+async fn scan_local_folders(folders: Vec<String>) -> Result<local_files::LocalScanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || local_files::scan_folders(&folders))
+        .await
+        .map_err(|e| format!("Local scan worker failed: {e}"))
+}
+
+#[tauri::command]
+fn pause_remote_player(state: State<'_, SharedState>) -> Result<(), String> {
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
+    guard.is_playing = false;
+    guard.player.pause();
+    Ok(())
+}
+
 fn toggle_play_pause_internal(app: AppHandle, state: SharedState) {
     let (need_select, route_video) = {
         let mut guard = match state.lock() {
@@ -6789,6 +6829,11 @@ fn main() {
             prev_track,
             seek_to,
             set_volume,
+            set_eq,
+            get_default_music_dir,
+            pick_local_music_folder,
+            scan_local_folders,
+            pause_remote_player,
             toggle_shuffle,
             toggle_repeat,
             search_and_play,

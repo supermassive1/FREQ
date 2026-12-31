@@ -182,10 +182,25 @@
               </button>
             </div>
           </div>
-          <button class="nav-item" data-tab="library">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="14" x2="16" y2="14"/></svg>
-            <span class="nav-label">Library</span>
-          </button>
+          <div id="nav-library-group" class="nav-explore-group">
+            <div class="nav-explore-row">
+              <button class="nav-item nav-explore-main" data-tab="library">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="14" x2="16" y2="14"/></svg>
+                <span class="nav-label">Library</span>
+              </button>
+              <button type="button" id="btn-library-dropdown-toggle" class="nav-dropdown-toggle" aria-label="Toggle Library views" aria-expanded="false" aria-controls="nav-library-submenu" title="Show Local Files">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+            </div>
+            <div id="nav-library-submenu" class="nav-submenu" role="group" aria-label="Library views">
+              <button type="button" id="btn-nav-local" class="nav-subitem" title="Local Audio Files">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span>Local Files</span>
+              </button>
+            </div>
+          </div>
           <button class="nav-item" data-tab="nowplaying">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
             <span class="nav-label">Now Playing</span>
@@ -218,6 +233,7 @@
       <main id="main-view" class="main-view" role="main" tabindex="0">
         <!-- Rendered dynamically by app.js -->
       </main>
+      <section id="local-files-view" class="main-view hidden" aria-label="Local Files"></section>
     </div>
 
     <!-- BOTTOM TRANSPORT BAR -->
@@ -281,6 +297,7 @@
               <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
             </svg>
           </button>
+          <button id="btn-eq-modal" class="pill-btn eq-pill-btn" title="10-Band Equalizer" aria-label="Open Equalizer">EQ</button>
           <button id="btn-lyrics-stage" class="pill-btn" title="Open Lyrics" aria-label="Open Lyrics">Lyrics</button>
         </div>
       </div>
@@ -423,5 +440,7 @@
   <!-- Live theme canvases & scripts are lazy-loaded on demand only when a user activates a Live Theme -->
   <script src="iceberg-scene.js"></script>
   <script src="app.js"></script>
+  <script src="eq.js"></script>
+  <script src="local.js"></script>
 </body>
 </html>
