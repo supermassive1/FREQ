@@ -1256,10 +1256,10 @@ pub fn remove_youtube_playlist_item(
 }
 
 pub fn rate_youtube_video(access_token: &str, video_id: &str, rating: &str) -> Result<(), String> {
+    let enc_id = urlencoding::encode(video_id).into_owned();
+    let enc_rating = urlencoding::encode(rating).into_owned();
     let url = format!(
-        "https://www.googleapis.com/youtube/v3/videos/rate?id={}&rating={}",
-        urlencoding::encode(video_id),
-        urlencoding::encode(rating)
+        "https://www.googleapis.com/youtube/v3/videos/rate?id={enc_id}&rating={enc_rating}"
     );
     http_agent()
         .post(&url)
