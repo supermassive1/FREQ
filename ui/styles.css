@@ -13466,3 +13466,44 @@ body[data-theme="Sakura"] [class*="menu-item"]:hover {
   gap: 6px;
   flex-shrink: 0;
 }
+/* === FREQ v0.5.60 ACHIEVEMENTS HUB, OVERLAY & NAMEPLATE PERKS === */
+.ach-header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ach-flair-btn { font-size: 12px; padding: 5px 12px; }
+.ach-perk-bar { margin: 12px 0 16px; padding: 10px 14px; border-radius: 12px; background: var(--surface-2, rgba(255,255,255,0.04)); border: 1px solid var(--border, rgba(255,255,255,0.08)); }
+.ach-perk-bar-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12.5px; margin-bottom: 7px; }
+.ach-perk-count { font-weight: 700; color: var(--accent); white-space: nowrap; }
+.ach-hub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.ach-hub-card { text-align: left; padding: 14px; border-radius: 14px; background: var(--surface-2, rgba(255,255,255,0.04)); border: 1px solid var(--border, rgba(255,255,255,0.09)); color: inherit; cursor: pointer; transition: transform .15s ease, border-color .15s ease, background .15s ease; }
+.ach-hub-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+.ach-hub-card.is-complete { border-color: var(--accent); }
+.ach-hub-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.ach-hub-icon { font-size: 18px; color: var(--accent); }
+.ach-hub-ratio { font-size: 12px; font-weight: 700; color: var(--text-muted); }
+.ach-hub-title { font-size: 14px; font-weight: 700; margin-bottom: 2px; }
+.ach-hub-sub { font-size: 12px; color: var(--text-muted); line-height: 1.35; }
+.ach-overlay-card { width: min(860px, 92vw); max-height: 84vh; display: flex; flex-direction: column; overflow: hidden; }
+.ach-overlay-header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; border-bottom: 1px solid var(--border, rgba(255,255,255,0.08)); }
+.ach-overlay-title { margin: 2px 0 0; font-size: 18px; }
+.ach-overlay-scroll { overflow-y: auto; padding-top: 14px; flex: 1; }
+.ach-card.is-secret-locked { opacity: 0.62; }
+.ach-flair-picker { display: flex; flex-direction: column; gap: 16px; }
+.ach-flair-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); margin-bottom: 8px; }
+.ach-flair-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.ach-flair-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 12.5px; background: var(--surface-2, rgba(255,255,255,0.05)); border: 1px solid var(--border, rgba(255,255,255,0.12)); color: inherit; cursor: pointer; }
+.ach-flair-chip.is-active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); font-weight: 600; }
+.ach-flair-chip.is-locked { opacity: 0.45; cursor: not-allowed; }
+.ach-chip-svg { display: inline-flex; align-items: center; }
+.ach-perk-ladder { display: flex; flex-direction: column; gap: 6px; }
+.ach-ladder-row { display: grid; grid-template-columns: 32px 1fr auto; align-items: center; gap: 10px; font-size: 12.5px; padding: 7px 10px; border-radius: 10px; background: var(--surface-2, rgba(255,255,255,0.03)); opacity: 0.65; }
+.ach-ladder-row.is-unlocked { opacity: 1; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.ach-ladder-num { font-weight: 800; color: var(--accent); text-align: center; }
+.account-pill.has-perk-ring { box-shadow: 0 0 0 1.5px var(--accent); }
+.account-perk-flair { display: inline-flex; align-items: center; gap: 5px; margin-left: 4px; }
+.perk-badge-icon { display: inline-flex; align-items: center; color: var(--accent); }
+.perk-genre-pill { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.perk-live-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
+.perk-live-eq i { display: block; width: 2px; background: var(--accent); border-radius: 2px; animation: perkEqBounce 0.9s ease-in-out infinite alternate; }
+.perk-live-eq i:nth-child(1) { height: 5px; animation-delay: 0s; }
+.perk-live-eq i:nth-child(2) { height: 10px; animation-delay: .22s; }
+.perk-live-eq i:nth-child(3) { height: 7px; animation-delay: .44s; }
+@keyframes perkEqBounce { from { transform: scaleY(0.35); } to { transform: scaleY(1); } }

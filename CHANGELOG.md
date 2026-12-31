@@ -1,20 +1,34 @@
-## v0.5.55 (2026-12-31)
-- **FREQ Cloud Profile Sync (Firebase):** Added inline Email/Password authentication in **Settings -> Accounts & Imports** with 4-slice Firestore syncing (theme/settings, monotonic achievements & stats merge, library counts, and cross-device playback handoff) plus Realtime Database presence.
-- **Launcher Theme Swatches:** Updated the launcher theme picker to crisp 16px solid spectrum-ordered circles.
-- **Sakura Theme Polish:** Mirrored light-mode contrast rules across Sakura to fix readability in the File menu dropdown, Home genre pills, "Listen again" heading, Library artist names, and Transport bar.
-- **Security / CSP:** Updated Tauri CSP to allow Firebase Auth, Firestore, and Realtime Database endpoints.
-## v0.5.40 (2026-12-31)
-- Added 10-band Web Audio Equalizer with preamp and preset persistence.
-- Added Local Files library nested under Library (MP3/FLAC/WAV/M4A/OGG scanning, Range-seeking streamer, ID3v2/FLAC tag parsing, live EQ sync).
-- Added singleflight.rs 2-worker discovery gate and deduplication for Artist Orbit / Genre Iceberg.
-- Unified Local Files playback display with the main bottom transport bar.
-- Added multi-OS cargo check and daily API canary GitHub Actions workflows.
+## v0.5.60 (2026-12-31)
+- **150-Achievement System & 7-Card Hub:** Replaced the flat achievement grid with 7 compact category cards (A–G) and an on-demand overlay modal with live progress tracking.
+- **Spoiler-Proof Secrets:** Locked Rare Easter Eggs now mask titles, descriptions, hints, and progress behind ? placeholders until unlocked.
+- **Nameplate Perks & Flair Picker:** Added a passive-friendly perk ladder (3–55 achievements) unlocking nameplate badges, auto Favorite Genre flair, theme-adaptive profile rings, titles, and a live mini-equalizer.
+- **Cloud Sync Upgrade:** Monotonically syncs achievement counters and equipped flair inside stats_and_achievements.
 # FREQ Release Notes
 
 All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.5.55] - 2026-12-31
+
+### FREQ CLOUD PROFILE SYNC, SAKURA CONTRAST POLISH & SPECTRUM LAUNCHER SWATCHES
+
+- **FREQ Cloud Profile Sync (Firebase):** Added inline Email/Password authentication in **Settings -> Accounts & Imports** with 4-slice Firestore syncing (theme/settings, monotonic achievements & stats merge, library counts, and cross-device playback handoff) plus Realtime Database presence.
+- **Launcher Theme Swatches:** Updated the launcher theme picker to crisp 16px solid spectrum-ordered circles.
+- **Sakura Theme Polish:** Mirrored light-mode contrast rules across Sakura to fix readability in the File menu dropdown, Home genre pills, "Listen again" heading, Library artist names, and Transport bar.
+- **Security / CSP:** Updated Tauri CSP to allow Firebase Auth, Firestore, and Realtime Database endpoints.
+
+---
+
+## [v0.5.40] - 2026-12-31
+
+### 10-BAND WEB AUDIO EQ, LOCAL FILES LIBRARY & DISCOVERY SINGLEFLIGHT
+
+- **10-Band Web Audio Equalizer:** Added BiquadFilter EQ chain with preamp and persistent presets.
+- **Local Files Library:** Nested Local Files under Library with MP3/FLAC/WAV/M4A/OGG scanning, Range-seeking streamer, ID3v2/FLAC tag parsing, live EQ sync, and unified bottom transport bar display.
+- **Discovery Singleflight & CI:** Added `singleflight.rs` 2-worker discovery gate and deduplication for Artist Orbit / Genre Iceberg, plus multi-OS cargo check and daily API canary workflows.
+
+---
 ## [v0.5.39] - 2026-12-30
 
 ### ARTIST ORBIT NAVIGATION & MATCH RADIAL SPREAD, TOP-LEFT NAV & PAGE REFRESH, EXPLORE DROPDOWN & ICEBERG CLEANUP

@@ -43,9 +43,20 @@
       ...(localData.retroThemesVisited || [])
     ]));
     const devices = { ...(cloudData.devices || {}), ...(localData.devices || {}) };
+    const mergedCounters = { ...(cloudData.counters || {}) };
+    for (const [k, v] of Object.entries(localData.counters || {})) {
+      if (Array.isArray(v)) {
+        mergedCounters[k] = Array.from(new Set([...(Array.isArray(mergedCounters[k]) ? mergedCounters[k] : []), ...v]));
+      } else if (typeof v === "number") {
+        mergedCounters[k] = Math.max(Number(mergedCounters[k]) || 0, v);
+      }
+    }
+    const equipped = localData.equipped || cloudData.equipped || null;
     return {
       achievements: mergedAchievements,
       retroThemesVisited: mergedRetro,
+      counters: mergedCounters,
+      ...(equipped ? { equipped } : {}),
       devices,
       updated_at: Date.now()
     };

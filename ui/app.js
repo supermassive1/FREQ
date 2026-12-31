@@ -2359,197 +2359,19 @@
     }
   }
 
-  const ACHIEVEMENTS_CATALOG = [
-    {
-      id: "first_spin",
-      icon: "▶",
-      title: "First Spin",
-      desc: "Listen to your very first track in FREQ",
-      target: 1,
-      unit: "song",
-      measure: (m) => m.totalPlays
-    },
-    {
-      id: "songs_25",
-      icon: "♫",
-      title: "Warming Up",
-      desc: "Listen to 25 songs",
-      target: 25,
-      unit: "songs",
-      measure: (m) => m.totalPlays
-    },
-    {
-      id: "songs_100",
-      icon: "★",
-      title: "Centurion",
-      desc: "Listen to 100 songs",
-      target: 100,
-      unit: "songs",
-      measure: (m) => m.totalPlays
-    },
-    {
-      id: "songs_500",
-      icon: "◎",
-      title: "Vinyl Devotee",
-      desc: "Listen to 500 songs",
-      target: 500,
-      unit: "songs",
-      measure: (m) => m.totalPlays
-    },
-    {
-      id: "songs_1000",
-      icon: "♛",
-      title: "Thousand-Track Legend",
-      desc: "Listen to 1,000 songs",
-      target: 1000,
-      unit: "songs",
-      measure: (m) => m.totalPlays
-    },
-    {
-      id: "playlists_1",
-      icon: "▤",
-      title: "Mixtape Maker",
-      desc: "Create your first playlist",
-      target: 1,
-      unit: "playlist",
-      measure: (m) => m.playlistCount
-    },
-    {
-      id: "playlists_5",
-      icon: "✦",
-      title: "Master Curator",
-      desc: "Build or curate 5 playlists",
-      target: 5,
-      unit: "playlists",
-      measure: (m) => m.playlistCount
-    },
-    {
-      id: "artists_15",
-      icon: "◈",
-      title: "Crate Digger",
-      desc: "Listen to 15 unique artists",
-      target: 15,
-      unit: "artists",
-      measure: (m) => m.uniqueArtists
-    },
-    {
-      id: "artists_50",
-      icon: "❖",
-      title: "Scene Explorer",
-      desc: "Listen to 50 unique artists",
-      target: 50,
-      unit: "artists",
-      measure: (m) => m.uniqueArtists
-    },
-    {
-      id: "liked_10",
-      icon: "♥",
-      title: "Heartfelt",
-      desc: "Like 10 tracks",
-      target: 10,
-      unit: "likes",
-      measure: (m) => m.likedCount
-    },
-    {
-      id: "genres_8",
-      icon: "◐",
-      title: "Genre Hopper",
-      desc: "Explore 8 different genres",
-      target: 8,
-      unit: "genres",
-      measure: (m) => m.uniqueGenres
-    },
-    {
-      id: "genres_100",
-      icon: "≋",
-      title: "The Last Genre Bender",
-      desc: "Master 100 unique music genres across your listening",
-      target: 100,
-      unit: "genres",
-      measure: (m) => m.uniqueGenres
-    },
-    {
-      id: "night_owl",
-      icon: "☾",
-      title: "Night Owl",
-      desc: "Listen to a song between midnight and 4 AM",
-      target: 1,
-      unit: "session",
-      measure: (m) => m.nightPlays
-    },
-    {
-      id: "lyrics_5",
-      icon: "¶",
-      title: "Lyrics Lover",
-      desc: "Open Lyrics 5 times",
-      target: 5,
-      unit: "visits",
-      measure: (m) => m.lyricsOpens
-    },
-    {
-      id: "cabin_caller",
-      icon: "❄",
-      title: "Alpine Signal",
-      desc: "Summon the snowy owl & bunny to the glowing mountain cabin",
-      secretHint: "Secret winter discovery — explore the alpine backdrop.",
-      target: 1,
-      unit: "visit",
-      secret: true,
-      measure: (m) => m.cabinVisits
-    },
-    {
-      id: "old_school_enjoyer",
-      icon: "⌘",
-      title: "Old-School Enjoyer",
-      desc: "Sampled Napster, Kazaa, and LimeWire — true P2P nostalgia",
-      secretHint: "Hidden retro discovery — try every classic P2P-era theme.",
-      target: 3,
-      unit: "themes",
-      secret: true,
-      measure: (m) => m.retroThemesVisited
-    },
-    {
-      id: "abyssal_treasure",
-      icon: "♫",
-      title: "Sunken Hoard",
-      desc: "Uncovered the golden treasure chest resting on the abyssal ocean floor",
-      secretHint: "Hidden abyssal discovery — explore the bottom of the Genre Iceberg.",
-      target: 1,
-      unit: "chest",
-      secret: true,
-      measure: (m) => m.abyssalTreasures
-    }
-  ];
+  const ACHIEVEMENTS_CATALOG = window.FreqAchCatalog?.ACHIEVEMENTS || [];
 
   function computeAchievementMetrics() {
-    const scrobbles = state?.scrobbles || [];
-    const artistSet = new Set();
-    const genreSet = new Set();
-    let nightPlays = 0;
-    for (const s of scrobbles) {
-      if (s?.artist) artistSet.add(cleanArtist(s.artist).toLowerCase());
-      for (const g of (s?.genres || [])) {
-        if (g && g.trim() && !isGarbageGenre(g)) genreSet.add(g.trim().toLowerCase());
-      }
-      if (s?.timestamp) {
-        const hr = new Date(s.timestamp * 1000).getHours();
-        if (hr >= 0 && hr < 4) nightPlays += 1;
-      }
+    if (window.FreqAchievements?.computeMetrics) {
+      return window.FreqAchievements.computeMetrics(
+        state,
+        visitedRetroThemes,
+        getMergedUnlockedAchievements(),
+        cleanArtist,
+        isGarbageGenre
+      );
     }
-    const createdCount = Number(state?.playlists_created_count) || 0;
-    const ytPlaylists = (state?.playlists || []).length;
-    return {
-      totalPlays: Math.max(scrobbles.length, Number(state?.total_scrobbles_count) || 0),
-      uniqueArtists: artistSet.size,
-      uniqueGenres: genreSet.size,
-      likedCount: (state?.liked_tracks || []).length,
-      playlistCount: Math.max(createdCount, ytPlaylists),
-      nightPlays,
-      lyricsOpens: Number(state?.lyrics_stage_opens) || 0,
-      cabinVisits: Number(state?.cabin_visits_triggered) || 0,
-      abyssalTreasures: Number(state?.abyssal_treasures_found) || 0,
-      retroThemesVisited: visitedRetroThemes.length
-    };
+    return { totalPlays: 0, uniqueArtists: 0, uniqueGenres: 0, likedCount: 0, playlistCount: 0, nightPlays: 0, lyricsOpens: 0, cabinVisits: 0, abyssalTreasures: 0, retroThemesVisited: 0 };
   }
 
   function getMergedUnlockedAchievements() {
@@ -10884,45 +10706,7 @@
       </div>
 
       <section class="panel-box achievements-section" id="stats-achievements-shelf">
-        <div class="ach-header-row">
-          <div>
-            <div class="shelf-kicker">MILESTONES &amp; BADGES</div>
-            <h2 class="shelf-title sm" style="margin-top:2px">Achievements</h2>
-          </div>
-          <span class="ach-summary-meta">${unlockedCount} of ${ACHIEVEMENTS_CATALOG.length} unlocked</span>
-        </div>
-        <div class="ach-grid">
-          ${ACHIEVEMENTS_CATALOG.map((ach) => {
-            const unlockedTs = unlockedMap[ach.id];
-            const isUnlocked = !!unlockedTs;
-            const currentVal = Math.min(ach.target, ach.measure(achMetrics));
-            const pct = Math.min(100, Math.round((currentVal / Math.max(1, ach.target)) * 100));
-            const displayDesc = ach.secret && !isUnlocked
-              ? (ach.secretHint || "Hidden discovery — keep exploring FREQ.")
-              : ach.desc;
-            const statusText = isUnlocked
-              ? new Date(unlockedTs * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })
-              : `${pct}%`;
-            return `
-              <div class="ach-card ${isUnlocked ? "unlocked" : "locked"}">
-                <div class="ach-icon" aria-hidden="true">${esc(isUnlocked || !ach.secret ? ach.icon : "?")}</div>
-                <div class="ach-card-body">
-                  <div class="ach-card-top">
-                    <div class="ach-card-title">${esc(ach.title)}</div>
-                    <span class="ach-status-tag">${esc(isUnlocked ? `✓ ${statusText}` : statusText)}</span>
-                  </div>
-                  <div class="ach-card-desc">${esc(displayDesc)}</div>
-                  <div class="ach-progress-row">
-                    <div class="ach-progress-track">
-                      <div class="ach-progress-fill" style="width:${isUnlocked ? 100 : pct}%"></div>
-                    </div>
-                    <span class="ach-progress-label">${isUnlocked ? ach.target : currentVal}/${ach.target}</span>
-                  </div>
-                </div>
-              </div>
-            `;
-          }).join("")}
-        </div>
+        ${window.FreqAchievements?.renderHubHtml ? window.FreqAchievements.renderHubHtml(unlockedMap, achMetrics) : ""}
       </section>
     `;
     main.querySelectorAll("[data-int]").forEach((btn) => {
@@ -10932,6 +10716,7 @@
       btn.addEventListener("click", () => { statsHoursMode = btn.dataset.lhMode; renderStats(); });
     });
     $("lh-empty-home-btn")?.addEventListener("click", () => setTab("home"));
+    window.FreqAchievements?.bindHubEvents?.($("stats-achievements-shelf"), getMergedUnlockedAchievements, computeAchievementMetrics, () => state);
 
     // Interactive Donut + Breakdown hover synchronization
     const donutStage = $("lh-donut-stage");
@@ -17873,6 +17658,9 @@
         lastAchSig = aSig;
         fc.syncStats({
           achievements: mergedAch,
+          retroThemesVisited: typeof visitedRetroThemes !== "undefined" ? visitedRetroThemes : [],
+          counters: window.FreqAchievements?.getCounters?.() || {},
+          equipped: window.FreqAchievements?.getEquipped?.() || null,
           devices: {
             [fc.deviceId]: {
               scrobbles: state.scrobbles?.length || 0,
@@ -17952,6 +17740,8 @@
       }
 
       // Monotonically merge cloud achievements into local state
+      window.FreqAchievements?.mergeRemoteCounters?.(slices.stats_and_achievements?.counters || {});
+      window.FreqAchievements?.mergeRemoteEquipped?.(slices.stats_and_achievements?.equipped || null);
       const cloudAch = slices.stats_and_achievements?.achievements || {};
       if (!state.unlocked_achievements) state.unlocked_achievements = {};
       for (const [id, ts] of Object.entries(cloudAch)) {
@@ -17975,6 +17765,7 @@
       pushAllLocalSlices(true);
     });
 
+    window.addEventListener("freq:ach-state-dirty", () => pushAllLocalSlices(true));
     window.addEventListener("freq:cloud-auth", () => {
       refreshCloudCard();
     });

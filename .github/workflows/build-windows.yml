@@ -59,17 +59,17 @@ jobs:
           $notesLines = @("Release FREQ v$ver")
           if (Test-Path "CHANGELOG.md") {
             $allLines = Get-Content "CHANGELOG.md"
-            $header = "## [v$ver]"
+            $verEsc = [regex]::Escape($ver)
             $capturing = $false
             $extracted = @()
             foreach ($line in $allLines) {
-              if ($line.StartsWith($header)) {
+              if (-not $capturing -and $line -match "^##\s+\[?v$verEsc\]?\b") {
                 $capturing = $true
                 $extracted += $line
                 continue
               }
               if ($capturing) {
-                if ($line.StartsWith("## [v")) { break }
+                if ($line -match '^##\s+\[?v\d') { break }
                 $extracted += $line
               }
             }

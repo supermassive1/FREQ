@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FREQ v0.5.39</title>
+  <title>FREQ v0.5.60</title>
   <link rel="icon" type="image/png" href="freq-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -433,6 +433,9 @@
   <div id="playlist-context-menu" class="ctx-menu hidden" role="menu" aria-label="Playlist actions"></div>
 
   <!-- TOAST -->
+  <!-- ACHIEVEMENTS CATEGORY & FLAIR OVERLAY -->
+  <div id="ach-overlay-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Achievements"><div id="ach-overlay-card" class="modal-card ach-overlay-card"></div></div>
+
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <!-- ACHIEVEMENT UNLOCK NOTIFICATION -->
@@ -440,6 +443,8 @@
 
   <!-- Live theme canvases & scripts are lazy-loaded on demand only when a user activates a Live Theme -->
   <script src="iceberg-scene.js"></script>
+  <script src="achievements-catalog.js"></script>
+  <script src="achievements-engine.js"></script>
   <script src="app.js"></script>
   <script src="eq.js"></script>
   <script src="local.js"></script>
