@@ -164,6 +164,23 @@
     updateDeck();
   }
 
+  
+  // Sync active local track metadata & play/pause state to the bottom transport bar
+  function syncBottomTransport(t, isPaused) {
+    if (!t) return;
+    try {
+      const titleEl = document.querySelector(".now-title, .player-title, #player-title, #np-title");
+      const artistEl = document.querySelector(".now-artist, .player-artist, #player-artist, #np-artist");
+      if (titleEl) titleEl.textContent = t.title;
+      if (artistEl) artistEl.textContent = `${t.artist} • Local (${t.ext})`;
+      const timeEl = document.querySelector(".time-display, .player-time, #player-time");
+      if (timeEl && Number.isFinite(audio.duration)) {
+        timeEl.textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(audio.duration)}`;
+      }
+      const playBtn = document.querySelector("#btn-play-pause, .play-btn, .transport-play");
+      if (playBtn) playBtn.setAttribute("data-local-active", isPaused ? "paused" : "playing");
+    } catch {}
+  }
   function updateDeck() {
     const deck = document.getElementById("local-deck");
     if (!deck) return;
@@ -185,7 +202,8 @@
       scrub.max = String(Math.floor(audio.duration));
       scrub.value = String(Math.floor(audio.currentTime || 0));
     }
-    if (timeEl) timeEl.textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(audio.duration)}`;
+    if (timeEl) timeEl.textContent = `{fmtTime(audio.currentTime)} / {fmtTime(audio.duration)}`;
+    syncBottomTransport(t, audio.paused);
   }
 
   function renderView() {

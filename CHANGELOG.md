@@ -1,3 +1,9 @@
+## v0.5.40 (2026-12-31)
+- Added 10-band Web Audio Equalizer with preamp and preset persistence.
+- Added Local Files library nested under Library (MP3/FLAC/WAV/M4A/OGG scanning, Range-seeking streamer, ID3v2/FLAC tag parsing, live EQ sync).
+- Added singleflight.rs 2-worker discovery gate and deduplication for Artist Orbit / Genre Iceberg.
+- Unified Local Files playback display with the main bottom transport bar.
+- Added multi-OS cargo check and daily API canary GitHub Actions workflows.
 # FREQ Release Notes
 
 All notable feature updates, visual improvements, and bug fixes for **FREQ**.

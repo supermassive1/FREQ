@@ -7011,6 +7011,9 @@ async fn get_artist_orbit(
     origin_artist: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<lastfm::ArtistOrbitResult, String> {
+    let Some(_sf_permit) = singleflight::try_acquire_discovery("get_artist_orbit") else {
+        return Err("Discovery request already in progress.".to_string());
+    };
     tauri::async_runtime::spawn_blocking(move || {
         if force_refresh.unwrap_or(false) {
             lastfm::clear_orbit_cache_entry(&artist_name);
@@ -7029,6 +7032,9 @@ async fn get_genre_iceberg(
     genre_name: String,
     force_refresh: Option<bool>,
 ) -> Result<lastfm::GenreIcebergResult, String> {
+    let Some(_sf_permit) = singleflight::try_acquire_discovery("get_genre_iceberg") else {
+        return Err("Discovery request already in progress.".to_string());
+    };
     tauri::async_runtime::spawn_blocking(move || {
         if force_refresh.unwrap_or(false) {
             lastfm::clear_iceberg_cache_entry(&genre_name);
