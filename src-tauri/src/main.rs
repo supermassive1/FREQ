@@ -10,6 +10,7 @@ mod platform;
 mod player;
 mod provider;
 mod local_files;
+mod singleflight;
 mod storage;
 mod updater;
 

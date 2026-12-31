@@ -3,3 +3,16 @@
 *.log
 .DS_Store
 Thumbs.db
+
+# Secrets & local backups
+.env
+*.env
+*.secret
+*.key
+*.pem
+*.bak
+*.tmp
+
+# Tauri generated schemas
+src-tauri/gen/
+.hardening-backups/
