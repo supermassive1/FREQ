@@ -352,10 +352,12 @@ button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
   opacity: 1;
   color: var(--accent, #38bdf8);
 }
+body[data-theme="Sakura"] .brand-update-indicator,
 body[data-theme="Light"] .brand-update-indicator,
 body[data-theme="AppleMusic"] .brand-update-indicator {
   color: rgba(15, 23, 42, 0.62);
 }
+body[data-theme="Sakura"] .brand-update-indicator:hover,
 body[data-theme="Light"] .brand-update-indicator:hover,
 body[data-theme="AppleMusic"] .brand-update-indicator:hover {
   color: var(--accent, #0284c7);
@@ -707,11 +709,13 @@ body[data-theme="IslandLife"] .brand-update-indicator:hover {
   color: var(--text);
   font-weight: 600;
 }
+body[data-theme="Sakura"] .nav-subitem.active,
 body[data-theme="Light"] .nav-subitem.active,
 body[data-theme="AppleMusic"] .nav-subitem.active {
   background: rgba(15, 23, 42, 0.08);
   color: #0f172a;
 }
+body[data-theme="Sakura"] .nav-dropdown-toggle:hover,
 body[data-theme="Light"] .nav-dropdown-toggle:hover,
 body[data-theme="AppleMusic"] .nav-dropdown-toggle:hover {
   background: rgba(15, 23, 42, 0.06);
@@ -919,6 +923,7 @@ body[data-theme="AppleMusic"] .nav-dropdown-toggle:hover {
   cursor: default;
   pointer-events: none;
 }
+body[data-theme="Sakura"] .carousel-btn,
 body[data-theme="Light"] .carousel-btn,
 body[data-theme="AppleMusic"] .carousel-btn {
   background: rgba(255, 255, 255, 0.92);
@@ -926,6 +931,7 @@ body[data-theme="AppleMusic"] .carousel-btn {
   color: #1c1917;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 }
+body[data-theme="Sakura"] .carousel-btn:hover:not(:disabled),
 body[data-theme="Light"] .carousel-btn:hover:not(:disabled),
 body[data-theme="AppleMusic"] .carousel-btn:hover:not(:disabled) {
   background: #ffffff;
@@ -1204,20 +1210,24 @@ img.yt-letterbox-crop {
   white-space: nowrap;
   flex-shrink: 0;
 }
+body[data-theme="Sakura"] .qp-row,
 body[data-theme="Light"] .qp-row,
 body[data-theme="AppleMusic"] .qp-row {
   background: rgba(15, 23, 42, 0.03);
   border-color: rgba(15, 23, 42, 0.09);
 }
+body[data-theme="Sakura"] .qp-row:hover,
 body[data-theme="Light"] .qp-row:hover,
 body[data-theme="AppleMusic"] .qp-row:hover {
   background: rgba(15, 23, 42, 0.06);
   border-color: rgba(15, 23, 42, 0.16);
 }
+body[data-theme="Sakura"] .qp-footer,
 body[data-theme="Light"] .qp-footer,
 body[data-theme="AppleMusic"] .qp-footer {
   border-top-color: rgba(15, 23, 42, 0.07);
 }
+body[data-theme="Sakura"] .qp-icon-btn:hover,
 body[data-theme="Light"] .qp-icon-btn:hover,
 body[data-theme="AppleMusic"] .qp-icon-btn:hover {
   background: rgba(15, 23, 42, 0.08);
@@ -1313,6 +1323,7 @@ body[data-theme="AppleMusic"] .qp-icon-btn:hover {
   border: 1px solid rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(10px);
 }
+body[data-theme="Sakura"] .explore-genre-banner,
 body[data-theme="Light"] .explore-genre-banner,
 body[data-theme="AppleMusic"] .explore-genre-banner {
   background: rgba(255, 255, 255, 0.78);
@@ -2375,18 +2386,21 @@ body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not
 }
 
 /* Light & Apple Music bright Launcher Hub polish */
+body[data-theme="Sakura"]:not(.launcher-theme-default) .launcher-inner,
 body[data-theme="Light"]:not(.launcher-theme-default) .launcher-inner,
 body[data-theme="AppleMusic"]:not(.launcher-theme-default) .launcher-inner {
   background: rgba(255, 255, 255, 0.88);
   border-color: rgba(15, 23, 42, 0.12);
   box-shadow: 0 24px 68px rgba(15, 23, 42, 0.14);
 }
+body[data-theme="Sakura"]:not(.launcher-theme-default) .platform-card,
 body[data-theme="Light"]:not(.launcher-theme-default) .platform-card,
 body[data-theme="AppleMusic"]:not(.launcher-theme-default) .platform-card {
   background: rgba(255, 255, 255, 0.92);
   border-color: rgba(15, 23, 42, 0.10);
   color: #14171f;
 }
+body[data-theme="Sakura"]:not(.launcher-theme-default) .launcher-update-bar,
 body[data-theme="Light"]:not(.launcher-theme-default) .launcher-update-bar,
 body[data-theme="AppleMusic"]:not(.launcher-theme-default) .launcher-update-bar {
   background: rgba(15, 23, 42, 0.045);
@@ -3349,49 +3363,60 @@ body.np-tab-active:not(.stage-open) #btn-lyrics-stage {
 .np-chip-btn:hover {
   border-color: rgba(255, 255, 255, 0.2);
 }
+body[data-theme="Sakura"] .np-mode-tabs,
 body[data-theme="Light"] .np-mode-tabs,
 body[data-theme="AppleMusic"] .np-mode-tabs {
   background: rgba(15, 23, 42, 0.06);
   border-color: rgba(15, 23, 42, 0.1);
 }
+body[data-theme="Sakura"] .np-mode-tab.active,
 body[data-theme="Light"] .np-mode-tab.active,
 body[data-theme="AppleMusic"] .np-mode-tab.active {
   color: #0f172a;
   background: #ffffff;
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
 }
+body[data-theme="Sakura"] .np-util-btn,
 body[data-theme="Light"] .np-util-btn,
 body[data-theme="AppleMusic"] .np-util-btn {
   background: rgba(15, 23, 42, 0.04);
   border-color: rgba(15, 23, 42, 0.12);
 }
+body[data-theme="Sakura"] .np-hero-footer,
 body[data-theme="Light"] .np-hero-footer,
 body[data-theme="AppleMusic"] .np-hero-footer {
   border-top-color: rgba(15, 23, 42, 0.1);
 }
+body[data-theme="Sakura"] .np-lyric-line,
 body[data-theme="Light"] .np-lyric-line,
 body[data-theme="AppleMusic"] .np-lyric-line {
   color: rgba(15, 23, 42, 0.5);
 }
+body[data-theme="Sakura"] .np-lyric-line.past,
 body[data-theme="Light"] .np-lyric-line.past,
 body[data-theme="AppleMusic"] .np-lyric-line.past {
   color: rgba(15, 23, 42, 0.3);
 }
+body[data-theme="Sakura"] .np-lyric-line.active,
 body[data-theme="Light"] .np-lyric-line.active,
 body[data-theme="AppleMusic"] .np-lyric-line.active {
   color: #0f172a;
 }
+body[data-theme="Sakura"] .np-rate-group,
 body[data-theme="Light"] .np-rate-group,
+body[data-theme="Sakura"] .np-chip-btn,
 body[data-theme="Light"] .np-chip-btn,
 body[data-theme="AppleMusic"] .np-rate-group,
 body[data-theme="AppleMusic"] .np-chip-btn {
   background: rgba(15, 23, 42, 0.04);
   border-color: rgba(15, 23, 42, 0.12);
 }
+body[data-theme="Sakura"] .np-divider,
 body[data-theme="Light"] .np-divider,
 body[data-theme="AppleMusic"] .np-divider {
   background: rgba(15, 23, 42, 0.12);
 }
+body[data-theme="Sakura"] .np-mini-btn:hover,
 body[data-theme="Light"] .np-mini-btn:hover,
 body[data-theme="AppleMusic"] .np-mini-btn:hover {
   background: rgba(15, 23, 42, 0.07);
@@ -3540,66 +3565,88 @@ body[data-theme="Light"] .transport-bar {
   border-top: 1px solid rgba(28, 25, 23, 0.10);
   color: var(--text);
 }
+body[data-theme="Sakura"] .search-pill,
 body[data-theme="Light"] .search-pill,
+body[data-theme="Sakura"] .mood-chip,
 body[data-theme="Light"] .mood-chip,
+body[data-theme="Sakura"] .panel-box,
 body[data-theme="Light"] .panel-box,
+body[data-theme="Sakura"] .modal-card,
 body[data-theme="Light"] .modal-card,
+body[data-theme="Sakura"] .search-dropdown,
 body[data-theme="Light"] .search-dropdown,
+body[data-theme="Sakura"] .card,
 body[data-theme="Light"] .card {
   background: #fbf9f4;
   color: var(--text);
   border: 1px solid rgba(28, 25, 23, 0.11);
 }
+body[data-theme="Sakura"] .card:hover,
 body[data-theme="Light"] .card:hover {
   background: #ffffff;
   border-color: rgba(194, 65, 12, 0.34);
   box-shadow: 0 8px 22px rgba(28, 25, 23, 0.07);
 }
+body[data-theme="Sakura"] .search-pill:focus-within,
 body[data-theme="Light"] .search-pill:focus-within {
   border-color: #c2410c;
   box-shadow: 0 0 0 2px rgba(194, 65, 12, 0.14);
 }
+body[data-theme="Sakura"] .mood-chip.active,
 body[data-theme="Light"] .mood-chip.active {
   background: #c2410c;
   border-color: #c2410c;
   color: #fbf9f4;
   font-weight: 600;
 }
+body[data-theme="Sakura"] .nav-item.active,
 body[data-theme="Light"] .nav-item.active {
   background: rgba(194, 65, 12, 0.12);
   color: #9a3412;
   font-weight: 600;
 }
+body[data-theme="Sakura"] .card-title,
 body[data-theme="Light"] .card-title,
+body[data-theme="Sakura"] .shelf-title,
 body[data-theme="Light"] .shelf-title,
+body[data-theme="Sakura"] .track-title,
 body[data-theme="Light"] .track-title,
+body[data-theme="Sakura"] .sd-title,
 body[data-theme="Light"] .sd-title,
+body[data-theme="Sakura"] .comment-author,
 body[data-theme="Light"] .comment-author {
   color: #1c1917;
 }
+body[data-theme="Sakura"] .shelf-title,
 body[data-theme="Light"] .shelf-title {
   letter-spacing: -0.025em;
 }
+body[data-theme="Sakura"] .comment-text,
 body[data-theme="Light"] .comment-text {
   color: #292524;
 }
+body[data-theme="Sakura"] .play-btn,
 body[data-theme="Light"] .play-btn {
   background: #c2410c;
   color: #fbf9f4;
   box-shadow: 0 4px 14px rgba(194, 65, 12, 0.28);
 }
+body[data-theme="Sakura"] .play-btn:hover,
 body[data-theme="Light"] .play-btn:hover {
   background: #9a3412;
 }
+body[data-theme="Sakura"] .btn-primary,
 body[data-theme="Light"] .btn-primary {
   background: #c2410c;
   color: #fbf9f4;
 }
+body[data-theme="Sakura"] .btn-secondary,
 body[data-theme="Light"] .btn-secondary {
   background: #efeae0;
   color: #1c1917;
   border-color: rgba(28, 25, 23, 0.14);
 }
+body[data-theme="Sakura"] .btn-secondary:hover,
 body[data-theme="Light"] .btn-secondary:hover {
   background: #e5ded0;
 }
@@ -5169,12 +5216,14 @@ body[data-theme="IslandLife"] .drawer-row:hover {
   background: rgba(255, 255, 255, 0.1);
   color: #ffffff;
 }
+body[data-theme="Sakura"] .ctx-menu,
 body[data-theme="Light"] .ctx-menu,
 body[data-theme="AppleMusic"] .ctx-menu {
   background: rgba(255, 255, 255, 0.98);
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow: 0 16px 36px rgba(15, 23, 42, 0.18);
 }
+body[data-theme="Sakura"] .ctx-menu-item:hover,
 body[data-theme="Light"] .ctx-menu-item:hover,
 body[data-theme="AppleMusic"] .ctx-menu-item:hover {
   background: rgba(15, 23, 42, 0.07);
@@ -5206,6 +5255,7 @@ body[data-theme="AppleMusic"] .ctx-menu-item:hover {
   margin-bottom: 7px;
   letter-spacing: 0.03em;
 }
+body[data-theme="Sakura"] .pl-create-box,
 body[data-theme="Light"] .pl-create-box,
 body[data-theme="AppleMusic"] .pl-create-box {
   background: rgba(15, 23, 42, 0.035);
@@ -5312,10 +5362,12 @@ body[data-theme="AppleMusic"] .pl-create-box {
   background: var(--surface-active, rgba(255, 255, 255, 0.11));
   border-color: var(--border, rgba(255, 255, 255, 0.14));
 }
+body[data-theme="Sakura"] .settings-tab-btn:hover,
 body[data-theme="Light"] .settings-tab-btn:hover,
 body[data-theme="AppleMusic"] .settings-tab-btn:hover {
   background: rgba(15, 23, 42, 0.05);
 }
+body[data-theme="Sakura"] .settings-tab-btn.active,
 body[data-theme="Light"] .settings-tab-btn.active,
 body[data-theme="AppleMusic"] .settings-tab-btn.active {
   background: #ffffff;
@@ -5435,6 +5487,7 @@ body[data-theme="AppleMusic"] .settings-tab-btn.active {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+body[data-theme="Sakura"] .settings-switch-track,
 body[data-theme="Light"] .settings-switch-track,
 body[data-theme="AppleMusic"] .settings-switch-track {
   background: rgba(15, 23, 42, 0.18);
@@ -5780,9 +5833,13 @@ body[data-theme="AppleMusic"] .settings-switch-track {
   font-variant-numeric: tabular-nums;
 }
 
+body[data-theme="Sakura"] .theme-swatch-card,
 body[data-theme="Light"] .theme-swatch-card,
+body[data-theme="Sakura"] .font-preview-stage,
 body[data-theme="Light"] .font-preview-stage,
+body[data-theme="Sakura"] .font-filter-input,
 body[data-theme="Light"] .font-filter-input,
+body[data-theme="Sakura"] .font-option-btn,
 body[data-theme="Light"] .font-option-btn,
 body[data-theme="AppleMusic"] .theme-swatch-card,
 body[data-theme="AppleMusic"] .font-preview-stage,
@@ -5791,13 +5848,17 @@ body[data-theme="AppleMusic"] .font-option-btn {
   background: rgba(28, 25, 23, 0.035);
   border-color: rgba(28, 25, 23, 0.10);
 }
+body[data-theme="Sakura"] .theme-swatch-card:hover,
 body[data-theme="Light"] .theme-swatch-card:hover,
+body[data-theme="Sakura"] .font-option-btn:hover,
 body[data-theme="Light"] .font-option-btn:hover,
 body[data-theme="AppleMusic"] .theme-swatch-card:hover,
 body[data-theme="AppleMusic"] .font-option-btn:hover {
   background: rgba(28, 25, 23, 0.07);
 }
+body[data-theme="Sakura"] .theme-swatch-card.active,
 body[data-theme="Light"] .theme-swatch-card.active,
+body[data-theme="Sakura"] .font-option-btn.active,
 body[data-theme="Light"] .font-option-btn.active {
   background: rgba(194, 65, 12, 0.10);
   border-color: #c2410c;
@@ -6247,18 +6308,23 @@ body[data-theme="AppleMusic"] .font-option-btn.active {
   font-weight: 600;
 }
 
+body[data-theme="Sakura"] .ach-card,
 body[data-theme="Light"] .ach-card,
+body[data-theme="Sakura"] .artist-stat-box,
 body[data-theme="Light"] .artist-stat-box,
+body[data-theme="Sakura"] .artist-peer-btn,
 body[data-theme="Light"] .artist-peer-btn,
 body[data-theme="AppleMusic"] .ach-card,
 body[data-theme="AppleMusic"] .artist-stat-box,
 body[data-theme="AppleMusic"] .artist-peer-btn {
   background: rgba(28, 25, 23, 0.035);
 }
+body[data-theme="Sakura"] .ach-progress-track,
 body[data-theme="Light"] .ach-progress-track,
 body[data-theme="AppleMusic"] .ach-progress-track {
   background: rgba(28, 25, 23, 0.1);
 }
+body[data-theme="Sakura"] .ach-status-tag,
 body[data-theme="Light"] .ach-status-tag,
 body[data-theme="AppleMusic"] .ach-status-tag {
   color: #b45309;
@@ -6363,10 +6429,12 @@ body[data-theme="AppleMusic"] .ach-status-tag {
   gap: 6px;
   flex-shrink: 0;
 }
+body[data-theme="Sakura"] .collection-track-row:hover,
 body[data-theme="Light"] .collection-track-row:hover,
 body[data-theme="AppleMusic"] .collection-track-row:hover {
   background: rgba(15, 23, 42, 0.05);
 }
+body[data-theme="Sakura"] .collection-track-row.active,
 body[data-theme="Light"] .collection-track-row.active,
 body[data-theme="AppleMusic"] .collection-track-row.active {
   background: rgba(15, 23, 42, 0.08);
@@ -6717,6 +6785,7 @@ body[data-theme="Napster"] .search-pill:focus-within {
   z-index: 40;
   user-select: none;
 }
+body[data-theme="Sakura"] .app-menubar,
 body[data-theme="Light"] .app-menubar {
   background: rgba(242, 244, 248, 0.96);
   border-bottom-color: rgba(15, 23, 42, 0.08);
@@ -6738,7 +6807,9 @@ body[data-theme="Light"] .app-menubar {
   background: rgba(255, 255, 255, 0.09);
   color: var(--text);
 }
+body[data-theme="Sakura"] .mb-trigger:hover,
 body[data-theme="Light"] .mb-trigger:hover,
+body[data-theme="Sakura"] .mb-group.open .mb-trigger,
 body[data-theme="Light"] .mb-group.open .mb-trigger {
   background: rgba(15, 23, 42, 0.08);
 }
@@ -6757,6 +6828,7 @@ body[data-theme="Light"] .mb-group.open .mb-trigger {
   flex-direction: column;
   gap: 2px;
 }
+body[data-theme="Sakura"] .mb-dropdown,
 body[data-theme="Light"] .mb-dropdown {
   background: #ffffff;
   border-color: rgba(15, 23, 42, 0.12);
@@ -6781,6 +6853,7 @@ body[data-theme="Light"] .mb-dropdown {
 .mb-item:hover {
   background: rgba(255, 255, 255, 0.09);
 }
+body[data-theme="Sakura"] .mb-item:hover,
 body[data-theme="Light"] .mb-item:hover {
   background: rgba(15, 23, 42, 0.06);
 }
@@ -6799,6 +6872,7 @@ body[data-theme="Light"] .mb-item:hover {
   margin: 4px 6px;
   background: rgba(255, 255, 255, 0.09);
 }
+body[data-theme="Sakura"] .mb-sep,
 body[data-theme="Light"] .mb-sep {
   background: rgba(15, 23, 42, 0.08);
 }
@@ -7218,24 +7292,30 @@ body[data-theme="Light"] .mb-sep {
   background: var(--surface-hover);
   border-color: var(--border);
 }
+body[data-theme="Sakura"] .home-welcome-title,
 body[data-theme="Light"] .home-welcome-title,
 body[data-theme="AppleMusic"] .home-welcome-title,
+body[data-theme="Sakura"] .home-np-artist,
 body[data-theme="Light"] .home-np-artist,
 body[data-theme="AppleMusic"] .home-np-artist,
+body[data-theme="Sakura"] .home-np-time-cur,
 body[data-theme="Light"] .home-np-time-cur,
 body[data-theme="AppleMusic"] .home-np-time-cur {
   color: #111827;
 }
+body[data-theme="Sakura"] .home-np-track,
 body[data-theme="Light"] .home-np-track,
 body[data-theme="AppleMusic"] .home-np-track {
   background: rgba(15, 23, 42, 0.12);
 }
+body[data-theme="Sakura"] .home-action-btn,
 body[data-theme="Light"] .home-action-btn,
 body[data-theme="AppleMusic"] .home-action-btn {
   background: rgba(15, 23, 42, 0.04);
   border-color: rgba(15, 23, 42, 0.12);
   color: #111827;
 }
+body[data-theme="Sakura"] .home-action-btn:hover,
 body[data-theme="Light"] .home-action-btn:hover,
 body[data-theme="AppleMusic"] .home-action-btn:hover {
   background: rgba(15, 23, 42, 0.08);
@@ -7741,20 +7821,28 @@ body[data-theme="AppleMusic"] .home-action-btn:hover {
 }
 
 /* Light & Winter Snow high-contrast adaptations for Listening Hours */
+body[data-theme="Sakura"] .lh-panel,
 body[data-theme="Light"] .lh-panel {
   background: rgba(15, 23, 42, 0.025);
 }
+body[data-theme="Sakura"] .lh-mode-switch,
 body[data-theme="Light"] .lh-mode-switch,
+body[data-theme="Sakura"] .lh-kpi-strip,
 body[data-theme="Light"] .lh-kpi-strip {
   background: rgba(15, 23, 42, 0.04);
 }
+body[data-theme="Sakura"] .lh-donut-track,
 body[data-theme="Light"] .lh-donut-track,
+body[data-theme="Sakura"] .lh-row-bar-track,
 body[data-theme="Light"] .lh-row-bar-track,
+body[data-theme="Sakura"] .lh-hour-bar,
 body[data-theme="Light"] .lh-hour-bar {
   stroke: rgba(15, 23, 42, 0.09);
   background: rgba(15, 23, 42, 0.09);
 }
+body[data-theme="Sakura"] .lh-row:hover,
 body[data-theme="Light"] .lh-row:hover,
+body[data-theme="Sakura"] .lh-row.is-active,
 body[data-theme="Light"] .lh-row.is-active {
   background: rgba(15, 23, 42, 0.05);
 }
@@ -7822,6 +7910,7 @@ body[data-theme="IslandLife"] .lh-row.is-active {
   color: #86efac;
   margin-top: 6px;
 }
+body[data-theme="Sakura"] .sp-uri-box,
 body[data-theme="Light"] .sp-uri-box {
   background: rgba(15, 23, 42, 0.06);
   color: #15803d;
@@ -7839,6 +7928,7 @@ body[data-theme="Light"] .sp-uri-box {
   border: 1px solid var(--border-subtle);
   font-variant-numeric: tabular-nums;
 }
+body[data-theme="Sakura"] .sp-acct-tile,
 body[data-theme="Light"] .sp-acct-tile {
   background: rgba(15, 23, 42, 0.04);
 }
@@ -8665,15 +8755,18 @@ body[data-theme="Light"] .sp-acct-tile {
   margin-top: 2px;
 }
 
+body[data-theme="Sakura"]:not(.launcher-theme-default) .launcher-experience,
 body[data-theme="Light"]:not(.launcher-theme-default) .launcher-experience,
 body[data-theme="AppleMusic"]:not(.launcher-theme-default) .launcher-experience {
   border-top-color: rgba(15, 23, 42, 0.1);
 }
+body[data-theme="Sakura"]:not(.launcher-theme-default) .launcher-exp-card,
 body[data-theme="Light"]:not(.launcher-theme-default) .launcher-exp-card,
 body[data-theme="AppleMusic"]:not(.launcher-theme-default) .launcher-exp-card {
   background: rgba(15, 23, 42, 0.035);
   border-color: rgba(15, 23, 42, 0.12);
 }
+body[data-theme="Sakura"]:not(.launcher-theme-default) .launcher-exp-card.active,
 body[data-theme="Light"]:not(.launcher-theme-default) .launcher-exp-card.active,
 body[data-theme="AppleMusic"]:not(.launcher-theme-default) .launcher-exp-card.active {
   background: rgba(15, 23, 42, 0.07);
@@ -8716,6 +8809,7 @@ body[data-theme="Oled"] .exp-tip-bar {
 body[data-theme="StudioDark"] .exp-tip-bar {
   background: #181a21;
 }
+body[data-theme="Sakura"] .exp-tip-bar,
 body[data-theme="Light"] .exp-tip-bar {
   background: #fbf9f4;
   border-color: rgba(28, 25, 23, 0.16);
@@ -8726,11 +8820,13 @@ body[data-theme="AppleMusic"] .exp-tip-bar {
   border-color: rgba(0, 0, 0, 0.13);
   box-shadow: 0 3px 12px rgba(0, 0, 0, 0.07);
 }
+body[data-theme="Sakura"] .exp-tip-bar--beginner,
 body[data-theme="Light"] .exp-tip-bar--beginner,
 body[data-theme="AppleMusic"] .exp-tip-bar--beginner {
   border-color: rgba(2, 132, 199, 0.34);
   box-shadow: inset 3px 0 0 #0284c7, 0 3px 12px rgba(15, 23, 42, 0.07);
 }
+body[data-theme="Sakura"] .exp-tip-bar--power,
 body[data-theme="Light"] .exp-tip-bar--power,
 body[data-theme="AppleMusic"] .exp-tip-bar--power {
   border-color: rgba(126, 34, 206, 0.32);
@@ -8791,6 +8887,7 @@ body[data-theme="IslandLife"] .exp-tip-bar .btn-secondary:hover {
   text-transform: uppercase;
   color: #d8b4fe;
 }
+body[data-theme="Sakura"] .exp-tip-label,
 body[data-theme="Light"] .exp-tip-label,
 body[data-theme="AppleMusic"] .exp-tip-label {
   color: #7e22ce;
@@ -8821,6 +8918,7 @@ body[data-theme="IslandLife"] .exp-tip-bar--beginner .exp-tip-guide-trigger,
 body[data-theme="WinterSnow"] .exp-tip-bar--beginner .exp-tip-guide-trigger {
   color: #7dd3fc;
 }
+body[data-theme="Sakura"] .exp-tip-bar--beginner .exp-tip-guide-trigger,
 body[data-theme="Light"] .exp-tip-bar--beginner .exp-tip-guide-trigger,
 body[data-theme="AppleMusic"] .exp-tip-bar--beginner .exp-tip-guide-trigger {
   color: #0369a1;
@@ -8846,6 +8944,7 @@ body[data-theme="WinterSnow"] .exp-tip-body {
   color: #d2e0f5;
   opacity: 1;
 }
+body[data-theme="Sakura"] .exp-tip-body,
 body[data-theme="Light"] .exp-tip-body {
   color: #44403c;
   opacity: 1;
@@ -8890,11 +8989,13 @@ body[data-theme="IslandLife"] .exp-tip-disable-btn {
   color: #cfe7fa;
   opacity: 0.92;
 }
+body[data-theme="Sakura"] .exp-tip-disable-btn,
 body[data-theme="Light"] .exp-tip-disable-btn,
 body[data-theme="AppleMusic"] .exp-tip-disable-btn {
   color: #4b4b52;
   opacity: 1;
 }
+body[data-theme="Sakura"] .exp-tip-disable-btn:hover,
 body[data-theme="Light"] .exp-tip-disable-btn:hover,
 body[data-theme="AppleMusic"] .exp-tip-disable-btn:hover {
   color: #111827;
@@ -8924,11 +9025,13 @@ body[data-theme="IslandLife"] .exp-tip-dismiss {
   color: #cfe7fa;
   opacity: 0.92;
 }
+body[data-theme="Sakura"] .exp-tip-dismiss,
 body[data-theme="Light"] .exp-tip-dismiss,
 body[data-theme="AppleMusic"] .exp-tip-dismiss {
   color: #4b4b52;
   opacity: 1;
 }
+body[data-theme="Sakura"] .exp-tip-dismiss:hover,
 body[data-theme="Light"] .exp-tip-dismiss:hover,
 body[data-theme="AppleMusic"] .exp-tip-dismiss:hover {
   color: #111827;
@@ -9020,6 +9123,7 @@ body[data-theme="IslandLife"] .modal-card--guide-explainer {
   background: rgba(255, 255, 255, 0.09);
   overflow: hidden;
 }
+body[data-theme="Sakura"] .guide-progress-track,
 body[data-theme="Light"] .guide-progress-track,
 body[data-theme="AppleMusic"] .guide-progress-track {
   background: rgba(15, 23, 42, 0.1);
@@ -9049,6 +9153,7 @@ body[data-theme="AppleMusic"] .guide-progress-track {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
 }
+body[data-theme="Sakura"] .guide-filter-tabs,
 body[data-theme="Light"] .guide-filter-tabs,
 body[data-theme="AppleMusic"] .guide-filter-tabs {
   background: rgba(15, 23, 42, 0.045);
@@ -9072,6 +9177,7 @@ body[data-theme="AppleMusic"] .guide-filter-tabs {
   background: rgba(255, 255, 255, 0.12);
   color: var(--text);
 }
+body[data-theme="Sakura"] .guide-filter-tab.active,
 body[data-theme="Light"] .guide-filter-tab.active,
 body[data-theme="AppleMusic"] .guide-filter-tab.active {
   background: #ffffff;
@@ -9112,10 +9218,12 @@ body[data-theme="IslandLife"] .guide-term-row:hover {
   background: rgba(186, 230, 253, 0.14);
   border-color: rgba(125, 211, 252, 0.38);
 }
+body[data-theme="Sakura"] .guide-term-row,
 body[data-theme="Light"] .guide-term-row {
   background: #ffffff;
   border-color: rgba(28, 25, 23, 0.14);
 }
+body[data-theme="Sakura"] .guide-term-row:hover,
 body[data-theme="Light"] .guide-term-row:hover {
   background: #f5f2eb;
   border-color: rgba(28, 25, 23, 0.24);
@@ -9156,6 +9264,7 @@ body[data-theme="AppleMusic"] .guide-term-row:hover {
   justify-content: center;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
+body[data-theme="Sakura"] .guide-term-box,
 body[data-theme="Light"] .guide-term-box,
 body[data-theme="AppleMusic"] .guide-term-box {
   border-color: rgba(15, 23, 42, 0.34);
@@ -9204,6 +9313,7 @@ body[data-theme="AppleMusic"] .guide-term-box {
 .guide-term-row.is-learned .guide-term-meta {
   color: #4ade80;
 }
+body[data-theme="Sakura"] .guide-term-row.is-learned .guide-term-meta,
 body[data-theme="Light"] .guide-term-row.is-learned .guide-term-meta,
 body[data-theme="AppleMusic"] .guide-term-row.is-learned .guide-term-meta {
   color: #16a34a;
@@ -9215,6 +9325,7 @@ body[data-theme="AppleMusic"] .guide-term-row.is-learned .guide-term-meta {
   opacity: 0.82;
   margin: 4px 0 0 0;
 }
+body[data-theme="Sakura"] .guide-term-desc,
 body[data-theme="Light"] .guide-term-desc {
   color: #44403c;
   opacity: 1;
@@ -9258,6 +9369,7 @@ body[data-theme="IslandLife"] .guide-term-desc {
   font-size: 12.5px;
   line-height: 1.45;
 }
+body[data-theme="Sakura"] .guide-complete-notice,
 body[data-theme="Light"] .guide-complete-notice,
 body[data-theme="AppleMusic"] .guide-complete-notice {
   background: rgba(34, 197, 94, 0.1);
@@ -9288,6 +9400,7 @@ body[data-theme="AppleMusic"] .guide-complete-notice {
   text-transform: uppercase;
   color: #38bdf8;
 }
+body[data-theme="Sakura"] .guide-explainer-label,
 body[data-theme="Light"] .guide-explainer-label,
 body[data-theme="AppleMusic"] .guide-explainer-label {
   color: #0284c7;
@@ -9316,6 +9429,7 @@ body[data-theme="IslandLife"] .guide-explainer-point {
   background: rgba(56, 189, 248, 0.15);
   border-color: rgba(125, 211, 252, 0.34);
 }
+body[data-theme="Sakura"] .guide-explainer-point,
 body[data-theme="Light"] .guide-explainer-point,
 body[data-theme="AppleMusic"] .guide-explainer-point {
   background: rgba(2, 132, 199, 0.08);
@@ -9335,6 +9449,7 @@ body[data-theme="AppleMusic"] .guide-explainer-point {
   flex-shrink: 0;
   margin-top: 1px;
 }
+body[data-theme="Sakura"] .guide-explainer-num,
 body[data-theme="Light"] .guide-explainer-num,
 body[data-theme="AppleMusic"] .guide-explainer-num {
   background: rgba(2, 132, 199, 0.14);
@@ -9357,6 +9472,7 @@ body[data-theme="AppleMusic"] .guide-explainer-num {
   color: var(--text);
   opacity: 0.84;
 }
+body[data-theme="Sakura"] .guide-explainer-point-copy span,
 body[data-theme="Light"] .guide-explainer-point-copy span {
   color: #44403c;
   opacity: 1;
@@ -9379,6 +9495,7 @@ body[data-theme="IslandLife"] .guide-explainer-point-copy span {
   font-weight: 600;
   color: #4ade80;
 }
+body[data-theme="Sakura"] .guide-explainer-learned-tag,
 body[data-theme="Light"] .guide-explainer-learned-tag,
 body[data-theme="AppleMusic"] .guide-explainer-learned-tag {
   color: #16a34a;
@@ -9430,6 +9547,7 @@ body[data-theme="AppleMusic"] .guide-explainer-learned-tag {
   pointer-events: none;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
 }
+body[data-theme="Sakura"] .guide-spotlight-target[data-guide-spot-label]::before,
 body[data-theme="Light"] .guide-spotlight-target[data-guide-spot-label]::before,
 body[data-theme="AppleMusic"] .guide-spotlight-target[data-guide-spot-label]::before {
   background: #0284c7;
@@ -9458,6 +9576,7 @@ body[data-theme="AppleMusic"] .guide-spotlight-target[data-guide-spot-label]::be
     0 18px 46px rgba(0, 0, 0, 0.52),
     0 0 28px -6px rgba(56, 189, 248, 0.36);
 }
+body[data-theme="Sakura"] .guide-spotlight-bar,
 body[data-theme="Light"] .guide-spotlight-bar,
 body[data-theme="AppleMusic"] .guide-spotlight-bar {
   background: rgba(255, 255, 255, 0.97);
@@ -9507,6 +9626,7 @@ body[data-theme="WinterSnow"] .guide-spotlight-bar {
   color: var(--text);
   opacity: 0.82;
 }
+body[data-theme="Sakura"] .guide-spotlight-bar-text span,
 body[data-theme="Light"] .guide-spotlight-bar-text span,
 body[data-theme="AppleMusic"] .guide-spotlight-bar-text span {
   color: #44403c;
@@ -9534,6 +9654,7 @@ body[data-theme="IslandLife"] .guide-spotlight-bar-text span {
   color: #4ade80;
   padding: 0 4px;
 }
+body[data-theme="Sakura"] .guide-spot-learned-note,
 body[data-theme="Light"] .guide-spot-learned-note,
 body[data-theme="AppleMusic"] .guide-spot-learned-note {
   color: #16a34a;
@@ -9554,6 +9675,7 @@ body[data-theme="AppleMusic"] .guide-spot-learned-note {
   background: rgba(255, 255, 255, 0.1);
   color: var(--text);
 }
+body[data-theme="Sakura"] .guide-spot-close:hover,
 body[data-theme="Light"] .guide-spot-close:hover,
 body[data-theme="AppleMusic"] .guide-spot-close:hover {
   background: rgba(15, 23, 42, 0.08);
@@ -9596,11 +9718,13 @@ body[data-theme="AppleMusic"] .guide-spot-close:hover {
   background: rgba(255, 255, 255, 0.075);
   border-color: var(--accent, #ff3b5c);
 }
+body[data-theme="Sakura"] .exp-settings-card,
 body[data-theme="Light"] .exp-settings-card,
 body[data-theme="AppleMusic"] .exp-settings-card {
   background: rgba(255, 255, 255, 0.82);
   border-color: rgba(15, 23, 42, 0.14);
 }
+body[data-theme="Sakura"] .exp-settings-card.active,
 body[data-theme="Light"] .exp-settings-card.active,
 body[data-theme="AppleMusic"] .exp-settings-card.active {
   background: #ffffff;
@@ -9708,13 +9832,16 @@ body[data-theme="IslandLife"] .exp-beginner-disclosure {
   background: rgba(244, 63, 94, 0.14);
   border-color: rgba(244, 63, 94, 0.44);
 }
+body[data-theme="Sakura"] .np-dc-btn.is-live,
 body[data-theme="Light"] .np-dc-btn.is-live,
 body[data-theme="AppleMusic"] .np-dc-btn.is-live {
   background: #5865f2;
   color: #ffffff;
   border-color: #4f46e5;
 }
+body[data-theme="Sakura"] .np-dc-btn.is-connecting,
 body[data-theme="Light"] .np-dc-btn.is-connecting,
+body[data-theme="Sakura"] .np-dc-btn.is-standby,
 body[data-theme="Light"] .np-dc-btn.is-standby,
 body[data-theme="AppleMusic"] .np-dc-btn.is-connecting,
 body[data-theme="AppleMusic"] .np-dc-btn.is-standby {
@@ -9826,6 +9953,7 @@ body[data-theme="AppleMusic"] .np-dc-btn.is-standby {
 .dc-live-stream-toggle.is-active:hover {
   background: rgba(244, 63, 94, 0.28);
 }
+body[data-theme="Sakura"] .dc-live-stream-toggle.is-active,
 body[data-theme="Light"] .dc-live-stream-toggle.is-active,
 body[data-theme="AppleMusic"] .dc-live-stream-toggle.is-active {
   background: #e11d48;
@@ -9952,18 +10080,21 @@ body[data-theme="AppleMusic"] .dc-live-stream-toggle.is-active {
   background: rgba(244, 63, 94, 0.18);
   color: #ffffff;
 }
+body[data-theme="Sakura"] .btn-secondary.is-edit-active,
 body[data-theme="Light"] .btn-secondary.is-edit-active,
 body[data-theme="AppleMusic"] .btn-secondary.is-edit-active {
   background: rgba(14, 165, 233, 0.14);
   border-color: rgba(2, 132, 199, 0.45);
   color: #0369a1;
 }
+body[data-theme="Sakura"] .col-remove-track-btn.is-edit-visible,
 body[data-theme="Light"] .col-remove-track-btn.is-edit-visible,
 body[data-theme="AppleMusic"] .col-remove-track-btn.is-edit-visible {
   color: #be123c;
   background: rgba(225, 29, 72, 0.1);
   border-color: rgba(225, 29, 72, 0.35);
 }
+body[data-theme="Sakura"] .btn-secondary.btn-danger-subtle:hover,
 body[data-theme="Light"] .btn-secondary.btn-danger-subtle:hover,
 body[data-theme="AppleMusic"] .btn-secondary.btn-danger-subtle:hover {
   color: #be123c;
@@ -10501,79 +10632,95 @@ body[data-theme="WinterSnow"] .disco-drawer {
   background: rgba(10, 17, 32, 0.84);
 }
 
+body[data-theme="Sakura"] .disco-tabs,
 body[data-theme="Light"] .disco-tabs,
 body[data-theme="AppleMusic"] .disco-tabs {
   background: rgba(15, 23, 42, 0.05);
   border-color: rgba(15, 23, 42, 0.1);
 }
+body[data-theme="Sakura"] .disco-tab:hover,
 body[data-theme="Light"] .disco-tab:hover,
 body[data-theme="AppleMusic"] .disco-tab:hover {
   background: rgba(15, 23, 42, 0.07);
 }
+body[data-theme="Sakura"] .disco-group-count,
 body[data-theme="Light"] .disco-group-count,
 body[data-theme="AppleMusic"] .disco-group-count {
   background: rgba(15, 23, 42, 0.07);
 }
+body[data-theme="Sakura"] .disco-card,
 body[data-theme="Light"] .disco-card,
 body[data-theme="AppleMusic"] .disco-card {
   background: rgba(255, 255, 255, 0.86);
   border-color: rgba(15, 23, 42, 0.1);
 }
+body[data-theme="Sakura"] .disco-card:hover,
 body[data-theme="Light"] .disco-card:hover,
 body[data-theme="AppleMusic"] .disco-card:hover {
   background: #ffffff;
   border-color: rgba(15, 23, 42, 0.2);
   box-shadow: 0 10px 22px rgba(15, 23, 42, 0.09);
 }
+body[data-theme="Sakura"] .disco-card.is-expanded,
 body[data-theme="Light"] .disco-card.is-expanded,
 body[data-theme="AppleMusic"] .disco-card.is-expanded {
   background: rgba(14, 165, 233, 0.08);
   border-color: var(--accent, #0284c7);
 }
+body[data-theme="Sakura"] .disco-art-fallback,
 body[data-theme="Light"] .disco-art-fallback,
 body[data-theme="AppleMusic"] .disco-art-fallback {
   background: radial-gradient(circle at 30% 25%, #e2e8f0, #cbd5e1);
   color: #334155;
 }
+body[data-theme="Sakura"] .disco-vinyl-ring,
 body[data-theme="Light"] .disco-vinyl-ring,
 body[data-theme="AppleMusic"] .disco-vinyl-ring {
   border-color: rgba(15, 23, 42, 0.14);
 }
+body[data-theme="Sakura"] .disco-drawer,
 body[data-theme="Light"] .disco-drawer,
 body[data-theme="AppleMusic"] .disco-drawer {
   background: rgba(248, 250, 252, 0.96);
   border-color: rgba(15, 23, 42, 0.14);
   box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
 }
+body[data-theme="Sakura"] .disco-drawer-head,
 body[data-theme="Light"] .disco-drawer-head,
 body[data-theme="AppleMusic"] .disco-drawer-head {
   border-bottom-color: rgba(15, 23, 42, 0.1);
 }
+body[data-theme="Sakura"] .disco-track-row:hover,
 body[data-theme="Light"] .disco-track-row:hover,
 body[data-theme="AppleMusic"] .disco-track-row:hover {
   background: rgba(15, 23, 42, 0.05);
 }
+body[data-theme="Sakura"] .disco-in-lib-tag,
 body[data-theme="Light"] .disco-in-lib-tag,
 body[data-theme="AppleMusic"] .disco-in-lib-tag {
   background: rgba(2, 132, 199, 0.12);
   border-color: rgba(2, 132, 199, 0.3);
   color: #0369a1;
 }
+body[data-theme="Sakura"] .disco-empty,
 body[data-theme="Light"] .disco-empty,
 body[data-theme="AppleMusic"] .disco-empty {
   background: rgba(15, 23, 42, 0.03);
   border-color: rgba(15, 23, 42, 0.14);
 }
+body[data-theme="Sakura"] .disco-skeleton-card,
 body[data-theme="Light"] .disco-skeleton-card,
 body[data-theme="AppleMusic"] .disco-skeleton-card {
   background: rgba(15, 23, 42, 0.04);
   border-color: rgba(15, 23, 42, 0.08);
 }
+body[data-theme="Sakura"] .disco-skeleton-art,
 body[data-theme="Light"] .disco-skeleton-art,
 body[data-theme="AppleMusic"] .disco-skeleton-art {
   background: linear-gradient(90deg, rgba(15, 23, 42, 0.06) 25%, rgba(15, 23, 42, 0.12) 50%, rgba(15, 23, 42, 0.06) 75%);
   background-size: 200% 100%;
 }
+body[data-theme="Sakura"] .disco-skeleton-line,
 body[data-theme="Light"] .disco-skeleton-line,
 body[data-theme="AppleMusic"] .disco-skeleton-line {
   background: rgba(15, 23, 42, 0.09);
@@ -10815,6 +10962,7 @@ body.has-custom-scrub .scrub-fill {
   color: var(--text);
   margin-bottom: 10px;
 }
+body[data-theme="Sakura"] .settings-update-notes-scroll,
 body[data-theme="Light"] .settings-update-notes-scroll,
 body[data-theme="AppleMusic"] .settings-update-notes-scroll {
   background: rgba(15, 23, 42, 0.04);
@@ -10898,9 +11046,11 @@ body[data-theme="AppleMusic"] .settings-update-notes-scroll {
   color: #6ee7b7;
   border-color: rgba(16, 185, 129, 0.35);
 }
+body[data-theme="Sakura"] .lastfm-pill-badge,
 body[data-theme="Light"] .lastfm-pill-badge {
   color: #b91c1c;
 }
+body[data-theme="Sakura"] .lastfm-pill-badge.is-live,
 body[data-theme="Light"] .lastfm-pill-badge.is-live {
   color: #047857;
 }
@@ -11251,20 +11401,24 @@ body[data-theme="Light"] .lastfm-pill-badge.is-live {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+body[data-theme="Sakura"] .orbit-zoom-btns,
 body[data-theme="Light"] .orbit-zoom-btns,
 body[data-theme="AppleMusic"] .orbit-zoom-btns {
   background: rgba(255, 255, 255, 0.88);
   border-color: rgba(15, 23, 42, 0.16);
 }
+body[data-theme="Sakura"] .orbit-zoom-btn,
 body[data-theme="Light"] .orbit-zoom-btn,
 body[data-theme="AppleMusic"] .orbit-zoom-btn {
   color: #0f172a;
 }
+body[data-theme="Sakura"] .orbit-zoom-btn:hover,
 body[data-theme="Light"] .orbit-zoom-btn:hover,
 body[data-theme="AppleMusic"] .orbit-zoom-btn:hover {
   background: rgba(37, 99, 235, 0.12);
   color: #1d4ed8;
 }
+body[data-theme="Sakura"] .orbit-zoom-readout,
 body[data-theme="Light"] .orbit-zoom-readout,
 body[data-theme="AppleMusic"] .orbit-zoom-readout {
   color: #334155;
@@ -11683,102 +11837,126 @@ body[data-theme="AppleMusic"] .orbit-zoom-readout {
 }
 
 /* Cross-Theme Visual Clarity Sweep for Artist Orbit (Light, AppleMusic, Live Scenes) */
+body[data-theme="Sakura"] .orbit-ring-guide.ring-1,
 body[data-theme="Light"] .orbit-ring-guide.ring-1,
 body[data-theme="AppleMusic"] .orbit-ring-guide.ring-1 {
   stroke: rgba(2, 132, 199, 0.32);
 }
+body[data-theme="Sakura"] .orbit-ring-guide.ring-2,
 body[data-theme="Light"] .orbit-ring-guide.ring-2,
 body[data-theme="AppleMusic"] .orbit-ring-guide.ring-2 {
   stroke: rgba(126, 34, 206, 0.26);
 }
+body[data-theme="Sakura"] .orbit-ring-guide.ring-3,
 body[data-theme="Light"] .orbit-ring-guide.ring-3,
 body[data-theme="AppleMusic"] .orbit-ring-guide.ring-3 {
   stroke: rgba(219, 39, 119, 0.24);
 }
+body[data-theme="Sakura"] .orbit-link,
 body[data-theme="Light"] .orbit-link,
 body[data-theme="AppleMusic"] .orbit-link {
   stroke: rgba(15, 23, 42, 0.16);
 }
+body[data-theme="Sakura"] .orbit-center-core,
 body[data-theme="Light"] .orbit-center-core,
 body[data-theme="AppleMusic"] .orbit-center-core {
   fill: #16a34a;
 }
+body[data-theme="Sakura"] .orbit-center-node text,
 body[data-theme="Light"] .orbit-center-node text,
 body[data-theme="AppleMusic"] .orbit-center-node text {
   fill: #0f172a;
   stroke: rgba(255, 255, 255, 0.94);
   stroke-width: 3.8px;
 }
+body[data-theme="Sakura"] .orbit-node text,
 body[data-theme="Light"] .orbit-node text,
 body[data-theme="AppleMusic"] .orbit-node text {
   fill: #334155;
   stroke: rgba(255, 255, 255, 0.88);
   stroke-width: 3px;
 }
+body[data-theme="Sakura"] .orbit-node:hover text,
 body[data-theme="Light"] .orbit-node:hover text,
+body[data-theme="Sakura"] .orbit-node.selected text,
 body[data-theme="Light"] .orbit-node.selected text,
+body[data-theme="Sakura"] .orbit-node.highlighted text,
 body[data-theme="Light"] .orbit-node.highlighted text,
 body[data-theme="AppleMusic"] .orbit-node:hover text,
 body[data-theme="AppleMusic"] .orbit-node.selected text,
 body[data-theme="AppleMusic"] .orbit-node.highlighted text {
   fill: #0f172a;
 }
+body[data-theme="Sakura"] .orbit-node.selected .orbit-node-dot,
 body[data-theme="Light"] .orbit-node.selected .orbit-node-dot,
 body[data-theme="AppleMusic"] .orbit-node.selected .orbit-node-dot {
   stroke: #0f172a;
 }
+body[data-theme="Sakura"] .orbit-corner-circle,
 body[data-theme="Light"] .orbit-corner-circle,
 body[data-theme="AppleMusic"] .orbit-corner-circle {
   fill: rgba(15, 23, 42, 0.055);
   stroke: rgba(15, 23, 42, 0.22);
 }
+body[data-theme="Sakura"] .orbit-corner:hover .orbit-corner-circle,
 body[data-theme="Light"] .orbit-corner:hover .orbit-corner-circle,
 body[data-theme="AppleMusic"] .orbit-corner:hover .orbit-corner-circle {
   fill: rgba(15, 23, 42, 0.09);
   stroke: rgba(15, 23, 42, 0.45);
 }
+body[data-theme="Sakura"] .orbit-corner.active-target .orbit-corner-circle,
 body[data-theme="Light"] .orbit-corner.active-target .orbit-corner-circle,
 body[data-theme="AppleMusic"] .orbit-corner.active-target .orbit-corner-circle {
   fill: rgba(147, 51, 234, 0.11);
   stroke: rgba(126, 34, 206, 0.65);
 }
+body[data-theme="Sakura"] .orbit-corner.selected .orbit-corner-circle,
 body[data-theme="Light"] .orbit-corner.selected .orbit-corner-circle,
 body[data-theme="AppleMusic"] .orbit-corner.selected .orbit-corner-circle {
   fill: rgba(219, 39, 119, 0.12);
   stroke: #db2777;
 }
+body[data-theme="Sakura"] .orbit-corner-arrow-glyph,
 body[data-theme="Light"] .orbit-corner-arrow-glyph,
 body[data-theme="AppleMusic"] .orbit-corner-arrow-glyph {
   stroke: #0284c7;
 }
+body[data-theme="Sakura"] .orbit-corner.diverging .orbit-corner-arrow-glyph,
 body[data-theme="Light"] .orbit-corner.diverging .orbit-corner-arrow-glyph,
+body[data-theme="Sakura"] .orbit-corner.active-target .orbit-corner-arrow-glyph,
 body[data-theme="Light"] .orbit-corner.active-target .orbit-corner-arrow-glyph,
 body[data-theme="AppleMusic"] .orbit-corner.diverging .orbit-corner-arrow-glyph,
 body[data-theme="AppleMusic"] .orbit-corner.active-target .orbit-corner-arrow-glyph {
   stroke: #7e22ce;
 }
+body[data-theme="Sakura"] .orbit-corner.selected .orbit-corner-arrow-glyph,
 body[data-theme="Light"] .orbit-corner.selected .orbit-corner-arrow-glyph,
 body[data-theme="AppleMusic"] .orbit-corner.selected .orbit-corner-arrow-glyph {
   stroke: #db2777;
 }
+body[data-theme="Sakura"] .orbit-origin-hops,
 body[data-theme="Light"] .orbit-origin-hops,
 body[data-theme="AppleMusic"] .orbit-origin-hops {
   color: #15803d;
 }
+body[data-theme="Sakura"] .orbit-sel-direction,
 body[data-theme="Light"] .orbit-sel-direction,
 body[data-theme="AppleMusic"] .orbit-sel-direction {
   background: rgba(147, 51, 234, 0.08);
   border-color: rgba(147, 51, 234, 0.24);
   color: #475569;
 }
+body[data-theme="Sakura"] .orbit-sel-dir-arrow,
 body[data-theme="Light"] .orbit-sel-dir-arrow,
 body[data-theme="AppleMusic"] .orbit-sel-dir-arrow {
   color: #7e22ce;
 }
+body[data-theme="Sakura"] .orbit-recenter-btn:hover,
 body[data-theme="Light"] .orbit-recenter-btn:hover,
 body[data-theme="AppleMusic"] .orbit-recenter-btn:hover {
   color: #ffffff;
 }
+body[data-theme="Sakura"] .orbit-match-track,
 body[data-theme="Light"] .orbit-match-track,
 body[data-theme="AppleMusic"] .orbit-match-track {
   background: rgba(15, 23, 42, 0.12);
@@ -12022,10 +12200,12 @@ body[data-theme="WinterSnow"] .orbit-corner-circle {
   }
 }
 
+body[data-theme="Sakura"] .orbit-tier-btn,
 body[data-theme="Light"] .orbit-tier-btn,
 body[data-theme="AppleMusic"] .orbit-tier-btn {
   background: rgba(15, 23, 42, 0.04);
 }
+body[data-theme="Sakura"] .orbit-tier-btn:hover,
 body[data-theme="Light"] .orbit-tier-btn:hover,
 body[data-theme="AppleMusic"] .orbit-tier-btn:hover {
   background: rgba(15, 23, 42, 0.08);
@@ -12401,4 +12581,888 @@ body.app-fullscreen .app-menubar {
 }
 #nav-library-group.is-open #btn-library-dropdown-toggle svg {
   transform: rotate(180deg);
+}
+/* freq-friends-styles */
+.freq-friends-card {
+  margin-top: 22px; padding: 18px 20px; border-radius: 16px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+}
+.fr-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.fr-header h3 { margin: 0; font-size: 1.08rem; font-weight: 700; }
+.fr-sub { margin: 4px 0 0; font-size: 0.82rem; opacity: 0.72; }
+.fr-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.fr-btn {
+  background: rgba(255, 255, 255, 0.08); color: inherit;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14)); border-radius: 999px;
+  padding: 6px 13px; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+}
+.fr-btn:hover { background: rgba(255, 255, 255, 0.15); }
+.fr-btn.primary { background: var(--accent, #22c55e); color: #05080c; border-color: transparent; }
+.fr-setup-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.fr-input {
+  flex: 1 1 180px; min-width: 150px; padding: 7px 12px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05); color: inherit;
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12)); font-size: 0.82rem;
+}
+.fr-lobby-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  margin-top: 12px; padding: 9px 12px; border-radius: 10px;
+  background: rgba(34, 197, 94, 0.08); border: 1px solid rgba(34, 197, 94, 0.25); font-size: 0.82rem;
+}
+.fr-grid { display: grid; grid-template-columns: 240px 1fr; gap: 14px; margin-top: 14px; }
+@media (max-width: 780px) { .fr-grid { grid-template-columns: 1fr; } }
+.fr-list { display: flex; flex-direction: column; gap: 6px; }
+.fr-friend-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 9px 11px; border-radius: 10px; cursor: pointer;
+  background: rgba(255, 255, 255, 0.03); border: 1px solid transparent; color: inherit;
+}
+.fr-friend-row:hover { background: rgba(255, 255, 255, 0.07); }
+.fr-friend-row.active { background: rgba(34, 197, 94, 0.12); border-color: rgba(34, 197, 94, 0.35); }
+.fr-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, 0.28); flex-shrink: 0; }
+.fr-dot.online { background: #22c55e; }
+.fr-f-name { font-size: 0.84rem; font-weight: 600; }
+.fr-f-status { font-size: 0.74rem; opacity: 0.68; }
+.fr-chat {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px;
+  background: rgba(0, 0, 0, 0.22); border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+}
+.fr-chat-head { font-size: 0.84rem; opacity: 0.85; }
+.fr-messages { min-height: 110px; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.fr-msg { padding: 7px 10px; border-radius: 10px; font-size: 0.82rem; max-width: 85%; background: rgba(255, 255, 255, 0.08); }
+.fr-msg.me { align-self: flex-end; background: rgba(34, 197, 94, 0.18); }
+.fr-msg-kind { font-size: 0.7rem; font-weight: 700; opacity: 0.8; display: block; }
+.fr-chat-actions, .fr-chat-input-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.fr-empty { font-size: 0.8rem; opacity: 0.6; padding: 10px 4px; }
+/* freq-friends-hero-styles */
+.socials-grid { align-items: start; }
+.fr-invite-hero {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 18px;
+}
+.fr-hero-badge {
+  width: 68px; height: 68px; border-radius: 18px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--accent, #22c55e);
+  background: radial-gradient(circle at 30% 25%, rgba(34, 197, 94, 0.24), rgba(34, 197, 94, 0.06));
+  border: 1px solid rgba(34, 197, 94, 0.32);
+}
+.fr-hero-copy { flex: 1 1 280px; min-width: 220px; }
+.fr-hero-copy h3 { margin: 0; font-size: 1.12rem; font-weight: 700; }
+.fr-hero-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.fr-hero-pills span {
+  font-size: 0.72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1);
+  opacity: 0.85;
+}
+.fr-hero-cta { padding: 10px 18px; font-size: 0.86rem; flex-shrink: 0; }
+/* freq-socials-uniform-layout */
+.socials-grid {
+  align-items: stretch !important;
+  gap: 16px !important;
+}
+.socials-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.ig-compact-note {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+.ig-compact-note h4 {
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+.ig-compact-note p {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.68;
+  line-height: 1.4;
+}
+.freq-friends-card {
+  margin-top: 16px !important;
+  padding: 20px 22px !important;
+}
+/* freq-lobby-dock-styles */
+.fr-join-input { max-width: 130px; min-width: 105px; padding: 5px 10px; font-size: 0.78rem; }
+.freq-lobby-dock {
+  position: fixed;
+  right: 20px;
+  bottom: 96px;
+  width: 360px;
+  max-width: calc(100vw - 32px);
+  z-index: 950;
+  border-radius: 16px;
+  background: rgba(16, 19, 24, 0.96);
+  backdrop-filter: blur(18px);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.freq-lobby-dock.is-collapsed {
+  width: auto;
+  border-radius: 999px;
+}
+.fr-dock-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 15px; border: none; background: transparent;
+  color: inherit; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+}
+.fr-dock-pill:hover { background: rgba(255, 255, 255, 0.06); }
+.fr-pill-meta { opacity: 0.68; font-weight: 500; }
+.fr-pill-chev { font-size: 0.68rem; opacity: 0.7; margin-left: 2px; }
+.fr-live-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #22c55e; flex-shrink: 0;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.8);
+}
+.fr-dock-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 12px 14px;
+  background: rgba(34, 197, 94, 0.1);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.fr-dock-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.fr-dock-name { font-size: 0.86rem; font-weight: 700; }
+.fr-dock-sub { font-size: 0.7rem; opacity: 0.68; }
+.fr-dock-controls { display: flex; align-items: center; gap: 5px; }
+.fr-icon-btn {
+  background: rgba(255, 255, 255, 0.08); color: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 8px;
+  padding: 4px 8px; font-size: 0.74rem; font-weight: 600; cursor: pointer;
+}
+.fr-icon-btn:hover { background: rgba(255, 255, 255, 0.16); }
+.fr-icon-btn.danger:hover { background: rgba(239, 68, 68, 0.35); border-color: rgba(239, 68, 68, 0.5); }
+.fr-dock-np {
+  padding: 9px 14px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.fr-dock-np-label { font-size: 0.64rem; letter-spacing: 0.08em; font-weight: 700; opacity: 0.55; display: block; }
+.fr-dock-np-text { font-size: 0.8rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.fr-dock-members {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.fr-member-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 0.72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.fr-dock-messages {
+  height: 190px; overflow-y: auto; padding: 10px 14px;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.fr-dock-msg {
+  padding: 7px 10px; border-radius: 10px; font-size: 0.8rem;
+  background: rgba(255, 255, 255, 0.07); max-width: 90%;
+}
+.fr-dock-msg.me { align-self: flex-end; background: rgba(34, 197, 94, 0.18); }
+.fr-dock-msg-meta { display: flex; align-items: center; gap: 6px; font-size: 0.7rem; opacity: 0.75; margin-bottom: 2px; }
+.fr-tag {
+  font-size: 0.64rem; padding: 1px 6px; border-radius: 999px;
+  background: rgba(34, 197, 94, 0.25); color: #86efac;
+}
+.fr-dock-footer {
+  display: flex; align-items: center; gap: 6px; padding: 10px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.25);
+}
+.fr-dock-footer .fr-input { min-width: 0; flex: 1; padding: 6px 10px; font-size: 0.78rem; }
+.fr-dock-footer .fr-btn { padding: 6px 10px; font-size: 0.74rem; white-space: nowrap; }
+/* freq-lobby-ctx-styles */
+.fr-handle-target { cursor: context-menu; }
+.fr-add-mini {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 999px; border: none;
+  background: rgba(34, 197, 94, 0.2); color: #86efac; cursor: pointer; padding: 0; margin-left: 2px;
+}
+.fr-add-mini:hover { background: rgba(34, 197, 94, 0.38); }
+.fr-context-menu {
+  position: fixed; z-index: 2000; min-width: 170px; padding: 6px;
+  border-radius: 12px; background: rgba(20, 24, 31, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+  display: flex; flex-direction: column; gap: 3px;
+}
+.fr-ctx-head {
+  font-size: 0.72rem; font-weight: 700; opacity: 0.65; padding: 4px 8px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08); margin-bottom: 2px;
+}
+.fr-ctx-item {
+  text-align: left; background: transparent; color: inherit; border: none;
+  border-radius: 8px; padding: 7px 9px; font-size: 0.8rem; font-weight: 600; cursor: pointer;
+}
+.fr-ctx-item:hover { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+.fr-ctx-muted { font-size: 0.74rem; opacity: 0.5; padding: 5px 9px; }
+/* freq-theme-contrast-system */
+/* 1. Fix global light/dark button contrast (Reset to Theme Default, Enter Fullscreen, pill buttons) */
+.btn-secondary {
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+}
+.btn-secondary:hover {
+  background: var(--surface-hover) !important;
+}
+.pill-btn {
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+.pill-btn:hover {
+  background: var(--surface-hover) !important;
+}
+.pill-btn.active {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+}
+
+/* 2. Dynamic theme inheritance for Lobby Dock, Context Menu, Launcher Pill & Friends Chat */
+.freq-lobby-dock {
+  background: var(--bg-card) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.28) !important;
+}
+.fr-dock-head {
+  background: var(--accent-soft) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text) !important;
+}
+.fr-dock-sub,
+.fr-pill-meta,
+.fr-dock-np-label,
+.fr-dock-msg-meta,
+.fr-sub,
+.fr-f-status,
+.fr-empty,
+.fr-ctx-head,
+.fr-ctx-muted {
+  color: var(--text-muted) !important;
+  opacity: 1 !important;
+}
+.fr-dock-np,
+.fr-dock-members {
+  background: var(--bg-elevated) !important;
+  border-bottom: 1px solid var(--border-subtle) !important;
+  color: var(--text) !important;
+}
+.fr-dock-messages {
+  background: var(--bg-card) !important;
+  color: var(--text) !important;
+}
+.fr-dock-footer {
+  background: var(--bg-elevated) !important;
+  border-top: 1px solid var(--border-subtle) !important;
+}
+.fr-dock-msg,
+.fr-msg {
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border-subtle) !important;
+}
+.fr-dock-msg.me,
+.fr-msg.me {
+  background: var(--accent-soft) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+}
+.fr-tag {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+}
+.fr-member-chip,
+.fr-icon-btn,
+.fr-btn,
+.fr-hero-pills span {
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+}
+.fr-icon-btn:hover,
+.fr-btn:hover,
+.fr-dock-pill:hover {
+  background: var(--surface-hover) !important;
+}
+.fr-btn.primary {
+  background: var(--accent) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+}
+.fr-input {
+  background: var(--bg-card) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+}
+.fr-input::placeholder {
+  color: var(--text-muted) !important;
+  opacity: 0.85 !important;
+}
+.fr-chat {
+  background: var(--bg-elevated) !important;
+  border: 1px solid var(--border-subtle) !important;
+  color: var(--text) !important;
+}
+.fr-context-menu {
+  background: var(--bg-card) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28) !important;
+}
+.fr-ctx-item {
+  color: var(--text) !important;
+}
+.fr-ctx-item:hover {
+  background: var(--accent-soft) !important;
+  color: var(--text) !important;
+}
+.freq-launcher-friends-pill {
+  background: var(--bg-card) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+}
+.fr-launcher-dot {
+  background: var(--text-muted) !important;
+  opacity: 0.45;
+}
+.fr-launcher-dot.is-online {
+  background: var(--green, #22c55e) !important;
+  opacity: 1;
+}
+/* freq-launcher-friends-pill-styles */
+.freq-launcher-friends-pill {
+  position: fixed;
+  top: 48px;
+  right: 20px;
+  z-index: 1400;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+  user-select: none;
+}
+.fr-launcher-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+.fr-launcher-dot.is-online {
+  background: var(--green, #22c55e);
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
+}
+/* freq-launcher-theme-contrast */
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner {
+  color: var(--text) !important;
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner button {
+  color: var(--text);
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="update"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="remember"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner label {
+  color: var(--text) !important;
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="update"] button,
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner .launcher-update-btn {
+  background: var(--surface) !important;
+  color: var(--text) !important;
+  border: 1px solid var(--border) !important;
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="update"] button:hover,
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner .launcher-update-btn:hover {
+  background: var(--surface-hover) !important;
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="card-title"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="card-name"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="provider-name"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="platform-name"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="service-name"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="card"] strong,
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="card"] h3,
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="card"] h4 {
+  color: var(--text) !important;
+}
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="arrow"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="chev"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="sub"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="note"],
+body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not([data-theme="IslandLife"]) .launcher-inner [class*="hint"] {
+  color: var(--text-muted) !important;
+}
+/* freq-launcher-wave-styles */
+.launcher-wave-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  display: block;
+  transition: opacity 0.85s ease;
+}
+.launcher-screen.launcher-staging .launcher-wave-canvas {
+  opacity: 0.25;
+}
+.launcher-screen.launcher-revealed .launcher-wave-canvas {
+  opacity: 1;
+}
+/* freq-scrub-thumb-and-themes */
+.scrub-wrap,
+.scrub-track {
+  overflow: visible !important;
+}
+.scrub-fill {
+  position: relative;
+}
+.transport-bar:not(.is-empty) .scrub-fill::after {
+  content: "";
+  position: absolute;
+  right: -6px;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: inherit;
+  transform: translateY(-50%) scale(1);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.45);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  pointer-events: none;
+}
+.transport-bar:not(.is-empty) .scrub-wrap:hover .scrub-fill::after {
+  transform: translateY(-50%) scale(1.25);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.22), 0 3px 10px rgba(0, 0, 0, 0.55);
+}
+
+.launcher-theme-picker {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.launcher-theme-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+.launcher-theme-label {
+  color: var(--text-muted);
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.launcher-theme-current {
+  color: var(--text);
+  font-weight: 600;
+}
+.launcher-theme-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 9px;
+  max-width: 440px;
+}
+.launcher-theme-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border, rgba(255, 255, 255, 0.22));
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+.launcher-theme-dot:hover {
+  transform: scale(1.18);
+  border-color: var(--text);
+}
+.launcher-theme-dot.active {
+  transform: scale(1.16);
+  border-color: var(--bg-card, #111);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* CRIMSON — Obsidian & Ruby */
+body[data-theme="Crimson"] {
+  --bg: #10080b;
+  --bg-ambient: radial-gradient(ellipse 85% 48% at 24% -8%, rgba(225, 29, 72, 0.22), rgba(159, 18, 57, 0.09) 46%, rgba(16, 8, 11, 0) 76%);
+  --sidebar-bg: #0c0608;
+  --surface: rgba(255, 180, 195, 0.07);
+  --surface-hover: rgba(225, 29, 72, 0.16);
+  --surface-active: rgba(225, 29, 72, 0.22);
+  --card-bg: #1a0e13;
+  --bg-card: #1a0e13;
+  --bg-elevated: #150b0f;
+  --bg-hover: rgba(225, 29, 72, 0.14);
+  --border: rgba(244, 63, 94, 0.18);
+  --border-subtle: rgba(244, 63, 94, 0.11);
+  --text: #fff1f2;
+  --text-muted: #c29aa3;
+  --accent: #e11d48;
+  --accent-hover: #f43f5e;
+  --accent-soft: rgba(225, 29, 72, 0.28);
+  --np-glow-bg: rgba(225, 29, 72, 0.16);
+  --np-glow-shadow: rgba(225, 29, 72, 0.45);
+  --np-glow-line: linear-gradient(90deg, transparent, #e11d48, #fb7185, #e11d48, transparent);
+  --np-glow-text: #fff1f2;
+}
+body[data-theme="Crimson"] .top-bar { background: rgba(16, 8, 11, 0.92); border-bottom-color: rgba(244, 63, 94, 0.14); }
+body[data-theme="Crimson"] .sidebar { background: #0c0608; border-right-color: rgba(244, 63, 94, 0.12); }
+body[data-theme="Crimson"] .transport-bar { background: rgba(14, 7, 10, 0.95); border-top-color: rgba(244, 63, 94, 0.14); }
+
+/* FOREST — Deep Pine & Sage */
+body[data-theme="Forest"] {
+  --bg: #07110d;
+  --bg-ambient: radial-gradient(ellipse 85% 48% at 24% -8%, rgba(52, 211, 153, 0.18), rgba(16, 185, 129, 0.08) 46%, rgba(7, 17, 13, 0) 76%);
+  --sidebar-bg: #050d0a;
+  --surface: rgba(167, 243, 208, 0.07);
+  --surface-hover: rgba(52, 211, 153, 0.15);
+  --surface-active: rgba(52, 211, 153, 0.20);
+  --card-bg: #0e1e17;
+  --bg-card: #0e1e17;
+  --bg-elevated: #0b1812;
+  --bg-hover: rgba(52, 211, 153, 0.13);
+  --border: rgba(110, 231, 183, 0.16);
+  --border-subtle: rgba(110, 231, 183, 0.10);
+  --text: #ecfdf5;
+  --text-muted: #8fb8a6;
+  --accent: #34d399;
+  --accent-hover: #6ee7b7;
+  --accent-soft: rgba(52, 211, 153, 0.25);
+  --np-glow-bg: rgba(52, 211, 153, 0.14);
+  --np-glow-shadow: rgba(52, 211, 153, 0.40);
+  --np-glow-line: linear-gradient(90deg, transparent, #34d399, #a7f3d0, #34d399, transparent);
+  --np-glow-text: #ecfdf5;
+}
+body[data-theme="Forest"] .top-bar { background: rgba(7, 17, 13, 0.92); border-bottom-color: rgba(110, 231, 183, 0.12); }
+body[data-theme="Forest"] .sidebar { background: #050d0a; border-right-color: rgba(110, 231, 183, 0.10); }
+body[data-theme="Forest"] .transport-bar { background: rgba(6, 15, 11, 0.95); border-top-color: rgba(110, 231, 183, 0.12); }
+
+/* NORDIC — Slate & Glacier Teal */
+body[data-theme="Nordic"] {
+  --bg: #0f172a;
+  --bg-ambient: radial-gradient(ellipse 85% 48% at 24% -8%, rgba(45, 212, 191, 0.18), rgba(56, 189, 248, 0.08) 46%, rgba(15, 23, 42, 0) 76%);
+  --sidebar-bg: #0c1322;
+  --surface: rgba(203, 213, 225, 0.075);
+  --surface-hover: rgba(45, 212, 191, 0.14);
+  --surface-active: rgba(45, 212, 191, 0.20);
+  --card-bg: #182338;
+  --bg-card: #182338;
+  --bg-elevated: #141e30;
+  --bg-hover: rgba(45, 212, 191, 0.12);
+  --border: rgba(148, 163, 184, 0.18);
+  --border-subtle: rgba(148, 163, 184, 0.11);
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent: #2dd4bf;
+  --accent-hover: #5eead4;
+  --accent-soft: rgba(45, 212, 191, 0.24);
+  --np-glow-bg: rgba(45, 212, 191, 0.15);
+  --np-glow-shadow: rgba(45, 212, 191, 0.42);
+  --np-glow-line: linear-gradient(90deg, transparent, #2dd4bf, #99f6e4, #2dd4bf, transparent);
+  --np-glow-text: #f0fdfa;
+}
+body[data-theme="Nordic"] .top-bar { background: rgba(15, 23, 42, 0.92); border-bottom-color: rgba(148, 163, 184, 0.14); }
+body[data-theme="Nordic"] .sidebar { background: #0c1322; border-right-color: rgba(148, 163, 184, 0.12); }
+body[data-theme="Nordic"] .transport-bar { background: rgba(13, 20, 36, 0.95); border-top-color: rgba(148, 163, 184, 0.14); }
+
+/* SAKURA — Soft Blush Light */
+body[data-theme="Sakura"] {
+  --bg: #fdf2f8;
+  --bg-ambient: radial-gradient(ellipse 85% 48% at 24% -8%, rgba(219, 39, 119, 0.11), rgba(244, 114, 182, 0.08) 46%, rgba(253, 242, 248, 0) 76%);
+  --sidebar-bg: #fce7f3;
+  --surface: rgba(131, 24, 67, 0.055);
+  --surface-hover: rgba(219, 39, 119, 0.11);
+  --surface-active: rgba(219, 39, 119, 0.16);
+  --card-bg: #ffffff;
+  --bg-card: #ffffff;
+  --bg-elevated: #fff7fb;
+  --bg-hover: rgba(219, 39, 119, 0.09);
+  --border: rgba(157, 23, 77, 0.15);
+  --border-subtle: rgba(157, 23, 77, 0.09);
+  --text: #27121c;
+  --text-muted: #7a4b61;
+  --accent: #db2777;
+  --accent-hover: #be185d;
+  --accent-soft: rgba(219, 39, 119, 0.15);
+  --np-glow-bg: rgba(219, 39, 119, 0.10);
+  --np-glow-shadow: rgba(219, 39, 119, 0.25);
+  --np-glow-line: linear-gradient(90deg, transparent, #db2777, #f472b6, #db2777, transparent);
+  --np-glow-text: #27121c;
+}
+body[data-theme="Sakura"] .top-bar { background: rgba(255, 247, 251, 0.90); border-bottom-color: rgba(157, 23, 77, 0.12); }
+body[data-theme="Sakura"] .sidebar { background: #fce7f3; border-right-color: rgba(157, 23, 77, 0.11); }
+body[data-theme="Sakura"] .transport-bar { background: rgba(255, 255, 255, 0.95); border-top-color: rgba(157, 23, 77, 0.13); }
+body[data-theme="Sakura"] .scrub-track { background: rgba(131, 24, 67, 0.16); }
+
+/* SUNSET — Espresso & Coral */
+body[data-theme="Sunset"] {
+  --bg: #160d0b;
+  --bg-ambient: radial-gradient(ellipse 85% 48% at 24% -8%, rgba(251, 113, 133, 0.20), rgba(249, 115, 22, 0.11) 46%, rgba(22, 13, 11, 0) 76%);
+  --sidebar-bg: #110a08;
+  --surface: rgba(254, 215, 170, 0.07);
+  --surface-hover: rgba(251, 113, 133, 0.15);
+  --surface-active: rgba(251, 113, 133, 0.22);
+  --card-bg: #231512;
+  --bg-card: #231512;
+  --bg-elevated: #1c100e;
+  --bg-hover: rgba(251, 113, 133, 0.13);
+  --border: rgba(251, 146, 60, 0.18);
+  --border-subtle: rgba(251, 146, 60, 0.11);
+  --text: #fff7ed;
+  --text-muted: #c9a699;
+  --accent: #fb7185;
+  --accent-hover: #fda4af;
+  --accent-soft: rgba(251, 113, 133, 0.26);
+  --np-glow-bg: rgba(251, 113, 133, 0.16);
+  --np-glow-shadow: rgba(251, 113, 133, 0.44);
+  --np-glow-line: linear-gradient(90deg, transparent, #f97316, #fb7185, #fbbf24, transparent);
+  --np-glow-text: #fff7ed;
+}
+body[data-theme="Sunset"] .top-bar { background: rgba(22, 13, 11, 0.92); border-bottom-color: rgba(251, 146, 60, 0.14); }
+body[data-theme="Sunset"] .sidebar { background: #110a08; border-right-color: rgba(251, 146, 60, 0.12); }
+body[data-theme="Sunset"] .transport-bar { background: rgba(19, 11, 9, 0.95); border-top-color: rgba(251, 146, 60, 0.14); }
+
+/* SYNTHWAVE — Midnight Violet & Neon */
+body[data-theme="Synthwave"] {
+  --bg: #11071e;
+  --bg-ambient: radial-gradient(ellipse 85% 48% at 24% -8%, rgba(217, 70, 239, 0.22), rgba(56, 189, 248, 0.10) 46%, rgba(17, 7, 30, 0) 76%);
+  --sidebar-bg: #0c0516;
+  --surface: rgba(232, 121, 249, 0.08);
+  --surface-hover: rgba(217, 70, 239, 0.16);
+  --surface-active: rgba(217, 70, 239, 0.24);
+  --card-bg: #1c0f30;
+  --bg-card: #1c0f30;
+  --bg-elevated: #160b26;
+  --bg-hover: rgba(217, 70, 239, 0.14);
+  --border: rgba(217, 70, 239, 0.22);
+  --border-subtle: rgba(217, 70, 239, 0.12);
+  --text: #fdf4ff;
+  --text-muted: #c09fd1;
+  --accent: #d946ef;
+  --accent-hover: #e879f9;
+  --accent-soft: rgba(217, 70, 239, 0.28);
+  --np-glow-bg: rgba(217, 70, 239, 0.17);
+  --np-glow-shadow: rgba(217, 70, 239, 0.48);
+  --np-glow-line: linear-gradient(90deg, transparent, #38bdf8, #d946ef, #f472b6, transparent);
+  --np-glow-text: #fdf4ff;
+}
+body[data-theme="Synthwave"] .top-bar { background: rgba(17, 7, 30, 0.92); border-bottom-color: rgba(217, 70, 239, 0.16); }
+body[data-theme="Synthwave"] .sidebar { background: #0c0516; border-right-color: rgba(217, 70, 239, 0.13); }
+body[data-theme="Synthwave"] .transport-bar { background: rgba(15, 6, 26, 0.95); border-top-color: rgba(217, 70, 239, 0.16); }
+/* freq-launcher-dots-clean */
+.launcher-theme-row {
+  gap: 10px !important;
+  max-width: 420px !important;
+}
+.launcher-theme-dot {
+  width: 16px !important;
+  height: 16px !important;
+  border-radius: 50% !important;
+  border: 1px solid rgba(128, 128, 128, 0.38) !important;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.22);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease !important;
+}
+.launcher-theme-dot:hover {
+  transform: scale(1.22) !important;
+  border-color: var(--text) !important;
+}
+.launcher-theme-dot.active {
+  transform: scale(1.18) !important;
+  border-color: transparent !important;
+  box-shadow: 0 0 0 2px var(--bg-card, #111), 0 0 0 4px var(--accent) !important;
+}
+/* freq-sakura-contrast-fixes */
+/* 1. Library artist names */
+body[data-theme="Sakura"] .artist-name,
+body[data-theme="Sakura"] .artist-card-name,
+body[data-theme="Sakura"] .artist-card-title,
+body[data-theme="Sakura"] .card-title,
+body[data-theme="Sakura"] .grid-card-title,
+body[data-theme="Sakura"] [class*="artist"] h3,
+body[data-theme="Sakura"] [class*="artist"] h4,
+body[data-theme="Sakura"] [class*="artist"] .name,
+body[data-theme="Sakura"] [class*="artist"] .title {
+  color: #27121c !important;
+}
+
+/* 2. Transport toolbar controls & Play/Pause button */
+body[data-theme="Sakura"] .transport-bar .ctl-btn,
+body[data-theme="Sakura"] .transport-bar .icon-btn,
+body[data-theme="Sakura"] .transport-bar button:not(.play-btn) {
+  color: #4a1d32 !important;
+}
+body[data-theme="Sakura"] .transport-bar .ctl-btn:hover,
+body[data-theme="Sakura"] .transport-bar .icon-btn:hover {
+  color: #27121c !important;
+  background: rgba(219, 39, 119, 0.10) !important;
+}
+body[data-theme="Sakura"] .transport-bar .play-btn,
+body[data-theme="Sakura"] .transport-bar #btn-play {
+  background: #db2777 !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 14px rgba(219, 39, 119, 0.32) !important;
+}
+body[data-theme="Sakura"] .transport-bar .play-btn svg,
+body[data-theme="Sakura"] .transport-bar #btn-play svg {
+  fill: #ffffff !important;
+  stroke: #ffffff !important;
+  color: #ffffff !important;
+}
+
+/* 3. File / Top menu bar & dropdown menu items */
+body[data-theme="Sakura"] .menubar,
+body[data-theme="Sakura"] .menu-bar,
+body[data-theme="Sakura"] .titlebar-menu {
+  color: #27121c !important;
+}
+body[data-theme="Sakura"] .menu-dropdown,
+body[data-theme="Sakura"] .dropdown-menu,
+body[data-theme="Sakura"] .menubar-dropdown,
+body[data-theme="Sakura"] [class*="menu-dropdown"],
+body[data-theme="Sakura"] [class*="context-menu"] {
+  background: #ffffff !important;
+  border: 1px solid rgba(157, 23, 77, 0.18) !important;
+  box-shadow: 0 12px 32px rgba(39, 18, 28, 0.16) !important;
+  color: #27121c !important;
+}
+body[data-theme="Sakura"] .menu-dropdown button,
+body[data-theme="Sakura"] .dropdown-menu button,
+body[data-theme="Sakura"] .menubar-dropdown button,
+body[data-theme="Sakura"] [class*="menu-dropdown"] button,
+body[data-theme="Sakura"] [class*="menu-item"] {
+  color: #27121c !important;
+}
+body[data-theme="Sakura"] .menu-dropdown button:hover,
+body[data-theme="Sakura"] .dropdown-menu button:hover,
+body[data-theme="Sakura"] [class*="menu-item"]:hover {
+  background: rgba(219, 39, 119, 0.10) !important;
+}
+
+/* freq-cloud-profile-styles */
+.freq-cloud-card {
+  margin-bottom: 16px;
+  padding: 16px 18px;
+  border-radius: 14px;
+}
+.freq-cloud-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.freq-cloud-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.freq-cloud-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  color: var(--text);
+}
+.freq-cloud-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  max-width: 520px;
+  line-height: 1.45;
+}
+.freq-cloud-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.freq-cloud-status {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+  font-size: 12px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.freq-cloud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  display: inline-block;
+}
+.freq-cloud-dot.is-online {
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.65);
+}
+.freq-handoff-pill {
+  position: fixed;
+  right: 20px;
+  bottom: 96px;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--bg-card, #141926);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  max-width: 420px;
+}
+.freq-handoff-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.freq-handoff-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+.freq-handoff-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.freq-handoff-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.freq-handoff-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
 }

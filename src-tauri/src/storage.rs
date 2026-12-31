@@ -22,6 +22,12 @@ pub enum ThemeMode {
     Kazaa,
     LimeWire,
     Napster,
+    Crimson,
+    Forest,
+    Nordic,
+    Sakura,
+    Sunset,
+    Synthwave,
 }
 
 

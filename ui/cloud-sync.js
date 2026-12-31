@@ -1,0 +1,183 @@
+(() => {
+  if (!window.firebase || !window.FREQ_FIREBASE_CONFIG) return;
+
+  const app = window.firebase.apps.length
+    ? window.firebase.app()
+    : window.firebase.initializeApp(window.FREQ_FIREBASE_CONFIG);
+
+  const auth = window.firebase.auth(app);
+  const db = window.firebase.firestore(app);
+  const rtdb = window.firebase.database(app);
+
+  const DEVICE_ID_KEY = "freq_device_id_v1";
+  let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+  if (!deviceId) {
+    deviceId = "dev_" + Math.random().toString(36).slice(2, 10) + "_" + Date.now().toString(36);
+    localStorage.setItem(DEVICE_ID_KEY, deviceId);
+  }
+
+  let currentUser = null;
+  let debounceTimers = {};
+  let presenceRef = null;
+
+  function userDoc(slice) {
+    if (!currentUser) return null;
+    return db.collection("users").doc(currentUser.uid).collection("profile").doc(slice);
+  }
+
+  function debounceWrite(key, fn, ms = 1200) {
+    clearTimeout(debounceTimers[key]);
+    debounceTimers[key] = setTimeout(fn, ms);
+  }
+
+  // Monotonic merge for stats & achievements so offline devices never clobber progress
+  function mergeStatsAndAchievements(localData = {}, cloudData = {}) {
+    const mergedAchievements = { ...(cloudData.achievements || {}) };
+    for (const [id, ts] of Object.entries(localData.achievements || {})) {
+      if (!mergedAchievements[id] || ts < mergedAchievements[id]) {
+        mergedAchievements[id] = ts;
+      }
+    }
+    const mergedRetro = Array.from(new Set([
+      ...(cloudData.retroThemesVisited || []),
+      ...(localData.retroThemesVisited || [])
+    ]));
+    const devices = { ...(cloudData.devices || {}), ...(localData.devices || {}) };
+    return {
+      achievements: mergedAchievements,
+      retroThemesVisited: mergedRetro,
+      devices,
+      updated_at: Date.now()
+    };
+  }
+
+  async function pullAllSlices() {
+    if (!currentUser) return null;
+    const slices = ["settings", "stats_and_achievements", "library", "playback_handoff"];
+    const snaps = await Promise.all(slices.map((s) => userDoc(s).get()));
+    const result = {};
+    slices.forEach((s, idx) => {
+      result[s] = snaps[idx].exists ? snaps[idx].data() : null;
+    });
+    window.dispatchEvent(new CustomEvent("freq:cloud-profile-loaded", { detail: { uid: currentUser.uid, deviceId, slices: result } }));
+    return result;
+  }
+
+  function syncSettings(patch) {
+    if (!currentUser) return;
+    debounceWrite("settings", () => {
+      userDoc("settings")?.set({ ...patch, updated_at: Date.now(), deviceId }, { merge: true }).catch(() => {});
+    }, 1000);
+  }
+
+  async function syncStats(localStats) {
+    if (!currentUser) return;
+    const ref = userDoc("stats_and_achievements");
+    if (!ref) return;
+    try {
+      const snap = await ref.get();
+      const merged = mergeStatsAndAchievements(localStats, snap.exists ? snap.data() : {});
+      await ref.set(merged, { merge: true });
+      return merged;
+    } catch {
+      return localStats;
+    }
+  }
+
+  function syncLibrary(libraryPayload) {
+    if (!currentUser) return;
+    debounceWrite("library", () => {
+      userDoc("library")?.set({ ...libraryPayload, updated_at: Date.now(), deviceId }, { merge: true }).catch(() => {});
+    }, 1500);
+  }
+
+  function syncHandoff(handoff, immediate = false) {
+    if (!currentUser) return;
+    const write = () => {
+      userDoc("playback_handoff")?.set({
+        ...handoff,
+        deviceId,
+        updated_at: Date.now()
+      }, { merge: true }).catch(() => {});
+    };
+    if (immediate) write();
+    else debounceWrite("handoff", write, 2000);
+  }
+
+  function startPresence(profileMeta = {}) {
+    if (!currentUser) return;
+    presenceRef = rtdb.ref(`presence/${currentUser.uid}`);
+    const connectedRef = rtdb.ref(".info/connected");
+    connectedRef.on("value", (snap) => {
+      if (snap.val() !== true) return;
+      presenceRef.onDisconnect().set({
+        online: false,
+        lastSeen: window.firebase.database.ServerValue.TIMESTAMP,
+        displayName: profileMeta.displayName || currentUser.displayName || "FREQ Listener"
+      });
+      presenceRef.set({
+        online: true,
+        deviceId,
+        displayName: profileMeta.displayName || currentUser.displayName || "FREQ Listener",
+        nowPlaying: profileMeta.nowPlaying || null,
+        updatedAt: window.firebase.database.ServerValue.TIMESTAMP
+      });
+    });
+  }
+
+  function updateNowPlayingPresence(trackMeta) {
+    if (!presenceRef) return;
+    presenceRef.update({
+      online: true,
+      nowPlaying: trackMeta || null,
+      updatedAt: window.firebase.database.ServerValue.TIMESTAMP
+    }).catch(() => {});
+  }
+
+  async function signInWithGoogle() {
+    const provider = new window.firebase.auth.GoogleAuthProvider();
+    return auth.signInWithPopup(provider);
+  }
+
+  async function signInWithEmail(email, password) {
+    return auth.signInWithEmailAndPassword(email.trim(), password);
+  }
+
+  async function signUpWithEmail(email, password) {
+    return auth.createUserWithEmailAndPassword(email.trim(), password);
+  }
+
+  async function signOut() {
+    if (presenceRef) {
+      await presenceRef.update({ online: false, lastSeen: window.firebase.database.ServerValue.TIMESTAMP }).catch(() => {});
+    }
+    return auth.signOut();
+  }
+
+  auth.onAuthStateChanged(async (user) => {
+    currentUser = user || null;
+    window.dispatchEvent(new CustomEvent("freq:cloud-auth", { detail: { user: currentUser, deviceId } }));
+    if (currentUser) {
+      startPresence();
+      await pullAllSlices();
+    }
+  });
+
+  window.FreqCloud = {
+    auth,
+    db,
+    rtdb,
+    deviceId,
+    getUser: () => currentUser,
+    signInWithGoogle,
+    signInWithEmail,
+    signUpWithEmail,
+    signOut,
+    pullAllSlices,
+    syncSettings,
+    syncStats,
+    syncLibrary,
+    syncHandoff,
+    updateNowPlayingPresence
+  };
+})();

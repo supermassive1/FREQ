@@ -1,3 +1,8 @@
+## v0.5.55 (2026-12-31)
+- **FREQ Cloud Profile Sync (Firebase):** Added inline Email/Password authentication in **Settings -> Accounts & Imports** with 4-slice Firestore syncing (theme/settings, monotonic achievements & stats merge, library counts, and cross-device playback handoff) plus Realtime Database presence.
+- **Launcher Theme Swatches:** Updated the launcher theme picker to crisp 16px solid spectrum-ordered circles.
+- **Sakura Theme Polish:** Mirrored light-mode contrast rules across Sakura to fix readability in the File menu dropdown, Home genre pills, "Listen again" heading, Library artist names, and Transport bar.
+- **Security / CSP:** Updated Tauri CSP to allow Firebase Auth, Firestore, and Realtime Database endpoints.
 ## v0.5.40 (2026-12-31)
 - Added 10-band Web Audio Equalizer with preamp and preset persistence.
 - Added Local Files library nested under Library (MP3/FLAC/WAV/M4A/OGG scanning, Range-seeking streamer, ID3v2/FLAC tag parsing, live EQ sync).

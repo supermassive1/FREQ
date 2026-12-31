@@ -192,7 +192,7 @@
   let socialIgHandleTimer = null;
   let activeModalCleanup = null;
 
-  // Local FREQ Discord Voice Bot WebSocket Streamer (ws://127.0.0.1:47291)
+  // Local FREQ Discord Voice Bot WebSocket Streamer
   const DISCORD_WS_URL = "ws://127.0.0.1:47291";
   const discordStream = {
     enabled: false,
@@ -233,8 +233,8 @@
     if (st === "connecting") {
       return {
         stateClass: "is-connecting",
-        title: "Connecting to local FREQ Bot (ws://127.0.0.1:47291)… Click to cancel",
-        statusText: "Connecting to local FREQ Bot (ws://127.0.0.1:47291)…",
+        title: "Connecting to local FREQ Bot… Click to cancel",
+        statusText: "Connecting to local FREQ Bot…",
         btnLabel: "Cancel Connection"
       };
     }
@@ -265,7 +265,7 @@
     return {
       stateClass: "",
       title: "Stream to Discord (local FREQ Bot)",
-      statusText: "Ready — streams playback & volume to local FREQ Bot (ws://127.0.0.1:47291)",
+      statusText: "Ready — stream your current playback directly to Discord",
       btnLabel: "Stream to Discord"
     };
   }
@@ -2636,14 +2636,20 @@
   // Alphabetized A-Z standard (lightweight static) theme catalog
   const STANDARD_THEMES = [
     { id: "AppleMusic", label: "Apple Music", mood: "Frosted Top Bar", swatches: ["#ffffff", "#f5f5f7", "#fa243c"] },
+    { id: "Crimson", label: "Crimson", mood: "Obsidian & Ruby", swatches: ["#120a0d", "#1e1116", "#e11d48"] },
+    { id: "Forest", label: "Forest", mood: "Deep Pine & Sage", swatches: ["#08120e", "#10211a", "#34d399"] },
     { id: "Ambient", label: "FREQ Dark", mood: "Midnight Sonar", swatches: ["#070b14", "#101829", "#38bdf8"] },
     { id: "Oled", label: "FREQ OLED", mood: "True-Black Hi-Fi", swatches: ["#000000", "#080b0a", "#10b981"] },
     { id: "FreqStudio", label: "FREQ Studio", mood: "Analog Console", swatches: ["#110f0d", "#1c1814", "#f59e0b"] },
     { id: "Kazaa", label: "Kazaa", mood: "2001 Indigo & Flame", swatches: ["#141026", "#221a42", "#f97316"] },
     { id: "LimeWire", label: "LimeWire", mood: "Citrus P2P Lime", swatches: ["#0b1610", "#13261b", "#84cc16"] },
     { id: "Napster", label: "Napster", mood: "1999 Steel Blue", swatches: ["#0a1526", "#132645", "#3b82f6"] },
+    { id: "Nordic", label: "Nordic", mood: "Slate & Glacier Teal", swatches: ["#0f172a", "#1e293b", "#2dd4bf"] },
+    { id: "Sakura", label: "Sakura", mood: "Soft Blush Light", swatches: ["#fdf2f8", "#ffffff", "#db2777"] },
     { id: "Spotify", label: "Spotify", mood: "Dark Emerald", swatches: ["#000000", "#181818", "#1db954"] },
-    { id: "Light", label: "Studio Light", mood: "Editorial Paper", swatches: ["#f3efe6", "#fbf9f4", "#c2410c"] }
+    { id: "Light", label: "Studio Light", mood: "Editorial Paper", swatches: ["#f3efe6", "#fbf9f4", "#c2410c"] },
+    { id: "Sunset", label: "Sunset", mood: "Espresso & Coral", swatches: ["#180e0c", "#271714", "#fb7185"] },
+    { id: "Synthwave", label: "Synthwave", mood: "Midnight Violet & Neon", swatches: ["#12081f", "#1e1035", "#d946ef"] }
   ];
 
   // Live animated themes — never default, lazy-loaded only when explicitly activated by the user
@@ -2880,6 +2886,12 @@
     Kazaa: "#f97316",
     LimeWire: "#84cc16",
     Napster: "#3b82f6",
+    Crimson: "#e11d48",
+    Forest: "#34d399",
+    Nordic: "#2dd4bf",
+    Sakura: "#db2777",
+    Sunset: "#fb7185",
+    Synthwave: "#d946ef",
   };
 
   const SCRUB_PRESET_SWATCHES = [
@@ -4059,6 +4071,81 @@
     });
   }
 
+  function renderLauncherThemePicker() {
+    const wrap = $("launcher-theme-picker");
+    if (!wrap || !state) return;
+    const activeTheme = state.theme_mode || document.body.dataset.theme || "Ambient";
+    const activeObj = STANDARD_THEMES.find((t) => t.id === activeTheme) || LIVE_THEMES.find((t) => t.id === activeTheme);
+    const activeLabel = activeObj ? activeObj.label : activeTheme;
+
+    // Color-coordinated order: Lights -> Warm/Red -> Amber/Orange -> Greens (light->dark) -> Blues (light->dark) -> Violet
+    const LAUNCHER_SPECTRUM = [
+      { id: "AppleMusic", dot: "#f8fafc" }, // Crisp White
+      { id: "Light",      dot: "#e6dcc8" }, // Editorial Paper
+      { id: "Sakura",     dot: "#f9a8d4" }, // Soft Blush
+      { id: "Sunset",     dot: "#fb7185" }, // Coral Rose
+      { id: "Crimson",    dot: "#be123c" }, // Deep Ruby
+      { id: "FreqStudio", dot: "#f59e0b" }, // Analog Amber
+      { id: "Kazaa",      dot: "#ea580c" }, // Flame Orange
+      { id: "LimeWire",   dot: "#a3e635" }, // Bright Lime
+      { id: "Forest",     dot: "#34d399" }, // Sage Green
+      { id: "Spotify",    dot: "#1db954" }, // Emerald Green
+      { id: "Oled",       dot: "#047857" }, // Deep OLED Green
+      { id: "Nordic",     dot: "#2dd4bf" }, // Glacier Teal
+      { id: "Ambient",    dot: "#38bdf8" }, // Electric Cyan
+      { id: "Napster",    dot: "#2563eb" }, // Steel Blue
+      { id: "Synthwave",  dot: "#c026d3" }  // Neon Violet
+    ];
+
+    const ordered = LAUNCHER_SPECTRUM
+      .map((entry) => {
+        const meta = STANDARD_THEMES.find((t) => t.id === entry.id);
+        return meta ? { ...meta, dot: entry.dot } : null;
+      })
+      .filter(Boolean);
+
+    wrap.innerHTML = `
+      <div class="launcher-theme-head">
+        <span class="launcher-theme-label">Theme</span>
+        <span class="launcher-theme-current">${esc(activeLabel)}</span>
+      </div>
+      <div class="launcher-theme-row" role="radiogroup" aria-label="Choose FREQ theme">
+        ${ordered.map((t) => {
+          const isCur = t.id === activeTheme;
+          return `
+            <button
+              type="button"
+              class="launcher-theme-dot ${isCur ? "active" : ""}"
+              role="radio"
+              aria-checked="${isCur ? "true" : "false"}"
+              aria-label="${esc(t.label)} — ${esc(t.mood)}"
+              title="${esc(t.label)} · ${esc(t.mood)}"
+              data-launcher-theme="${esc(t.id)}"
+              style="background:${t.dot};"
+            ></button>
+          `;
+        }).join("")}
+      </div>
+    `;
+
+    wrap.querySelectorAll("[data-launcher-theme]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = btn.dataset.launcherTheme;
+        if (!chosen) return;
+        document.body.dataset.theme = chosen;
+        if (state) {
+          state.theme_mode = chosen;
+          state.apply_theme_to_launcher = true;
+        }
+        syncLauncherThemeClass();
+        syncLiveThemesLazy(chosen, state?.weather_region || "");
+        if (typeof applyScrubColor === "function") applyScrubColor();
+        renderLauncherThemePicker();
+        invoke("update_settings", { patch: { theme_mode: chosen, apply_theme_to_launcher: true } });
+      });
+    });
+  }
+
   function renderLauncher() {
     if (!state) return;
     $("launcher-version").textContent = `v${state.version}`;
@@ -4073,6 +4160,7 @@
     if (chk) chk.checked = !!state.remember_platform;
     renderLauncherUpdateBar();
     renderLauncherExperience();
+    renderLauncherThemePicker();
     if (launcherStep === "import") {
       renderLauncherImportPrompt();
       return;
@@ -15423,7 +15511,7 @@
           <div class="shelf-kicker">SHARE &amp; COMMUNITY</div>
           <h1 class="shelf-title">Socials</h1>
         </div>
-        <div class="socials-header-note">Instagram Stories &amp; Discord FREQ Bot</div>
+        <div class="socials-header-note">Friends, Discord &amp; Instagram</div>
       </div>
 
       <div class="socials-grid">
@@ -15445,7 +15533,15 @@
             </button>
           </div>
 
-          <div class="ig-studio-layout">
+          ${!socials.instagram_connected ? `
+            <div class="ig-compact-note">
+              <div>
+                <h4>Story Studio Ready</h4>
+                <p>Connect your Instagram account to customize and export 9:16 track cards with synced lyrics.</p>
+              </div>
+            </div>
+          ` : ""}
+          <div class="ig-studio-layout"${socials.instagram_connected ? "" : ' style="display:none"'}>
             <div class="ig-story-stage">
               <div class="ig-story-frame">
                 <canvas id="ig-story-canvas" width="540" height="960" aria-label="Instagram Story preview"></canvas>
@@ -15512,7 +15608,7 @@
               </span>
               <div>
                 <h3>Discord &amp; FREQ Bot</h3>
-                <p class="socials-card-sub">${socials.discord_connected ? (socials.discord_bot_in_voice ? `Active in #${esc(socials.discord_active_channel_name || "Voice")}` : "Connected — ready to summon FREQ Bot") : "Connect your account to pull FREQ Bot into voice channels"}</p>
+                <p class="socials-card-sub">${socials.discord_connected ? (socials.discord_bot_in_voice ? `Active in #${esc(socials.discord_active_channel_name || "Voice")}` : "Connected — ready to summon FREQ Bot") : "Stream your listening session to Discord"}</p>
               </div>
             </div>
             ${socials.discord_connected ? `
@@ -15527,7 +15623,7 @@
                 <div class="dc-live-stream-meta">
                   <div class="dc-live-stream-title-row">
                     <span class="dc-live-stream-dot" id="socials-discord-stream-dot" aria-hidden="true"></span>
-                    <h4>Live Stream to Discord (Local FREQ Bot)</h4>
+                    <h4>Live Stream to Discord</h4>
                   </div>
                   <p id="socials-discord-stream-status" class="dc-live-stream-sub">${esc(dsMeta.statusText)}</p>
                 </div>
@@ -15538,37 +15634,7 @@
             `;
           })()}
 
-          ${!socials.discord_connected ? `
-            <div class="dc-connect-panel">
-              <p class="settings-desc" style="margin-bottom:14px">
-                Sign in with Discord (OAuth2 PKCE) to list your servers, invite the FREQ Bot, pull it into any voice channel, and stream your playlists or current track directly into Discord.
-              </p>
-
-              <div class="socials-field">
-                <label for="dc-client-id">Discord Application Client ID</label>
-                <input id="dc-client-id" class="text-input" type="text" placeholder="e.g., 1234567890123456789 (Discord Developer Portal)" value="${esc(socials.discord_client_id)}" />
-              </div>
-
-              <div class="socials-field">
-                <label for="dc-client-secret">Client Secret (optional — only if Public Client is disabled)</label>
-                <input id="dc-client-secret" class="text-input" type="password" placeholder="Leave blank for PKCE public client" autocomplete="off" />
-              </div>
-
-              <div class="socials-field">
-                <label>OAuth2 Redirect URI (add in Discord Developer Portal)</label>
-                <div class="sp-uri-box">
-                  <span>${esc(socials.discord_redirect_uri)}</span>
-                  <button type="button" id="btn-dc-copy-uri" class="btn-secondary" style="height:26px;padding:0 10px;font-size:11.5px">Copy</button>
-                </div>
-              </div>
-
-              <div class="dc-connect-actions">
-                <button type="button" id="btn-dc-connect" class="btn-discord" ${socialDiscordBusy ? "disabled" : ""}>
-                  ${socialDiscordBusy ? "Waiting for Discord..." : "Connect Discord Account"}
-                </button>
-              </div>
-            </div>
-          ` : `
+          ${!socials.discord_connected ? "" : `
             <div class="dc-account-bar">
               <div class="dc-account-meta">
                 <div class="dc-avatar">
@@ -17610,4 +17676,322 @@
   }
 
   init();
+
+  // =========================================================================
+  // FREQ Cloud Profile Sync & Realtime Presence Bridge (Firestore + RTDB)
+  // =========================================================================
+  function initFreqCloudBridge() {
+    if (window.__freqCloudBridgeReady) return;
+    window.__freqCloudBridgeReady = true;
+
+    let lastSettingsSig = "";
+    let lastAchSig = "";
+    let lastLibSig = "";
+    let lastPresenceSig = "";
+    let lastHandoffWriteMs = 0;
+    let handoffBannerShownFor = "";
+
+    function fmtSec(sec) {
+      const s = Math.max(0, Math.floor(Number(sec) || 0));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${r < 10 ? "0" : ""}${r}`;
+    }
+
+    function showHandoffBanner(handoff) {
+      if (!handoff || !handoff.video_id || !handoff.title) return;
+      const sig = `${handoff.video_id}|${handoff.updated_at || 0}`;
+      if (handoffBannerShownFor === sig) return;
+      handoffBannerShownFor = sig;
+
+      const existing = document.getElementById("freq-handoff-pill");
+      if (existing) existing.remove();
+
+      const pill = document.createElement("div");
+      pill.id = "freq-handoff-pill";
+      pill.className = "freq-handoff-pill";
+      pill.innerHTML = `
+        <div class="freq-handoff-meta">
+          <span class="freq-handoff-kicker">RESUME FROM ANOTHER DEVICE</span>
+          <span class="freq-handoff-title">${esc(handoff.title)}</span>
+          <span class="freq-handoff-sub">${esc(handoff.artist || "Unknown Artist")} · ${fmtSec(handoff.position_sec || 0)}</span>
+        </div>
+        <div class="freq-handoff-actions">
+          <button type="button" class="btn-primary" id="btn-handoff-resume">Resume</button>
+          <button type="button" class="btn-secondary" id="btn-handoff-dismiss">Dismiss</button>
+        </div>
+      `;
+      document.body.appendChild(pill);
+
+      pill.querySelector("#btn-handoff-dismiss")?.addEventListener("click", () => pill.remove());
+      pill.querySelector("#btn-handoff-resume")?.addEventListener("click", async () => {
+        pill.remove();
+        if (!invoke) return;
+        try {
+          await invoke("play_track", {
+            track: {
+              video_id: handoff.video_id,
+              title: handoff.title,
+              artist: handoff.artist || "",
+              album: handoff.album || "",
+              thumbnail: handoff.thumbnail || "",
+              duration_sec: handoff.duration_sec || 0
+            }
+          });
+          if (handoff.position_sec > 3) {
+            setTimeout(() => {
+              invoke("seek_to", { seconds: Math.floor(handoff.position_sec) }).catch(() => {});
+            }, 1400);
+          }
+        } catch (e) {
+          console.warn("[FreqCloud] Handoff resume failed:", e);
+        }
+      });
+    }
+
+    function renderCloudCardIntoSettings() {
+      const main = $("main-view");
+      if (!main) return;
+      if (document.getElementById("freq-cloud-profile-card")) return;
+
+      const headings = main.querySelectorAll("h1, h2, h3, h4, .panel-title, .settings-card-title, strong, div");
+      let profileCard = null;
+      for (const el of headings) {
+        if (el.children.length === 0 && (el.textContent || "").trim() === "Profile & Display Name") {
+          profileCard = el.closest(".panel-box, .settings-card, section, div[class*='card']") || el.parentElement;
+          break;
+        }
+      }
+      if (!profileCard || !profileCard.parentNode) return;
+
+      const fc = window.FreqCloud;
+      const user = fc?.getUser?.() || null;
+
+      const card = document.createElement("div");
+      card.id = "freq-cloud-profile-card";
+      card.className = "panel-box freq-cloud-card";
+      card.innerHTML = `
+        <div class="freq-cloud-head">
+          <div>
+            <div class="freq-cloud-kicker">CROSS-DEVICE SYNC · FIREBASE</div>
+            <h3 class="freq-cloud-title">FREQ Cloud Profile</h3>
+            <p class="freq-cloud-desc">
+              Sync your theme, achievements, stats, library, and playback handoff across devices — plus live Friends &amp; Lobby presence.
+            </p>
+          </div>
+          ${user ? `
+            <div class="freq-cloud-actions">
+              <button type="button" class="btn-secondary" id="btn-cloud-sync-now">Sync Now</button>
+              <button type="button" class="btn-secondary" id="btn-cloud-signout">Sign Out</button>
+            </div>
+          ` : ``}
+        </div>
+        ${!user ? `
+          <div class="freq-cloud-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px;">
+            <input type="email" id="cloud-auth-email" placeholder="Email address" autocomplete="email" style="flex:1 1 160px;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);" />
+            <input type="password" id="cloud-auth-pass" placeholder="Password (6+ chars)" autocomplete="current-password" style="flex:1 1 140px;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);" />
+            <div style="display:flex;gap:8px;flex-shrink:0;">
+              <button type="button" class="btn-primary" id="btn-cloud-signin">Sign In</button>
+              <button type="button" class="btn-secondary" id="btn-cloud-signup">Create Account</button>
+            </div>
+          </div>
+        ` : ``}
+        <div class="freq-cloud-status" id="freq-cloud-status-line">
+          ${user
+            ? `<span class="freq-cloud-dot is-online"></span> Connected as <strong>${esc(user.email || user.displayName || user.uid)}</strong> · Device <code>${esc((fc.deviceId || "").slice(0, 12))}</code>`
+            : `<span class="freq-cloud-dot"></span> Local-only mode · Sign in or create an account to enable cloud sync`}
+        </div>
+      `;
+
+      profileCard.parentNode.insertBefore(card, profileCard);
+
+      async function handleEmailAuth(mode) {
+        const email = card.querySelector("#cloud-auth-email")?.value?.trim() || "";
+        const pass  = card.querySelector("#cloud-auth-pass")?.value || "";
+        const statusEl = card.querySelector("#freq-cloud-status-line");
+        if (!email || pass.length < 6) {
+          if (statusEl) statusEl.textContent = "Enter a valid email and a password of at least 6 characters.";
+          return;
+        }
+        if (statusEl) statusEl.textContent = mode === "signup" ? "Creating cloud profile…" : "Signing in…";
+        try {
+          if (mode === "signup") await window.FreqCloud?.signUpWithEmail(email, pass);
+          else await window.FreqCloud?.signInWithEmail(email, pass);
+        } catch (err) {
+          if (statusEl) statusEl.textContent = `Auth failed: ${err?.message || err}`;
+        }
+      }
+
+      card.querySelector("#btn-cloud-signin")?.addEventListener("click", () => handleEmailAuth("signin"));
+      card.querySelector("#btn-cloud-signup")?.addEventListener("click", () => handleEmailAuth("signup"));
+      card.querySelector("#cloud-auth-pass")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") handleEmailAuth("signin");
+      });
+
+      card.querySelector("#btn-cloud-signout")?.addEventListener("click", async () => {
+        await window.FreqCloud?.signOut();
+      });
+
+      card.querySelector("#btn-cloud-sync-now")?.addEventListener("click", async () => {
+        const statusEl = card.querySelector("#freq-cloud-status-line");
+        if (statusEl) statusEl.textContent = "Syncing profile slices…";
+        await pushAllLocalSlices(true);
+        await window.FreqCloud?.pullAllSlices();
+        if (statusEl) statusEl.innerHTML = `<span class="freq-cloud-dot is-online"></span> Synced just now`;
+      });
+    }
+
+    function refreshCloudCard() {
+      const existing = document.getElementById("freq-cloud-profile-card");
+      if (existing) existing.remove();
+      renderCloudCardIntoSettings();
+    }
+
+    async function pushAllLocalSlices(force = false) {
+      const fc = window.FreqCloud;
+      if (!fc || !fc.getUser() || !state) return;
+
+      // 1. Settings slice
+      const setPayload = {
+        theme_mode: state.theme_mode || "Ambient",
+        apply_theme_to_launcher: Boolean(state.apply_theme_to_launcher),
+        scrub_color: state.scrub_color || "",
+        experience_level: typeof getExperienceLevel === "function" ? getExperienceLevel() : ""
+      };
+      const sSig = JSON.stringify(setPayload);
+      if (force || sSig !== lastSettingsSig) {
+        lastSettingsSig = sSig;
+        fc.syncSettings(setPayload);
+      }
+
+      // 2. Stats & Achievements slice (monotonic merge)
+      const mergedAch = typeof getMergedUnlockedAchievements === "function"
+        ? getMergedUnlockedAchievements()
+        : { ...(state.unlocked_achievements || {}) };
+      const aSig = `${Object.keys(mergedAch).length}|${state.scrobbles?.length || 0}`;
+      if (force || aSig !== lastAchSig) {
+        lastAchSig = aSig;
+        fc.syncStats({
+          achievements: mergedAch,
+          devices: {
+            [fc.deviceId]: {
+              scrobbles: state.scrobbles?.length || 0,
+              updated_at: Date.now()
+            }
+          }
+        });
+      }
+
+      // 3. Library slice (portable IDs/counts only, no local file paths)
+      const lSig = `${state.liked_tracks?.length || 0}|${state.playlists?.length || 0}|${state.subscribed_artists?.length || 0}`;
+      if (force || lSig !== lastLibSig) {
+        lastLibSig = lSig;
+        fc.syncLibrary({
+          liked_count: state.liked_tracks?.length || 0,
+          playlist_count: state.playlists?.length || 0,
+          subscribed_artist_count: state.subscribed_artists?.length || 0
+        });
+      }
+
+      // 4. Playback handoff + Live Presence
+      const t = typeof currentTrack === "function" ? currentTrack() : null;
+      const isPlaying = Boolean(state.is_playing);
+      const posSec = Math.floor(Number(state.position_sec || state.current_time || 0));
+      const pSig = `${t?.video_id || ""}|${isPlaying ? 1 : 0}`;
+
+      if (force || pSig !== lastPresenceSig) {
+        lastPresenceSig = pSig;
+        fc.updateNowPlayingPresence(t && t.video_id ? {
+          video_id: t.video_id,
+          title: t.title || "",
+          artist: t.artist || "",
+          thumbnail: t.thumbnail || "",
+          playing: isPlaying
+        } : null);
+
+        if (t && t.video_id) {
+          lastHandoffWriteMs = Date.now();
+          fc.syncHandoff({
+            video_id: t.video_id,
+            title: t.title || "",
+            artist: t.artist || "",
+            album: t.album || "",
+            thumbnail: t.thumbnail || "",
+            duration_sec: t.duration_sec || 0,
+            position_sec: posSec,
+            playing: isPlaying
+          }, !isPlaying);
+        }
+      } else if (t && t.video_id && isPlaying && (Date.now() - lastHandoffWriteMs) > 25000) {
+        lastHandoffWriteMs = Date.now();
+        fc.syncHandoff({
+          video_id: t.video_id,
+          title: t.title || "",
+          artist: t.artist || "",
+          thumbnail: t.thumbnail || "",
+          duration_sec: t.duration_sec || 0,
+          position_sec: posSec,
+          playing: true
+        }, false);
+      }
+    }
+
+    // Apply cloud profile slices when loaded
+    window.addEventListener("freq:cloud-profile-loaded", (ev) => {
+      const { slices, deviceId } = ev.detail || {};
+      if (!slices || !state) return;
+
+      // Apply cloud theme if set
+      if (slices.settings?.theme_mode && slices.settings.theme_mode !== state.theme_mode) {
+        const nextTheme = slices.settings.theme_mode;
+        document.body.dataset.theme = nextTheme;
+        state.theme_mode = nextTheme;
+        if (typeof syncLauncherThemeClass === "function") syncLauncherThemeClass();
+        if (typeof applyScrubColor === "function") applyScrubColor();
+        invoke?.("update_settings", { patch: { theme_mode: nextTheme } }).catch(() => {});
+      }
+
+      // Monotonically merge cloud achievements into local state
+      const cloudAch = slices.stats_and_achievements?.achievements || {};
+      if (!state.unlocked_achievements) state.unlocked_achievements = {};
+      for (const [id, ts] of Object.entries(cloudAch)) {
+        if (!state.unlocked_achievements[id]) {
+          state.unlocked_achievements[id] = ts;
+          if (typeof localUnlockedAchievements !== "undefined") {
+            localUnlockedAchievements[id] = ts;
+          }
+          invoke?.("record_achievement_unlock", { id, unlockedAt: ts }).catch(() => {});
+        }
+      }
+
+      // Offer playback handoff if another device played more recently (within 24h)
+      const h = slices.playback_handoff;
+      const ageMs = h?.updated_at ? (Date.now() - h.updated_at) : Infinity;
+      if (h && h.deviceId && h.deviceId !== deviceId && ageMs < 86400000) {
+        showHandoffBanner(h);
+      }
+
+      // Push any local-only progress back up
+      pushAllLocalSlices(true);
+    });
+
+    window.addEventListener("freq:cloud-auth", () => {
+      refreshCloudCard();
+    });
+
+    // Observe #main-view so the Cloud Profile card appears whenever Settings -> Accounts opens
+    const mainEl = $("main-view");
+    if (mainEl && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => renderCloudCardIntoSettings());
+      obs.observe(mainEl, { childList: true, subtree: true });
+      renderCloudCardIntoSettings();
+    }
+
+    // Periodic lightweight watcher for state/playback changes
+    setInterval(() => {
+      pushAllLocalSlices(false);
+    }, 5000);
+  }
+
+  setTimeout(initFreqCloudBridge, 600);
 })();

@@ -66,6 +66,8 @@ $script:phaseStart     = Get-Date
 $script:pollTick       = 0
 $script:estTotalSec    = 260
 $script:lastLoggedStep = ""
+$script:pollErrors     = 0
+$script:maxPollErrors  = 3
 
 function Style-DarkButton {
     param($Btn, [switch]$Primary)
@@ -94,14 +96,98 @@ function Set-Progress {
     $barFill.Width = [int][math]::Round(($barTrack.Width * $Percent) / 100.0)
 }
 
+$script:logDir = Join-Path ($(if ($PSScriptRoot) { $PSScriptRoot } else { Join-Path $autoRepo "tools" })) "logs"
+$script:logFile = Join-Path $script:logDir ("freq-sync-" + (Get-Date).ToString("yyyy-MM-dd") + ".log")
+
 function Add-Log {
     param([string]$Line)
     $stamp = (Get-Date).ToString("HH:mm:ss")
-    $txtLog.AppendText("[$stamp] $Line`r`n")
+    $entry = "[$stamp] $Line"
+    $txtLog.AppendText("$entry`r`n")
     $txtLog.SelectionStart = $txtLog.TextLength
     $txtLog.ScrollToCaret()
+    try {
+        if (-not (Test-Path -LiteralPath $script:logDir)) { New-Item -ItemType Directory -Path $script:logDir -Force | Out-Null }
+        Add-Content -LiteralPath $script:logFile -Value $entry -Encoding UTF8
+    } catch {}
 }
 
+function Get-FailedRunLog {
+    param([string]$RunId)
+    if (-not $RunId) {
+        $rj = gh run list --repo $repoSlug --workflow="build-windows.yml" --status failure --limit 1 --json databaseId 2>$null
+        if ($LASTEXITCODE -eq 0 -and $rj) {
+            $RunId = (($rj | ConvertFrom-Json) | Select-Object -First 1).databaseId
+        }
+    }
+    if (-not $RunId) { return "No failed build-windows.yml run found." }
+    $raw = gh run view $RunId --repo $repoSlug --log-failed 2>&1 | Out-String
+    $clean = $raw -replace '(\x1B|\^\[)\[[0-9;]*[A-Za-z]', ''
+    if (-not $clean.Trim()) { return "Run #$RunId returned no failure log output." }
+    return "=== Run #$RunId failed log ===`r`n$clean"
+}
+
+function Show-LogsDialog {
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = "FREQ Sync Logs"
+    $dlg.Size = New-Object System.Drawing.Size(860, 560)
+    $dlg.StartPosition = "CenterParent"
+    $dlg.BackColor = $cBg
+    $dlg.ForeColor = $cText
+    $dlg.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Multiline = $true; $tb.ReadOnly = $true; $tb.ScrollBars = "Both"; $tb.WordWrap = $false
+    $tb.Location = New-Object System.Drawing.Point(12, 12)
+    $tb.Size = New-Object System.Drawing.Size(820, 460)
+    $tb.Anchor = "Top,Bottom,Left,Right"
+    $tb.BackColor = [System.Drawing.ColorTranslator]::FromHtml("#111116")
+    $tb.ForeColor = [System.Drawing.Color]::White
+    $tb.Font = New-Object System.Drawing.Font("Consolas", 8.5)
+    $tb.Text = $txtLog.Text
+
+    $bFetch = New-Object System.Windows.Forms.Button
+    $bFetch.Text = "Fetch Latest Run Failure Log"; $bFetch.Location = New-Object System.Drawing.Point(12, 482); $bFetch.Size = New-Object System.Drawing.Size(210, 32); $bFetch.Anchor = "Bottom,Left"; Style-DarkButton $bFetch -Primary
+    $bCopy  = New-Object System.Windows.Forms.Button
+    $bCopy.Text = "Copy All"; $bCopy.Location = New-Object System.Drawing.Point(230, 482); $bCopy.Size = New-Object System.Drawing.Size(95, 32); $bCopy.Anchor = "Bottom,Left"; Style-DarkButton $bCopy
+    $bDir   = New-Object System.Windows.Forms.Button
+    $bDir.Text = "Open Logs Folder"; $bDir.Location = New-Object System.Drawing.Point(333, 482); $bDir.Size = New-Object System.Drawing.Size(130, 32); $bDir.Anchor = "Bottom,Left"; Style-DarkButton $bDir
+    $bClose = New-Object System.Windows.Forms.Button
+    $bClose.Text = "Close"; $bClose.Location = New-Object System.Drawing.Point(742, 482); $bClose.Size = New-Object System.Drawing.Size(90, 32); $bClose.Anchor = "Bottom,Right"; Style-DarkButton $bClose
+
+    $bFetch.Add_Click({
+        $bFetch.Enabled = $false; $bFetch.Text = "Fetching..."
+        try {
+            $out = Get-FailedRunLog $script:activeRunId
+            $tb.AppendText("`r`n$out`r`n")
+            $tb.SelectionStart = $tb.TextLength; $tb.ScrollToCaret()
+            Add-Log $out
+        } catch {
+            $tb.AppendText("`r`nERROR fetching log: $($_.Exception.Message)`r`n")
+        }
+        $bFetch.Text = "Fetch Latest Run Failure Log"; $bFetch.Enabled = $true
+    })
+    $lblToast = New-Object System.Windows.Forms.Label
+    $lblToast.Text = ""; $lblToast.AutoSize = $true; $lblToast.ForeColor = $cOk
+    $lblToast.Location = New-Object System.Drawing.Point(475, 490); $lblToast.Anchor = "Bottom,Left"
+    $toastTimer = New-Object System.Windows.Forms.Timer; $toastTimer.Interval = 2500
+    $toastTimer.Tag = $lblToast; $toastTimer.Add_Tick({ param($s,$e) $s.Stop(); if ($s.Tag) { $s.Tag.Text = "" } }); $dlg.Add_FormClosing({ $toastTimer.Stop(); $toastTimer.Dispose() })
+    $bCopy.Add_Click({
+        if ($tb.Text) {
+            [System.Windows.Forms.Clipboard]::SetText($tb.Text)
+            $lblToast.Text = "Logs successfully copied."
+            $toastTimer.Stop(); $toastTimer.Start()
+        }
+    })
+    $bDir.Add_Click({
+        if (-not (Test-Path -LiteralPath $script:logDir)) { New-Item -ItemType Directory -Path $script:logDir -Force | Out-Null }
+        Start-Process explorer.exe $script:logDir
+    })
+    $bClose.Add_Click({ $dlg.Close() })
+
+    $dlg.Controls.AddRange(@($tb, $bFetch, $bCopy, $bDir, $lblToast, $bClose))
+    $dlg.Add_Shown({ try { $dark = 1; [void][DwmApi.Native]::DwmSetWindowAttribute($dlg.Handle, 20, [ref]$dark, 4) } catch {} }); $dlg.Add_Shown({ try { $dark = 1; [void][DwmApi.Native]::DwmSetWindowAttribute($dlg.Handle, 20, [ref]$dark, 4) } catch {} }); [void]$dlg.ShowDialog($form)
+}
 function Update-RemoteData {
     $script:remoteTags.Clear()
     $script:remoteCommits = @()
@@ -303,10 +389,16 @@ $chkSkipLaunch.ForeColor = [System.Drawing.Color]::White
 $lblStatus = New-Object System.Windows.Forms.Label
 $lblStatus.Text = "Ready."
 $lblStatus.Location = New-Object System.Drawing.Point(14, 383)
-$lblStatus.Size = New-Object System.Drawing.Size(440, 20)
+$lblStatus.Size = New-Object System.Drawing.Size(360, 20)
 $lblStatus.Anchor = "Bottom,Left"
 $lblStatus.ForeColor = $cMuted
 
+$btnLogs = New-Object System.Windows.Forms.Button
+$btnLogs.Text = "Logs"
+$btnLogs.Location = New-Object System.Drawing.Point(382, 362)
+$btnLogs.Size = New-Object System.Drawing.Size(93, 32)
+$btnLogs.Anchor = "Bottom,Right"
+Style-DarkButton $btnLogs
 $btnRefresh = New-Object System.Windows.Forms.Button
 $btnRefresh.Text = "Refresh"
 $btnRefresh.Location = New-Object System.Drawing.Point(485, 362)
@@ -383,7 +475,7 @@ $form.Controls.AddRange(@(
     $lblRepo, $txtRepo, $btnBrowseRepo,
     $btnTabArchives, $btnTabCommits,
     $list, $listCommits,
-    $chkSkipLaunch, $lblStatus, $btnRefresh, $btnOpen, $btnPush, $pnlProgress
+    $chkSkipLaunch, $lblStatus, $btnLogs, $btnRefresh, $btnOpen, $btnPush, $pnlProgress
 ))
 
 function Switch-View {
@@ -392,7 +484,7 @@ function Switch-View {
     $showArchives = ($View -eq "archives")
     $list.Visible = $showArchives
     $listCommits.Visible = -not $showArchives
-    $btnPush.Enabled = ($showArchives -and $script:phase -eq "idle")
+    Update-PushButtonState
     $chkSkipLaunch.Enabled = $showArchives
     if ($showArchives) {
         Style-DarkButton $btnTabArchives -Primary
@@ -467,14 +559,34 @@ function Refresh-List {
 
     $ghState = if ($script:remoteOk) { "$($script:remoteTags.Count) releases, $($script:remoteCommits.Count) commits" } else { "GitHub check unavailable" }
     $lblStatus.Text = "$($files.Count) local archive(s) | $ghState"
+    Update-PushButtonState
+}
+
+function Update-PushButtonState {
+    if ($script:phase -ne "idle" -or $script:activeView -ne "archives") {
+        $btnPush.Enabled = $false
+        return
+    }
+    if ($list.SelectedItems.Count -gt 0) {
+        $selVer = $list.SelectedItems[0].SubItems[1].Text
+        if ($selVer -and $selVer -ne "-" -and $script:remoteTags.Contains($selVer)) {
+            $btnPush.Enabled = $false
+            $btnPush.Text = "Already Pushed"
+            return
+        }
+    }
+    $btnPush.Enabled = $true
+    $btnPush.Text = "Push to GitHub"
 }
 
 function Reset-ToIdle {
     $script:phase = "idle"
-    $btnPush.Enabled = ($script:activeView -eq "archives")
+    $script:pollErrors = 0
+    Update-PushButtonState
     $btnRefresh.Enabled = $true
 }
 
+$list.Add_SelectedIndexChanged({ Update-PushButtonState })
 $btnTabArchives.Add_Click({ Switch-View "archives" })
 $btnTabCommits.Add_Click({ Switch-View "commits" })
 $btnBrowseWatch.Add_Click({
@@ -487,6 +599,7 @@ $btnBrowseRepo.Add_Click({
     $dlg.SelectedPath = $txtRepo.Text
     if ($dlg.ShowDialog() -eq "OK") { $txtRepo.Text = $dlg.SelectedPath }
 })
+$btnLogs.Add_Click({ Show-LogsDialog })
 $btnRefresh.Add_Click({ Refresh-List -Force -CheckGitHub })
 $btnOpen.Add_Click({
     if (Test-Path -LiteralPath $txtWatch.Text) { Start-Process explorer.exe $txtWatch.Text }
@@ -500,6 +613,12 @@ $btnPush.Add_Click({
     }
     $zipPath = $list.SelectedItems[0].Tag
     $zipName = [System.IO.Path]::GetFileName($zipPath)
+    $selVer = Get-ArchiveVersion $zipName
+    if ($selVer -and $script:remoteTags.Contains($selVer)) {
+        [System.Windows.Forms.MessageBox]::Show("$selVer is already pushed to GitHub.", "FREQ Sync Hub") | Out-Null
+        Update-PushButtonState
+        return
+    }
     $repoDir = $txtRepo.Text.Trim()
     if (-not (Test-Path -LiteralPath (Join-Path $repoDir ".git"))) {
         [System.Windows.Forms.MessageBox]::Show("Git repo not found at '$repoDir'.", "FREQ Sync Hub") | Out-Null
@@ -540,7 +659,7 @@ $btnPush.Add_Click({
                 $lockBackup = Join-Path $tmp "Cargo.lock.bak"
                 Copy-Item -LiteralPath $lockPath -Destination $lockBackup -Force
             }
-            foreach ($folder in @("src-tauri", "ui", ".github", "installer")) {
+            foreach ($folder in @("src-tauri", "ui", "installer")) {
                 $src = Join-Path $srcRoot $folder
                 $dst = Join-Path $RepoDir $folder
                 if (Test-Path -LiteralPath $src) {
@@ -572,24 +691,44 @@ $btnPush.Add_Click({
         try {
             $addTargets = @("src-tauri", "ui", ".github", "installer", "CHANGELOG.md", "README.md", "LICENSE", "LICENSE.txt", "SECURITY.md", "PRIVACY.md") |
                 Where-Object { Test-Path -LiteralPath (Join-Path $RepoDir $_) }
-            git -c core.safecrlf=false add -- $addTargets 2>&1 | Out-Null
-            $changes = @(git status --porcelain)
+            $addOut = git -c core.safecrlf=false add -- $addTargets 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw "git add failed (exit $LASTEXITCODE): $addOut" }
+            $changes = @(git diff --cached --name-only)
             if ($changes.Count -gt 0) {
                 $label = [System.IO.Path]::GetFileNameWithoutExtension($ZipPath)
                 Write-Output "Uploading $($changes.Count) changed file(s) to the label ($tag)..."
-                git commit -m "Update: $label" 2>&1 | Out-Null
-                if ($LASTEXITCODE -ne 0) { throw "git commit failed." }
-                git push origin main 2>&1 | Out-Null
-                if ($LASTEXITCODE -ne 0) { throw "git push failed." }
+                $cOut = git commit -m "Update: $label" 2>&1 | Out-String
+                if ($LASTEXITCODE -ne 0) { throw "git commit failed (exit $LASTEXITCODE): $cOut" }
+                $pOut = git push origin main 2>&1 | Out-String
+                if ($LASTEXITCODE -ne 0) { throw "git push failed (exit $LASTEXITCODE): $pOut" }
             } else {
                 Write-Output "No file diffs. Triggering manual studio session ($tag)..."
-                gh workflow run "build-windows.yml" --repo $RepoSlug --ref main 2>&1 | Out-Null
+                $wOut = gh workflow run "build-windows.yml" --repo $RepoSlug --ref main 2>&1 | Out-String; if ($LASTEXITCODE -ne 0) { throw "gh workflow run failed (exit $LASTEXITCODE): $wOut" }
             }
         } finally { Pop-Location }
 
-        Start-Sleep -Seconds 3
-        $runJson = gh run list --repo $RepoSlug --workflow="build-windows.yml" --branch main --limit 1 --json databaseId,status,url
-        $run = ($runJson | ConvertFrom-Json) | Select-Object -First 1
+        $headSha = (git -C $RepoDir rev-parse HEAD 2>$null | Out-String).Trim()
+        $prevRunId = $null
+        $prevJson = gh run list --repo $RepoSlug --workflow="build-windows.yml" --branch main --limit 1 --json databaseId 2>$null
+        if ($LASTEXITCODE -eq 0 -and $prevJson) {
+            foreach ($p in ($prevJson | ConvertFrom-Json)) { $prevRunId = $p.databaseId; break }
+        }
+        $run = $null
+        for ($try = 0; $try -lt 15; $try++) {
+            Start-Sleep -Seconds 2
+            $rj = gh run list --repo $RepoSlug --workflow="build-windows.yml" --branch main --limit 5 --json databaseId,status,url,headSha 2>$null
+            if ($LASTEXITCODE -eq 0 -and $rj) {
+                $runs = New-Object System.Collections.ArrayList
+                foreach ($entry in ($rj | ConvertFrom-Json)) { [void]$runs.Add($entry) }
+                foreach ($cand in $runs) {
+                    if ($changes.Count -gt 0 -and $headSha) {
+                        if ($cand.headSha -eq $headSha) { $run = $cand; break }
+                    } elseif (-not $prevRunId -or $cand.databaseId -ne $prevRunId) {
+                        $run = $cand; break
+                    }
+                }
+                if ($run) { break }
+            }
+        }
         [PSCustomObject]@{ Tag = $tag; RunId = $run.databaseId; Url = $run.url }
     }
 })
@@ -652,6 +791,7 @@ $timer.Add_Tick({
             $raw = gh run view $script:activeRunId --repo $repoSlug --json status,conclusion,jobs 2>$null
             if (-not $raw) { return }
             $info = $raw | ConvertFrom-Json
+            $script:pollErrors = 0
             $job = $info.jobs | Select-Object -First 1
             $steps = if ($job -and $job.steps) { @($job.steps) } else { @() }
             $totalSteps = if ($steps.Count -gt 0) { $steps.Count } else { 8 }
@@ -674,12 +814,14 @@ $timer.Add_Tick({
                 if ($info.conclusion -ne "success") {
                     $barFill.BackColor = $cErr
                     Set-Progress 100 "Build ended with: $($info.conclusion)" "Elapsed: $(Format-Span $elapsed)"
-                    Add-Log "ERROR: Run #$($script:activeRunId) ended with $($info.conclusion)."
+                    Add-Log "ERROR: Run #$($script:activeRunId) ended with $($info.conclusion)."; $failedId = $script:activeRunId; Reset-ToIdle; try { Add-Log (Get-FailedRunLog $failedId) } catch { Add-Log "Could not fetch failure log: $($_.Exception.Message)" }
                     Reset-ToIdle
                     return
                 }
                 Add-Log "Album pressed and live on GitHub ($($script:activeTag))!"
                 $script:lastLoggedStep = ""
+$script:pollErrors     = 0
+$script:maxPollErrors  = 3
 
                 if ($script:skipLaunchRun) {
                     $barFill.BackColor = $cOk
@@ -722,7 +864,7 @@ $timer.Add_Tick({
                 }
             }
         } catch {
-            Add-Log "Waiting to reconnect to GitHub..."
+            $script:pollErrors++; if ($script:pollErrors -ge $script:maxPollErrors) { $barFill.BackColor = $cErr; Set-Progress 100 "Stopped after 3 GitHub connection errors." "Elapsed: $(Format-Span $elapsed)"; Add-Log "ERROR: Stopped after $($script:maxPollErrors) failed checks. Last error: $($_.Exception.Message)"; Reset-ToIdle } else { Add-Log "Retry $($script:pollErrors)/$($script:maxPollErrors): Waiting to reconnect to GitHub... ($($_.Exception.Message))" }
         }
         return
     }
