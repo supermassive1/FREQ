@@ -2754,16 +2754,23 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
                 return;
             }
         };
-        let (playlists, liked_tracks, artists) = thread::scope(|s| {
-            let t_pl = s.spawn(|| fetch_user_playlists(&token).unwrap_or_default());
+        let (playlists_res, liked_tracks, artists) = thread::scope(|s| {
+            let t_pl = s.spawn(|| fetch_user_playlists(&token));
             let t_liked = s.spawn(|| fetch_liked_music(&token).unwrap_or_default());
             let t_sub = s.spawn(|| fetch_subscribed_artists(&token).unwrap_or_default());
             (
-                t_pl.join().unwrap_or_default(),
+                t_pl.join().unwrap_or_else(|_| Err("Playlist fetch thread panicked".to_string())),
                 t_liked.join().unwrap_or_default(),
                 t_sub.join().unwrap_or_default(),
             )
         });
+        let playlists = match playlists_res {
+            Ok(list) => list,
+            Err(err) => {
+                eprintln!("[FREQ] fetch_user_playlists failed: {err}");
+                Vec::new()
+            }
+        };
 
         // Pull tracks from up to 4 user playlists to feed the Home buffet
         let mut playlist_tracks: Vec<TrackItem> = Vec::new();
@@ -6869,6 +6876,7 @@ fn main() {
             get_local_weather,
             resync_lyrics,
             record_achievement_unlock,
+            merge_cloud_history,
             record_ui_milestone,
             get_artist_info,
             get_artist_discography,
@@ -6936,6 +6944,49 @@ fn record_achievement_unlock(
     let mut guard = state.lock().map_err(|e| e.to_string())?;
     let ts = if unlocked_at > 0 { unlocked_at } else { now_unix_secs() };
     guard.store.unlocked_achievements.entry(key).or_insert(ts);
+    let _ = guard.store.save();
+    Ok(())
+}
+
+#[tauri::command]
+fn merge_cloud_history(
+    state: State<'_, SharedState>,
+    scrobbles: Vec<storage::ScrobbleEntry>,
+    artist_counts: std::collections::HashMap<String, u64>,
+    genre_counts: std::collections::HashMap<String, u64>,
+    taste_seeds: Vec<String>,
+) -> Result<(), String> {
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
+    let mut seen: std::collections::HashSet<(u64, String, String)> = guard
+        .store
+        .scrobbles
+        .iter()
+        .map(|s| (s.timestamp, s.title.to_lowercase(), s.artist.to_lowercase()))
+        .collect();
+    for sc in scrobbles {
+        let key = (sc.timestamp, sc.title.to_lowercase(), sc.artist.to_lowercase());
+        if seen.insert(key) {
+            guard.store.scrobbles.push(sc);
+        }
+    }
+    guard.store.scrobbles.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+    if guard.store.scrobbles.len() > 2000 {
+        let drain_n = guard.store.scrobbles.len() - 2000;
+        guard.store.scrobbles.drain(0..drain_n);
+    }
+    for (k, v) in artist_counts {
+        let e = guard.store.artist_counts.entry(k).or_insert(0);
+        if v > *e { *e = v; }
+    }
+    for (k, v) in genre_counts {
+        let e = guard.store.genre_counts.entry(k).or_insert(0);
+        if v > *e { *e = v; }
+    }
+    for seed in taste_seeds {
+        if !seed.trim().is_empty() && !guard.store.taste_seeds.iter().any(|s| s.eq_ignore_ascii_case(&seed)) {
+            guard.store.taste_seeds.push(seed);
+        }
+    }
     let _ = guard.store.save();
     Ok(())
 }

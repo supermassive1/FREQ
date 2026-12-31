@@ -64,7 +64,7 @@
 
   async function pullAllSlices() {
     if (!currentUser) return null;
-    const slices = ["settings", "stats_and_achievements", "library", "playback_handoff"];
+    const slices = ["settings", "stats_and_achievements", "library", "playback_handoff", "history"];
     const snaps = await Promise.all(slices.map((s) => userDoc(s).get()));
     const result = {};
     slices.forEach((s, idx) => {
@@ -93,6 +93,13 @@
     } catch {
       return localStats;
     }
+  }
+
+  function syncHistory(historyPayload) {
+    if (!currentUser) return;
+    debounceWrite("history", () => {
+      userDoc("history")?.set({ ...historyPayload, updated_at: Date.now(), deviceId }, { merge: true }).catch(() => {});
+    }, 2000);
   }
 
   function syncLibrary(libraryPayload) {
@@ -188,6 +195,7 @@
     syncSettings,
     syncStats,
     syncLibrary,
+    syncHistory,
     syncHandoff,
     updateNowPlayingPresence
   };

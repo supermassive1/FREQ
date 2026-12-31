@@ -17620,8 +17620,8 @@
       card.querySelector("#btn-cloud-sync-now")?.addEventListener("click", async () => {
         const statusEl = card.querySelector("#freq-cloud-status-line");
         if (statusEl) statusEl.textContent = "Syncing profile slices…";
-        await pushAllLocalSlices(true);
         await window.FreqCloud?.pullAllSlices();
+        await pushAllLocalSlices(true);
         if (statusEl) statusEl.innerHTML = `<span class="freq-cloud-dot is-online"></span> Synced just now`;
       });
     }
@@ -17678,6 +17678,23 @@
           liked_count: state.liked_tracks?.length || 0,
           playlist_count: state.playlists?.length || 0,
           subscribed_artist_count: state.subscribed_artists?.length || 0
+        });
+      }
+
+      // 3b. History slice (recent scrobbles + counts + taste seeds; never overwrite cloud with empty local)
+      const localScrobbles = Array.isArray(state.scrobbles) ? state.scrobbles.slice(-500) : [];
+      const localArtists = state.artist_counts || {};
+      const localGenres = state.genre_counts || {};
+      const localSeeds = Array.isArray(state.taste_seeds) ? state.taste_seeds : [];
+      const hasHistory = localScrobbles.length > 0 || Object.keys(localArtists).length > 0 || localSeeds.length > 0;
+      const hSig = `${localScrobbles.length}|${Object.keys(localArtists).length}|${localSeeds.length}`;
+      if (hasHistory && (force || hSig !== window.__lastHistorySig)) {
+        window.__lastHistorySig = hSig;
+        fc.syncHistory?.({
+          scrobbles: localScrobbles,
+          artist_counts: localArtists,
+          genre_counts: localGenres,
+          taste_seeds: localSeeds
         });
       }
 
@@ -17759,6 +17776,36 @@
       const ageMs = h?.updated_at ? (Date.now() - h.updated_at) : Infinity;
       if (h && h.deviceId && h.deviceId !== deviceId && ageMs < 86400000) {
         showHandoffBanner(h);
+      }
+
+      // Merge cloud listening history into local state + disk
+      const ch = slices.history;
+      if (ch && (Array.isArray(ch.scrobbles) || ch.artist_counts || ch.genre_counts || Array.isArray(ch.taste_seeds))) {
+        const remoteScrobbles = Array.isArray(ch.scrobbles) ? ch.scrobbles : [];
+        const remoteArtists = ch.artist_counts || {};
+        const remoteGenres = ch.genre_counts || {};
+        const remoteSeeds = Array.isArray(ch.taste_seeds) ? ch.taste_seeds : [];
+        if (!Array.isArray(state.scrobbles)) state.scrobbles = [];
+        const seen = new Set(state.scrobbles.map(s => `${s.timestamp}|${(s.title||"").toLowerCase()}|${(s.artist||"").toLowerCase()}`));
+        for (const sc of remoteScrobbles) {
+          const k = `${sc.timestamp}|${(sc.title||"").toLowerCase()}|${(sc.artist||"").toLowerCase()}`;
+          if (!seen.has(k)) { seen.add(k); state.scrobbles.push(sc); }
+        }
+        state.artist_counts = state.artist_counts || {};
+        for (const [k, v] of Object.entries(remoteArtists)) {
+          state.artist_counts[k] = Math.max(Number(state.artist_counts[k]) || 0, Number(v) || 0);
+        }
+        state.genre_counts = state.genre_counts || {};
+        for (const [k, v] of Object.entries(remoteGenres)) {
+          state.genre_counts[k] = Math.max(Number(state.genre_counts[k]) || 0, Number(v) || 0);
+        }
+        state.taste_seeds = Array.from(new Set([...(state.taste_seeds || []), ...remoteSeeds]));
+        invoke?.("merge_cloud_history", {
+          scrobbles: remoteScrobbles,
+          artistCounts: remoteArtists,
+          genreCounts: remoteGenres,
+          tasteSeeds: remoteSeeds
+        }).catch(() => {});
       }
 
       // Push any local-only progress back up

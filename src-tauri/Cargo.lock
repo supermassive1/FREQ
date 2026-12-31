@@ -780,7 +780,7 @@ dependencies = [
 
 [[package]]
 name = "freq"
-version = "0.5.40"
+version = "0.5.63"
 dependencies = [
  "directories",
  "serde",

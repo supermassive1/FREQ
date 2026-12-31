@@ -1,3 +1,9 @@
+## v0.5.63 (2026-12-31)
+- Added #[serde(other)] fallback on ThemeMode so unknown/future theme variants never reset profiles.
+- Added rolling freq-profile.json.bak backups on save and corrupt-file quarantine + automatic .bak recovery on load.
+- Added Firestore history slice sync (recent scrobbles, artist_counts, genre_counts, taste_seeds) with monotonic merge.
+- Fixed Sync Now to pull and merge cloud data before pushing local changes.
+
 ## v0.5.61 (2026-12-31)
 - **Release DevTools:** Enabled Tauri devtools and bound Ctrl+Shift+I / F12.
 - **Version Sync:** Updated perf trace fallbacks to v0.5.61.

@@ -9,9 +9,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[derive(Default)]
 pub enum ThemeMode {
-    #[serde(alias = "StudioDark")]
-    #[default]
-    Ambient,
     FreqStudio,
     WinterSnow,
     IslandLife,
@@ -28,6 +25,9 @@ pub enum ThemeMode {
     Sakura,
     Sunset,
     Synthwave,
+    #[serde(other)]
+    #[default]
+    Ambient,
 }
 
 
@@ -1173,11 +1173,28 @@ impl FreqProfileStore {
     }
 
     pub fn load() -> Self {
-        let mut store: Self = Self::store_path()
-            .ok()
-            .and_then(|p| fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut store: Self = match Self::store_path() {
+            Ok(path) => match fs::read_to_string(&path) {
+                Ok(raw) => match serde_json::from_str::<Self>(&raw) {
+                    Ok(parsed) => parsed,
+                    Err(_) => {
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        let quarantine = path.with_file_name(format!("freq-profile.corrupt-{ts}.json"));
+                        let _ = fs::copy(&path, &quarantine);
+                        let bak = path.with_extension("json.bak");
+                        fs::read_to_string(&bak)
+                            .ok()
+                            .and_then(|b| serde_json::from_str::<Self>(&b).ok())
+                            .unwrap_or_default()
+                    }
+                },
+                Err(_) => Self::default(),
+            },
+            Err(_) => Self::default(),
+        };
 
         // Transparently decrypt Windows DPAPI-protected credentials and flag legacy plaintext profiles for upgrade.
         let secrets_migrated = store.decrypt_all_secrets();
@@ -1261,6 +1278,14 @@ impl FreqProfileStore {
 
     pub fn save(&self) -> Result<(), String> {
         let path = Self::store_path()?;
+        if path.exists() {
+            if let Ok(meta) = fs::metadata(&path) {
+                if meta.len() > 2 {
+                    let bak_path = path.with_extension("json.bak");
+                    let _ = fs::copy(&path, &bak_path);
+                }
+            }
+        }
         let protected = self.clone_with_protected_secrets();
         let data = serde_json::to_string(&protected).map_err(|e| e.to_string())?;
         let tmp_path = path.with_extension("json.tmp");
