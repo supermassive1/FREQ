@@ -27,12 +27,15 @@
   let recentUnlockTimes = [];
   let versionClickCount = 0;
   let lastOverlayCat = null;
+  let counterRev = 0;
 
   function saveCounters() {
+    counterRev += 1;
     try { localStorage.setItem(COUNTERS_KEY, JSON.stringify(counters)); } catch {}
   }
 
   function saveEquipped(triggerCloud = true) {
+    counterRev += 1;
     try { localStorage.setItem(EQUIPPED_KEY, JSON.stringify(equipped)); } catch {}
     renderNameplateFlair();
     if (triggerCloud) {
@@ -44,6 +47,15 @@
     counters[key] = (Number(counters[key]) || 0) + delta;
     saveCounters();
     return counters[key];
+  }
+
+  function setMax(key, val) {
+    const num = Number(val) || 0;
+    if (num > (Number(counters[key]) || 0)) {
+      counters[key] = num;
+      saveCounters();
+    }
+    return Number(counters[key]) || 0;
   }
 
   function addUnique(key, val) {
@@ -66,6 +78,7 @@
 
   function getCounters() { return { ...counters }; }
   function getEquipped() { return { ...equipped }; }
+  function getRevision() { return counterRev; }
 
   function mergeRemoteCounters(remote = {}) {
     if (!remote || typeof remote !== "object") return;
@@ -300,10 +313,16 @@
     if ((theme === "Nordic" || theme === "WinterSnow") && (nowMo === 12 || nowMo === 1 || nowMo === 2)) setFlag("midwinterTheme");
     if (theme === "Synthwave" && nowHr >= 0 && nowHr < 4) setFlag("synthwaveMidnight");
 
-    const curTrack = state?.current_track || (Array.isArray(state?.queue) ? state.queue[state.queue_index] : null);
+    const curTrack =
+      (Array.isArray(state?.tracks) && Number.isInteger(state?.current_idx) ? state.tracks[state.current_idx] : null) ||
+      state?.current_track ||
+      (Array.isArray(state?.queue) ? state.queue[state.queue_index] : null);
     if (curTrack && state?.is_playing) {
       const ctTitle = String(curTrack.title || "");
-      const ctGenres = (curTrack.genres || []).join(" ").toLowerCase();
+      const ctGenres = [
+        ...(Array.isArray(curTrack.genres) ? curTrack.genres : []),
+        curTrack.genre || ""
+      ].join(" ").toLowerCase();
       if (theme === "Sakura" && /\b(bloom|petal|spring|sakura)\b/i.test(ctTitle)) setFlag("sakuraTitleMatch");
       if (theme === "Crimson" && /metal/i.test(ctGenres)) setFlag("crimsonMetal");
       if (theme === "Forest" && /(ambient|folk|acoustic)/i.test(ctGenres)) setFlag("forestChill");
@@ -311,7 +330,7 @@
     }
 
     const unlockedOtherCount = Object.keys(unlockedMap || {}).filter((id) => id !== "completionist_100").length;
-    const cloudSignedIn = window.FreqCloud?.isSignedIn?.() ? 1 : (Number(counters.cloudSignedIn) || 0);
+    const cloudSignedIn = (window.FreqCloud?.isSignedIn?.() || Boolean(window.FreqCloud?.getUser?.())) ? 1 : (Number(counters.cloudSignedIn) || 0);
     if (cloudSignedIn) setFlag("cloudSignedIn");
 
     const createdCount = Number(state?.playlists_created_count) || 0;
@@ -346,7 +365,7 @@
       cloudSignedIn,
       cloudDeviceCount: Math.max(1, Number(counters.cloudDeviceCount) || 1),
       spotifyImported: ((state?.spotify_playlists?.length || 0) + (state?.spotify_liked_tracks?.length || 0)) > 0 ? 1 : (Number(counters.spotifyImported) || 0),
-      lastfmConnected: state?.lastfm_username ? 1 : (Number(counters.lastfmConnected) || 0),
+      lastfmConnected: (state?.socials?.lastfm_connected || state?.socials?.lastfm_username || state?.lastfm_username) ? 1 : (Number(counters.lastfmConnected) || 0),
       subscribedArtists: (state?.subscribed_artists || []).length,
       eqOpens: Number(counters.eqOpens) || 0,
       localOpens: Number(counters.localOpens) || 0,
@@ -361,8 +380,8 @@
       lobbiesTotal: (Number(counters.lobbiesHosted) || 0) + (Number(counters.lobbiesJoined) || 0),
       socialMessages: Number(counters.socialMessages) || 0,
       tracksShared: Number(counters.tracksShared) || 0,
-      botConnected: Number(counters.botConnected) || 0,
-      botTracksQueued: Number(counters.botTracksQueued) || 0,
+      botConnected: (state?.socials?.discord_bot_in_voice || state?.socials?.discord_has_bot_token) ? 1 : (Number(counters.botConnected) || 0),
+      botTracksQueued: Math.max(Number(counters.botTracksQueued) || 0, Array.isArray(state?.socials?.discord_bot_queue) ? state.socials.discord_bot_queue.length : 0),
       botLateNight: Number(counters.botLateNight) || 0,
       flairEquipped,
       genreFlairEnabled: equipped.genreFlair && equipped.genreFlair !== "off" ? 1 : 0,
@@ -756,6 +775,9 @@
         addUnique("viewsVisited", navTab.dataset.tab);
         if (navTab.dataset.tab === "socials" || navTab.dataset.tab === "friends") bump("socialOpens");
         if (navTab.dataset.tab === "local") bump("localOpens");
+      } else if (t.closest("#btn-nav-local")) {
+        addUnique("viewsVisited", "local");
+        bump("localOpens");
       }
       const exploreNav = t.closest("[data-explore-nav]");
       if (exploreNav?.dataset?.exploreNav) {
@@ -768,7 +790,11 @@
       if (t.closest(".orbit-node, [data-orbit-artist]")) bump("orbitHops");
       if (t.closest(".iceberg-tag, .iceberg-chip, [data-iceberg-genre]")) bump("icebergClicks");
       if (t.closest("#btn-repeat, [data-action='repeat']")) bump("repeatToggles");
-      if (t.closest("#btn-mute, [data-action='mute']")) setFlag("mutedWhilePlaying");
+      if (t.closest("#btn-mute, [data-action='mute']")) {
+        if (!window.__freqLastState || window.__freqLastState.is_playing) {
+          setFlag("mutedWhilePlaying");
+        }
+      }
 
       // Version click Easter egg (Who Made This?)
       const verEl = t.closest("[id*='version'], .app-version, .about-version");
@@ -785,7 +811,7 @@
         if ([" ", "ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "m", "M", "k", "K"].includes(e.key)) {
           bump("keyShortcuts");
         }
-      } else if (e.key === "Enter" && e.target?.type === "search" || e.target?.id?.includes("search")) {
+      } else if (e.key === "Enter" && (e.target?.type === "search" || e.target?.id?.includes("search"))) {
         bump("searchCount");
         if (/^\s*freq\s*$/i.test(e.target?.value || "")) setFlag("searchedFreq");
       }
@@ -838,9 +864,11 @@
     recordUnlockBurst,
     getCounters,
     getEquipped,
+    getRevision,
     mergeRemoteCounters,
     mergeRemoteEquipped,
     bump,
+    setMax,
     setFlag,
     addUnique,
     noteTrackPlayed: (isShuffle) => {

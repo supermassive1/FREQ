@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.61) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.64) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.61) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.64) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -2417,7 +2417,10 @@
   let lastAchEvalSig = "";
   function evaluateAchievements(silent = false) {
     if (!state) return;
-    const achSig = `${silent ? 1 : 0}|${state.scrobbles?.length || 0}|${state.liked_tracks?.length || 0}|${state.playlists?.length || 0}|${state.subscribed_artists?.length || 0}|${state.spotify_playlists?.length || 0}|${state.spotify_liked_tracks?.length || 0}|${state.theme_mode || ""}|${state.lyrics_stage_opens || 0}|${state.cabin_visits_triggered || 0}|${state.abyssal_treasures_found || 0}|${Object.keys(state.unlocked_achievements || {}).length}|${Object.keys(localUnlockedAchievements || {}).length}`;
+    const achRev = window.FreqAchievements?.getRevision?.() || 0;
+    const cloudFlag = window.FreqCloud?.isSignedIn?.() ? 1 : 0;
+    const lfmFlag = (state.socials?.lastfm_connected || state.socials?.lastfm_username) ? 1 : 0;
+    const achSig = `${silent ? 1 : 0}|${state.scrobbles?.length || 0}|${state.liked_tracks?.length || 0}|${state.playlists?.length || 0}|${state.subscribed_artists?.length || 0}|${state.spotify_playlists?.length || 0}|${state.spotify_liked_tracks?.length || 0}|${state.theme_mode || ""}|${state.lyrics_stage_opens || 0}|${state.cabin_visits_triggered || 0}|${state.abyssal_treasures_found || 0}|${Object.keys(state.unlocked_achievements || {}).length}|${Object.keys(localUnlockedAchievements || {}).length}|${achRev}|${cloudFlag}|${lfmFlag}|${state.current_idx || 0}|${state.is_playing ? 1 : 0}`;
     if (achSig === lastAchEvalSig) return;
     lastAchEvalSig = achSig;
     const metrics = computeAchievementMetrics();
@@ -2438,6 +2441,7 @@
           invoke("record_achievement_unlock", { id: ach.id, unlockedAt: nowSec }).catch(() => {});
         }
         if (!silent) {
+          window.FreqAchievements?.recordUnlockBurst?.();
           achievementToastQueue.push(ach);
         }
       }
@@ -2449,6 +2453,7 @@
       } catch {
         // Ignore storage quota errors
       }
+      window.FreqAchievements?.renderNameplateFlair?.(merged, state);
     }
     if (!silent && achievementToastQueue.length) {
       drainAchievementToastQueue();
@@ -3603,7 +3608,7 @@
       invoke?.("check_for_updates", { manual: true }).catch(() => {});
       return;
     }
-    const curVer = state?.version || info.current_version || "0.5.61";
+    const curVer = state?.version || info.current_version || "0.5.64";
     const latestVer = info.latest_version || curVer;
     const inProgress = !!state?.update_in_progress;
     const pct = Math.max(0, Math.min(100, Number(state?.update_progress_pct || 0)));
@@ -4205,6 +4210,7 @@
           ? "Finish Setup"
           : "Connect Account";
     }
+    window.FreqAchievements?.renderNameplateFlair?.(getMergedUnlockedAchievements(), state);
 
     const sidebarTab = activeTab === "artist-info"
       ? (artistInfoReturn.tab || "stats")
@@ -12518,7 +12524,7 @@
 
   function openReleaseNotesModal(markSeenOnClose = true) {
     const rn = state?.release_notes || {};
-    const curVer = rn.current_version || state?.version || "0.5.61";
+    const curVer = rn.current_version || state?.version || "0.5.64";
     const sections = (Array.isArray(rn.sections) && rn.sections.length)
       ? rn.sections
       : [
@@ -16512,6 +16518,9 @@
 
     $("btn-prev").onclick = () => {
       if (!currentTrack()) return;
+      if ((state?.position_sec || 0) >= 4) {
+        window.FreqAchievements?.bump?.("replaysTriggered");
+      }
       if (isSpotifyMode()) spPrev();
       else {
         if (isNpVideoAudioActive()) {
@@ -16526,6 +16535,9 @@
     };
     $("btn-next").onclick = () => {
       if (!currentTrack()) return;
+      if (state?.is_playing && (state?.position_sec || 0) > 0 && (state?.position_sec || 0) < 25) {
+        window.FreqAchievements?.noteQuickSkip?.();
+      }
       if (isSpotifyMode()) spNext();
       else {
         if (isNpVideoAudioActive()) {
@@ -16537,6 +16549,9 @@
     };
     $("btn-dislike").onclick = () => {
       if (!currentTrack()) return;
+      if (state?.is_playing && (state?.position_sec || 0) > 0 && (state?.position_sec || 0) < 25) {
+        window.FreqAchievements?.noteQuickSkip?.();
+      }
       if (isSpotifyMode()) { spNext(); return; }
       invoke("rate_current_track", { rating: "dislike" });
       if (isNpVideoAudioActive()) {
@@ -17159,6 +17174,36 @@
         const prev = state;
         const next = ev.payload;
         state = next;
+        window.__freqLastState = next;
+
+        // Lightweight O(1) playback, queue & Discord bot milestone hooks + local audio handoff
+        if (next) {
+          if (next.is_playing && !prev?.is_playing) {
+            window.dispatchEvent(new CustomEvent("freq:remote-playback-started"));
+          }
+          const prevVid = prev?.tracks?.[prev?.current_idx]?.video_id || "";
+          const nextVid = next?.tracks?.[next?.current_idx]?.video_id || "";
+          if (nextVid && nextVid !== prevVid && next.is_playing) {
+            window.FreqAchievements?.noteTrackPlayed?.(Boolean(next.shuffle));
+          }
+          const prevQLen = prev?.tracks?.length || 0;
+          const nextQLen = next?.tracks?.length || 0;
+          if (prevQLen > 0 && nextQLen !== prevQLen) {
+            window.FreqAchievements?.bump?.("queueActions");
+          }
+          if (next.socials?.discord_bot_in_voice && !prev?.socials?.discord_bot_in_voice) {
+            window.FreqAchievements?.setFlag?.("botConnected");
+          }
+          const prevBotQ = prev?.socials?.discord_bot_queue?.length || 0;
+          const nextBotQ = next?.socials?.discord_bot_queue?.length || 0;
+          if (nextBotQ > prevBotQ) {
+            window.FreqAchievements?.bump?.("botTracksQueued", nextBotQ - prevBotQ);
+            const hr = new Date().getHours();
+            if (hr >= 0 && hr < 5) {
+              window.FreqAchievements?.setFlag?.("botLateNight");
+            }
+          }
+        }
 
         // Avoid tearing down heavy browsing pages (Library, Artist Discography, Settings, etc.)
         // on playback-only or background lyrics/status snapshots — eliminates scroll reset & DOM lag.
@@ -17513,19 +17558,22 @@
         pill.remove();
         if (!invoke) return;
         try {
-          await invoke("play_track", {
+          await invoke("play_or_inject_track", {
             track: {
+              id: handoff.video_id || `handoff-${Date.now()}`,
               video_id: handoff.video_id,
-              title: handoff.title,
+              title: handoff.title || "Track",
               artist: handoff.artist || "",
               album: handoff.album || "",
-              thumbnail: handoff.thumbnail || "",
-              duration_sec: handoff.duration_sec || 0
+              genre: handoff.genre || "",
+              thumbnail_url: handoff.thumbnail || handoff.thumbnail_url || "",
+              duration_sec: Math.max(0, Math.floor(Number(handoff.duration_sec) || 0)),
+              lyrics: []
             }
           });
           if (handoff.position_sec > 3) {
             setTimeout(() => {
-              invoke("seek_to", { seconds: Math.floor(handoff.position_sec) }).catch(() => {});
+              invoke("seek_to", { sec: Math.floor(handoff.position_sec) }).catch(() => {});
             }, 1400);
           }
         } catch (e) {
@@ -17635,6 +17683,7 @@
     async function pushAllLocalSlices(force = false) {
       const fc = window.FreqCloud;
       if (!fc || !fc.getUser() || !state) return;
+      if (!force && fc.isInitialPullDone && !fc.isInitialPullDone()) return;
 
       // 1. Settings slice
       const setPayload = {
@@ -17759,6 +17808,11 @@
       // Monotonically merge cloud achievements into local state
       window.FreqAchievements?.mergeRemoteCounters?.(slices.stats_and_achievements?.counters || {});
       window.FreqAchievements?.mergeRemoteEquipped?.(slices.stats_and_achievements?.equipped || null);
+      const remoteDevices = slices.stats_and_achievements?.devices || {};
+      const devCount = Object.keys(remoteDevices).length;
+      if (devCount > 0) {
+        window.FreqAchievements?.setMax?.("cloudDeviceCount", devCount);
+      }
       const cloudAch = slices.stats_and_achievements?.achievements || {};
       if (!state.unlocked_achievements) state.unlocked_achievements = {};
       for (const [id, ts] of Object.entries(cloudAch)) {
@@ -17770,6 +17824,7 @@
           invoke?.("record_achievement_unlock", { id, unlockedAt: ts }).catch(() => {});
         }
       }
+      evaluateAchievements(true);
 
       // Offer playback handoff if another device played more recently (within 24h)
       const h = slices.playback_handoff;

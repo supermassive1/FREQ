@@ -19,6 +19,9 @@
   let currentUser = null;
   let debounceTimers = {};
   let presenceRef = null;
+  let connectedRef = null;
+  let connectedHandler = null;
+  let initialPullDone = false;
 
   function userDoc(slice) {
     if (!currentUser) return null;
@@ -64,14 +67,21 @@
 
   async function pullAllSlices() {
     if (!currentUser) return null;
-    const slices = ["settings", "stats_and_achievements", "library", "playback_handoff", "history"];
-    const snaps = await Promise.all(slices.map((s) => userDoc(s).get()));
-    const result = {};
-    slices.forEach((s, idx) => {
-      result[s] = snaps[idx].exists ? snaps[idx].data() : null;
-    });
-    window.dispatchEvent(new CustomEvent("freq:cloud-profile-loaded", { detail: { uid: currentUser.uid, deviceId, slices: result } }));
-    return result;
+    try {
+      const slices = ["settings", "stats_and_achievements", "library", "playback_handoff", "history"];
+      const snaps = await Promise.all(slices.map((s) => userDoc(s).get()));
+      const result = {};
+      slices.forEach((s, idx) => {
+        result[s] = snaps[idx].exists ? snaps[idx].data() : null;
+      });
+      initialPullDone = true;
+      window.dispatchEvent(new CustomEvent("freq:cloud-profile-loaded", { detail: { uid: currentUser.uid, deviceId, slices: result } }));
+      return result;
+    } catch (err) {
+      initialPullDone = true;
+      console.warn("[FreqCloud] pullAllSlices failed:", err);
+      return null;
+    }
   }
 
   function syncSettings(patch) {
@@ -122,12 +132,22 @@
     else debounceWrite("handoff", write, 2000);
   }
 
+  function stopPresence() {
+    if (connectedRef && connectedHandler) {
+      try { connectedRef.off("value", connectedHandler); } catch {}
+    }
+    connectedRef = null;
+    connectedHandler = null;
+    presenceRef = null;
+  }
+
   function startPresence(profileMeta = {}) {
     if (!currentUser) return;
+    stopPresence();
     presenceRef = rtdb.ref(`presence/${currentUser.uid}`);
-    const connectedRef = rtdb.ref(".info/connected");
-    connectedRef.on("value", (snap) => {
-      if (snap.val() !== true) return;
+    connectedRef = rtdb.ref(".info/connected");
+    connectedHandler = (snap) => {
+      if (snap.val() !== true || !presenceRef || !currentUser) return;
       presenceRef.onDisconnect().set({
         online: false,
         lastSeen: window.firebase.database.ServerValue.TIMESTAMP,
@@ -140,7 +160,8 @@
         nowPlaying: profileMeta.nowPlaying || null,
         updatedAt: window.firebase.database.ServerValue.TIMESTAMP
       });
-    });
+    };
+    connectedRef.on("value", connectedHandler);
   }
 
   function updateNowPlayingPresence(trackMeta) {
@@ -169,11 +190,19 @@
     if (presenceRef) {
       await presenceRef.update({ online: false, lastSeen: window.firebase.database.ServerValue.TIMESTAMP }).catch(() => {});
     }
+    stopPresence();
+    initialPullDone = false;
     return auth.signOut();
   }
 
   auth.onAuthStateChanged(async (user) => {
     currentUser = user || null;
+    if (!currentUser) {
+      stopPresence();
+      initialPullDone = false;
+    } else {
+      initialPullDone = false;
+    }
     window.dispatchEvent(new CustomEvent("freq:cloud-auth", { detail: { user: currentUser, deviceId } }));
     if (currentUser) {
       startPresence();
@@ -187,6 +216,8 @@
     rtdb,
     deviceId,
     getUser: () => currentUser,
+    isSignedIn: () => Boolean(currentUser),
+    isInitialPullDone: () => initialPullDone,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,

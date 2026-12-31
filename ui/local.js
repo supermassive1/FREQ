@@ -11,7 +11,7 @@
   let tracks = [];
   let filteredTracks = [];
   let searchTerm = "";
-  let currentIdx = -1;
+  let activeTrack = null;
   let scanning = false;
 
   // Dedicated HTML5 audio + Web Audio EQ graph for local tracks
@@ -136,21 +136,27 @@
     }
   }
 
+  function getActiveFilteredIndex() {
+    if (!activeTrack) return -1;
+    return filteredTracks.findIndex((t) => t.id === activeTrack.id || t.stream_url === activeTrack.stream_url);
+  }
+
   function playTrackByIndex(idx) {
     if (idx < 0 || idx >= filteredTracks.length) return;
     const t = filteredTracks[idx];
-    currentIdx = idx;
+    activeTrack = t;
     const inv = getInvoke();
     if (inv) inv("pause_remote_player").catch(() => {});
     syncVolumeFromTransport();
     audio.src = t.stream_url;
     audio.play().then(() => applyLocalEq()).catch(() => {});
+    window.FreqAchievements?.noteTrackPlayed?.(false);
     renderView();
     updateDeck();
   }
 
   function togglePlayPause() {
-    if (!audio.src) {
+    if (!audio.src || !activeTrack) {
       if (filteredTracks.length > 0) playTrackByIndex(0);
       return;
     }
@@ -164,46 +170,62 @@
     updateDeck();
   }
 
-  
   // Sync active local track metadata & play/pause state to the bottom transport bar
   function syncBottomTransport(t, isPaused) {
     if (!t) return;
     try {
-      const titleEl = document.querySelector(".now-title, .player-title, #player-title, #np-title");
-      const artistEl = document.querySelector(".now-artist, .player-artist, #player-artist, #np-artist");
+      const bar = document.getElementById("transport-bar");
+      if (bar) bar.classList.remove("is-empty");
+      const titleEl = document.getElementById("mini-title") || document.querySelector(".now-title, .player-title, #player-title, #np-title");
+      const artistEl = document.getElementById("mini-sub") || document.querySelector(".now-artist, .player-artist, #player-artist, #np-artist");
       if (titleEl) titleEl.textContent = t.title;
       if (artistEl) artistEl.textContent = `${t.artist} • Local (${t.ext})`;
-      const timeEl = document.querySelector(".time-display, .player-time, #player-time");
-      if (timeEl && Number.isFinite(audio.duration)) {
+      const timeEl = document.getElementById("time-display") || document.querySelector(".time-display, .player-time, #player-time");
+      if (timeEl && Number.isFinite(audio.duration) && audio.duration > 0) {
         timeEl.textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(audio.duration)}`;
       }
-      const playBtn = document.querySelector("#btn-play-pause, .play-btn, .transport-play");
-      if (playBtn) playBtn.setAttribute("data-local-active", isPaused ? "paused" : "playing");
+      const scrubFill = document.getElementById("scrub-fill");
+      if (scrubFill && Number.isFinite(audio.duration) && audio.duration > 0) {
+        scrubFill.style.width = `${Math.min(100, Math.max(0, (audio.currentTime / audio.duration) * 100))}%`;
+      }
+      const playBtn = document.getElementById("btn-play") || document.querySelector("#btn-play-pause, .play-btn, .transport-play");
+      if (playBtn) {
+        playBtn.disabled = false;
+        playBtn.setAttribute("data-local-active", isPaused ? "paused" : "playing");
+      }
+      const playIcon = document.getElementById("play-icon");
+      if (playIcon) {
+        playIcon.innerHTML = isPaused
+          ? `<polygon points="7,5 19,12 7,19"/>`
+          : `<rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/>`;
+      }
     } catch {}
   }
+
   function updateDeck() {
     const deck = document.getElementById("local-deck");
-    if (!deck) return;
-    const t = currentIdx >= 0 ? filteredTracks[currentIdx] : null;
-    if (!t) {
-      deck.classList.add("hidden");
-      return;
+    const t = activeTrack;
+    if (deck) {
+      if (!t) {
+        deck.classList.add("hidden");
+        return;
+      }
+      deck.classList.remove("hidden");
+      const titleEl = document.getElementById("local-deck-title");
+      const metaEl = document.getElementById("local-deck-meta");
+      const playBtn = document.getElementById("local-deck-play");
+      const scrub = document.getElementById("local-deck-scrub");
+      const timeEl = document.getElementById("local-deck-time");
+      if (titleEl) titleEl.textContent = t.title;
+      if (metaEl) metaEl.textContent = `${t.artist} • ${t.album} (${t.ext})`;
+      if (playBtn) playBtn.textContent = audio.paused ? "▶ Play" : "❚❚ Pause";
+      if (scrub && Number.isFinite(audio.duration) && audio.duration > 0) {
+        scrub.max = String(Math.floor(audio.duration));
+        scrub.value = String(Math.floor(audio.currentTime || 0));
+      }
+      if (timeEl) timeEl.textContent = `${fmtTime(audio.currentTime)} / ${fmtTime(audio.duration)}`;
     }
-    deck.classList.remove("hidden");
-    const titleEl = document.getElementById("local-deck-title");
-    const metaEl = document.getElementById("local-deck-meta");
-    const playBtn = document.getElementById("local-deck-play");
-    const scrub = document.getElementById("local-deck-scrub");
-    const timeEl = document.getElementById("local-deck-time");
-    if (titleEl) titleEl.textContent = t.title;
-    if (metaEl) metaEl.textContent = `${t.artist} • ${t.album} (${t.ext})`;
-    if (playBtn) playBtn.textContent = audio.paused ? "▶ Play" : "❚❚ Pause";
-    if (scrub && Number.isFinite(audio.duration) && audio.duration > 0) {
-      scrub.max = String(Math.floor(audio.duration));
-      scrub.value = String(Math.floor(audio.currentTime || 0));
-    }
-    if (timeEl) timeEl.textContent = `{fmtTime(audio.currentTime)} / {fmtTime(audio.duration)}`;
-    syncBottomTransport(t, audio.paused);
+    if (t) syncBottomTransport(t, audio.paused);
   }
 
   function renderView() {
@@ -221,7 +243,7 @@
 
     const rows = filteredTracks.length
       ? filteredTracks.map((t, idx) => {
-          const active = idx === currentIdx && audio.src === t.stream_url;
+          const active = Boolean(activeTrack && (activeTrack.id === t.id || activeTrack.stream_url === t.stream_url));
           return `
             <div class="local-track-row ${active ? "is-playing" : ""}" data-local-idx="${idx}">
               <span class="local-col-num">${active ? (audio.paused ? "❚❚" : "▶") : idx + 1}</span>
@@ -253,7 +275,7 @@
 
         <div class="local-folders-bar">${folderChips}</div>
 
-        <div id="local-deck" class="local-deck ${currentIdx >= 0 ? "" : "hidden"}">
+        <div id="local-deck" class="local-deck ${activeTrack ? "" : "hidden"}">
           <div class="local-deck-info">
             <div id="local-deck-title" class="local-deck-title"></div>
             <div id="local-deck-meta" class="local-deck-meta"></div>
@@ -333,10 +355,13 @@
 
     document.getElementById("local-deck-play")?.addEventListener("click", togglePlayPause);
     document.getElementById("local-deck-prev")?.addEventListener("click", () => {
-      if (currentIdx > 0) playTrackByIndex(currentIdx - 1);
+      const idx = getActiveFilteredIndex();
+      if (idx > 0) playTrackByIndex(idx - 1);
+      else if (audio.currentTime > 3) { audio.currentTime = 0; window.FreqAchievements?.bump?.("replaysTriggered"); }
     });
     document.getElementById("local-deck-next")?.addEventListener("click", () => {
-      if (currentIdx + 1 < filteredTracks.length) playTrackByIndex(currentIdx + 1);
+      const idx = getActiveFilteredIndex();
+      if (idx >= 0 && idx + 1 < filteredTracks.length) playTrackByIndex(idx + 1);
     });
     document.getElementById("local-deck-scrub")?.addEventListener("input", (e) => {
       const v = Number(e.target.value);
@@ -393,14 +418,33 @@
       btn.addEventListener("click", hideLocalView);
     });
 
-    // Keep volume & EQ in sync
+    // Keep volume, EQ & bottom play button in sync
     document.getElementById("vol-slider")?.addEventListener("input", syncVolumeFromTransport);
     window.addEventListener("freq-eq-changed", (e) => applyLocalEq(e.detail));
 
+    document.getElementById("btn-play")?.addEventListener("click", (e) => {
+      const localActive = Boolean(activeTrack && audio.src && document.getElementById("btn-play")?.hasAttribute("data-local-active"));
+      if (localActive && (!audio.paused || !window.__freqLastState?.is_playing)) {
+        e.stopImmediatePropagation();
+        togglePlayPause();
+      }
+    }, true);
+
+    window.addEventListener("freq:remote-playback-started", () => {
+      if (!audio.paused) {
+        audio.pause();
+        document.getElementById("btn-play")?.removeAttribute("data-local-active");
+        updateDeck();
+      }
+    });
+
     audio.addEventListener("timeupdate", updateDeck);
     audio.addEventListener("loadedmetadata", updateDeck);
+    audio.addEventListener("play", updateDeck);
+    audio.addEventListener("pause", updateDeck);
     audio.addEventListener("ended", () => {
-      if (currentIdx + 1 < filteredTracks.length) playTrackByIndex(currentIdx + 1);
+      const idx = getActiveFilteredIndex();
+      if (idx >= 0 && idx + 1 < filteredTracks.length) playTrackByIndex(idx + 1);
       else updateDeck();
     });
   }

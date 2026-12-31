@@ -231,17 +231,27 @@ pub struct PlaylistFolder {
     pub playlist_ids: Vec<String>,
 }
 
+fn default_scrobble_platform() -> Platform {
+    Platform::YouTubeMusic
+}
+
 fn default_scrobble_duration() -> u32 {
     210
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScrobbleEntry {
+    #[serde(default = "default_scrobble_platform")]
     pub platform: Platform,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub artist: String,
+    #[serde(default)]
     pub album: String,
+    #[serde(default)]
     pub genres: Vec<String>,
+    #[serde(default)]
     pub timestamp: u64,
     #[serde(default)]
     pub video_id: String,
@@ -1135,7 +1145,7 @@ impl FreqProfileStore {
 
     fn decrypt_all_secrets(&mut self) -> bool {
         let mut migrated = false;
-        let fields: [&mut String; 10] = [
+        let fields: [&mut String; 12] = [
             &mut self.yt_auth.access_token,
             &mut self.yt_auth.refresh_token,
             &mut self.yt_auth.client_secret,
@@ -1146,6 +1156,8 @@ impl FreqProfileStore {
             &mut self.social_state.discord_access_token,
             &mut self.social_state.discord_refresh_token,
             &mut self.social_state.discord_bot_token,
+            &mut self.social_state.lastfm_session_key,
+            &mut self.social_state.lastfm_api_secret,
         ];
         for f in fields {
             let (plain, needs_mig) = Self::unprotect_secret_from_disk(f);
@@ -1169,6 +1181,8 @@ impl FreqProfileStore {
         copy.social_state.discord_access_token = Self::protect_secret_for_disk(&copy.social_state.discord_access_token);
         copy.social_state.discord_refresh_token = Self::protect_secret_for_disk(&copy.social_state.discord_refresh_token);
         copy.social_state.discord_bot_token = Self::protect_secret_for_disk(&copy.social_state.discord_bot_token);
+        copy.social_state.lastfm_session_key = Self::protect_secret_for_disk(&copy.social_state.lastfm_session_key);
+        copy.social_state.lastfm_api_secret = Self::protect_secret_for_disk(&copy.social_state.lastfm_api_secret);
         copy
     }
 

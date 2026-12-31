@@ -389,9 +389,7 @@ pub fn scan_folders(folders: &[String]) -> LocalScanResult {
             .then_with(|| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()))
     });
     if let Ok(mut map) = registry().lock() {
-        for (k, v) in reg_updates {
-            map.insert(k, v);
-        }
+        *map = reg_updates;
     }
     LocalScanResult { port, tracks }
 }

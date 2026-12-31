@@ -1383,6 +1383,7 @@ pub struct YouTubePlayerBridge {
     event_tx: Sender<PlayerEvent>,
     pub login_window_open: bool,
     pub spotify_login_window_open: bool,
+    last_eq: Option<(bool, f32, Vec<f32>)>,
 }
 
 impl YouTubePlayerBridge {
@@ -1398,6 +1399,7 @@ impl YouTubePlayerBridge {
                 event_tx,
                 login_window_open: false,
                 spotify_login_window_open: false,
+                last_eq: None,
             },
             event_rx,
         )
@@ -1452,6 +1454,15 @@ impl YouTubePlayerBridge {
         self.child = Some(child);
         self.stdin = stdin;
         logger::log_step("Headless audio engine spawned cleanly on demand.");
+        self.replay_cached_eq();
+    }
+
+    fn replay_cached_eq(&mut self) {
+        if let Some((enabled, preamp, bands)) = self.last_eq.clone() {
+            if enabled {
+                self.send_cmd(PlayerCmd::SetEq { enabled, preamp, bands });
+            }
+        }
     }
 
     fn send_cmd(&mut self, cmd: PlayerCmd) {
@@ -1470,6 +1481,7 @@ impl YouTubePlayerBridge {
             video_id: video_id.to_string(),
             volume_pct: volume.clamp(0.0, 1.0) * 100.0,
         });
+        self.replay_cached_eq();
     }
 
     pub fn load_fallback(&mut self, video_id: &str, volume: f32) {
@@ -1479,6 +1491,7 @@ impl YouTubePlayerBridge {
             video_id: video_id.to_string(),
             volume_pct: volume.clamp(0.0, 1.0) * 100.0,
         });
+        self.replay_cached_eq();
     }
 
     pub fn play(&mut self) {
@@ -1532,13 +1545,16 @@ impl YouTubePlayerBridge {
     }
 
     pub fn set_eq(&mut self, enabled: bool, preamp: f32, bands: Vec<f32>) {
+        let clamped_preamp = preamp.clamp(-12.0, 12.0);
+        let clamped_bands: Vec<f32> = bands.into_iter().take(10).map(|b| b.clamp(-12.0, 12.0)).collect();
+        self.last_eq = Some((enabled, clamped_preamp, clamped_bands.clone()));
         if self.child.is_none() {
             return;
         }
         self.send_cmd(PlayerCmd::SetEq {
             enabled,
-            preamp: preamp.clamp(-12.0, 12.0),
-            bands: bands.into_iter().take(10).map(|b| b.clamp(-12.0, 12.0)).collect(),
+            preamp: clamped_preamp,
+            bands: clamped_bands,
         });
     }
 

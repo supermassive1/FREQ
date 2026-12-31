@@ -6950,44 +6950,52 @@ fn record_achievement_unlock(
 
 #[tauri::command]
 fn merge_cloud_history(
+    app: AppHandle,
     state: State<'_, SharedState>,
     scrobbles: Vec<storage::ScrobbleEntry>,
     artist_counts: std::collections::HashMap<String, u64>,
     genre_counts: std::collections::HashMap<String, u64>,
     taste_seeds: Vec<String>,
 ) -> Result<(), String> {
-    let mut guard = state.lock().map_err(|e| e.to_string())?;
-    let mut seen: std::collections::HashSet<(u64, String, String)> = guard
-        .store
-        .scrobbles
-        .iter()
-        .map(|s| (s.timestamp, s.title.to_lowercase(), s.artist.to_lowercase()))
-        .collect();
-    for sc in scrobbles {
-        let key = (sc.timestamp, sc.title.to_lowercase(), sc.artist.to_lowercase());
-        if seen.insert(key) {
-            guard.store.scrobbles.push(sc);
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        let mut seen: std::collections::HashSet<(u64, String, String)> = guard
+            .store
+            .scrobbles
+            .iter()
+            .map(|s| (s.timestamp, s.title.to_lowercase(), s.artist.to_lowercase()))
+            .collect();
+        for sc in scrobbles {
+            if sc.title.trim().is_empty() && sc.artist.trim().is_empty() {
+                continue;
+            }
+            let key = (sc.timestamp, sc.title.to_lowercase(), sc.artist.to_lowercase());
+            if seen.insert(key) {
+                guard.store.scrobbles.push(sc);
+            }
         }
-    }
-    guard.store.scrobbles.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
-    if guard.store.scrobbles.len() > 2000 {
-        let drain_n = guard.store.scrobbles.len() - 2000;
-        guard.store.scrobbles.drain(0..drain_n);
-    }
-    for (k, v) in artist_counts {
-        let e = guard.store.artist_counts.entry(k).or_insert(0);
-        if v > *e { *e = v; }
-    }
-    for (k, v) in genre_counts {
-        let e = guard.store.genre_counts.entry(k).or_insert(0);
-        if v > *e { *e = v; }
-    }
-    for seed in taste_seeds {
-        if !seed.trim().is_empty() && !guard.store.taste_seeds.iter().any(|s| s.eq_ignore_ascii_case(&seed)) {
-            guard.store.taste_seeds.push(seed);
+        guard.store.scrobbles.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+        if guard.store.scrobbles.len() > 2500 {
+            let drain_n = guard.store.scrobbles.len() - 2500;
+            guard.store.scrobbles.drain(0..drain_n);
         }
+        for (k, v) in artist_counts {
+            let e = guard.store.artist_counts.entry(k).or_insert(0);
+            if v > *e { *e = v; }
+        }
+        for (k, v) in genre_counts {
+            let e = guard.store.genre_counts.entry(k).or_insert(0);
+            if v > *e { *e = v; }
+        }
+        for seed in taste_seeds {
+            if !seed.trim().is_empty() && !guard.store.taste_seeds.iter().any(|s| s.eq_ignore_ascii_case(&seed)) {
+                guard.store.taste_seeds.push(seed);
+            }
+        }
+        guard.store.rebuild_genre_counts();
+        let _ = guard.store.save();
     }
-    let _ = guard.store.save();
+    emit_snapshot(&app, state.inner());
     Ok(())
 }
 
@@ -7066,7 +7074,8 @@ async fn get_artist_orbit(
     origin_artist: Option<String>,
     force_refresh: Option<bool>,
 ) -> Result<lastfm::ArtistOrbitResult, String> {
-    let Some(_sf_permit) = singleflight::try_acquire_discovery("get_artist_orbit") else {
+    let sf_key = format!("get_artist_orbit:{}", artist_name.trim().to_ascii_lowercase());
+    let Some(_sf_permit) = singleflight::try_acquire_discovery(sf_key) else {
         return Err("Discovery request already in progress.".to_string());
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -7087,7 +7096,8 @@ async fn get_genre_iceberg(
     genre_name: String,
     force_refresh: Option<bool>,
 ) -> Result<lastfm::GenreIcebergResult, String> {
-    let Some(_sf_permit) = singleflight::try_acquire_discovery("get_genre_iceberg") else {
+    let sf_key = format!("get_genre_iceberg:{}", genre_name.trim().to_ascii_lowercase());
+    let Some(_sf_permit) = singleflight::try_acquire_discovery(sf_key) else {
         return Err("Discovery request already in progress.".to_string());
     };
     tauri::async_runtime::spawn_blocking(move || {

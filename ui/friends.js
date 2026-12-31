@@ -56,6 +56,10 @@
     return state.friends.some((f) => String(f.handle || "").trim().toLowerCase() === norm);
   }
 
+  function syncFriendsAch() {
+    window.FreqAchievements?.setMax?.("friendsCount", Array.isArray(state.friends) ? state.friends.length : 0);
+  }
+
   function addFriendByHandle(handle) {
     let val = String(handle || "").trim();
     if (!val) return false;
@@ -66,9 +70,23 @@
     state.activeFriendId = id;
     state.messages[id] = [];
     saveState(state);
+    syncFriendsAch();
     renderLobbyDock();
     renderCard();
     return true;
+  }
+
+  function removeFriendById(id) {
+    const idx = state.friends.findIndex((f) => f.id === id);
+    if (idx < 0) return;
+    state.friends.splice(idx, 1);
+    delete state.messages[id];
+    if (state.activeFriendId === id) {
+      state.activeFriendId = state.friends[0]?.id || null;
+    }
+    saveState(state);
+    renderLobbyDock();
+    renderCard();
   }
 
   function closeHandleMenu() {
@@ -293,6 +311,8 @@
         ts: Date.now()
       });
       saveState(state);
+      window.FreqAchievements?.bump?.("socialMessages");
+      if (kind === "track") window.FreqAchievements?.bump?.("tracksShared");
       renderLobbyDock();
       document.getElementById("fr-dock-input")?.focus();
     };
@@ -384,13 +404,14 @@
 
     const friendRows = state.friends.length
       ? state.friends.map((f) => `
-          <button type="button" class="fr-friend-row ${activeFriend?.id === f.id ? "active" : ""}" data-fr-id="${esc(f.id)}">
+          <div class="fr-friend-row ${activeFriend?.id === f.id ? "active" : ""}" data-fr-id="${esc(f.id)}" data-fr-handle="${esc(f.handle)}" role="button" tabindex="0" title="Click to chat · Right-click for options">
             <span class="fr-dot ${f.online ? "online" : ""}"></span>
             <div class="fr-f-meta">
               <div class="fr-f-name">${esc(f.handle)}</div>
               <div class="fr-f-status">${esc(f.listening || (f.online ? "Online" : "Offline"))}</div>
             </div>
-          </button>
+            <button type="button" class="fr-icon-btn danger fr-rm-friend" data-fr-remove="${esc(f.id)}" title="Remove ${esc(f.handle)}" aria-label="Remove ${esc(f.handle)}">&times;</button>
+          </div>
         `).join("")
       : `<div class="fr-empty">No friends added yet. Share your invite code or add a friend's <code>@handle</code>.</div>`;
 
@@ -483,15 +504,12 @@
     });
 
     document.getElementById("fr-btn-add")?.addEventListener("click", () => {
-      let val = (document.getElementById("fr-add-input")?.value || "").trim();
+      const inp = document.getElementById("fr-add-input");
+      const val = (inp?.value || "").trim();
       if (!val) return;
-      if (!val.startsWith("@") && !val.toUpperCase().startsWith("FREQ-")) val = "@" + val;
-      const id = "f_" + Date.now();
-      state.friends.push({ id, handle: val, online: false, listening: "" });
-      state.activeFriendId = id;
-      state.messages[id] = [];
-      saveState(state);
-      renderCard();
+      if (addFriendByHandle(val) && inp) {
+        inp.value = "";
+      }
     });
 
     document.getElementById("fr-btn-open-lobby")?.addEventListener("click", () => {
@@ -506,6 +524,7 @@
       state.lobbyCollapsed = false;
       state.lobbyMessages = [];
       saveState(state);
+      window.FreqAchievements?.bump?.("lobbiesHosted");
       renderCard();
     });
 
@@ -518,6 +537,7 @@
       state.lobbyCollapsed = false;
       state.lobbyMessages = [];
       saveState(state);
+      window.FreqAchievements?.bump?.("lobbiesJoined");
       renderCard();
     });
 
@@ -527,6 +547,13 @@
       state.lobbyCollapsed = false;
       saveState(state);
       renderCard();
+    });
+
+    card.querySelectorAll("[data-fr-remove]").forEach((rmBtn) => {
+      rmBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        removeFriendById(rmBtn.dataset.frRemove);
+      });
     });
 
     card.querySelectorAll("[data-fr-id]").forEach((btn) => {
@@ -542,6 +569,8 @@
       if (!state.messages[activeFriend.id]) state.messages[activeFriend.id] = [];
       state.messages[activeFriend.id].push({ from: "me", kind, text: text.trim(), ts: Date.now() });
       saveState(state);
+      window.FreqAchievements?.bump?.("socialMessages");
+      if (kind === "track") window.FreqAchievements?.bump?.("tracksShared");
       renderCard();
     };
 
@@ -555,6 +584,7 @@
         state.lobbyCode = genCode();
         state.lobbyRole = "host";
         state.lobbyCollapsed = false;
+        window.FreqAchievements?.bump?.("lobbiesHosted");
       }
       pushMsg("lobby", `Join my Listening Lobby: ${state.lobbyCode}`);
     });
@@ -574,9 +604,33 @@
   }
 
   function init() {
+    syncFriendsAch();
+    // Delegated context-menu & quick-add listeners for lobby/friends @handles
+    document.addEventListener("contextmenu", (e) => {
+      const target = e.target?.closest?.("[data-fr-handle]");
+      if (target?.dataset?.frHandle) {
+        openHandleMenu(e, target.dataset.frHandle);
+      }
+    });
+    document.addEventListener("click", (e) => {
+      const quickAdd = e.target?.closest?.("[data-fr-quick-add]");
+      if (quickAdd?.dataset?.frQuickAdd) {
+        e.stopPropagation();
+        addFriendByHandle(quickAdd.dataset.frQuickAdd);
+      }
+    });
+
     const main = document.getElementById("main-view");
     if (main) {
-      const obs = new MutationObserver(() => renderCard());
+      const obs = new MutationObserver(() => {
+        const isSocials = !!main.querySelector(".dc-connect-panel, .dc-account-bar, .socials-grid, .socials-field");
+        const hasCard = !!document.getElementById("freq-friends-card");
+        if (isSocials && !hasCard) {
+          renderCard();
+        } else if (!isSocials && hasCard) {
+          document.getElementById("freq-friends-card")?.remove();
+        }
+      });
       obs.observe(main, { childList: true });
     }
     renderCard();
