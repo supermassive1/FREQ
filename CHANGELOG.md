@@ -1,3 +1,9 @@
+## v0.5.69 — 2027-01-01
+- **Community QA & Now Playing**: Fixed track verification lookup on Now Playing ("Verify ✓") and fixed real-time inline lyric synchronization on the Now Playing Lyrics tab.
+- **Windows Taskbar Mini Controls**: Hovering the FREQ icon on the Windows taskbar now provides native Previous, Play/Pause, and Next transport buttons.
+- **WoW-Style Achievement Indicator**: Added an animated golden `?` quest notification badge beside your username whenever new achievements are unlocked.
+- **2-Step Google & Optional FREQ Cloud Setup**: Streamlined account connection into Step 1 (Google OAuth with explicit scope disclosure, "Hell yeah" confirmation, and merged Ad-Free YouTube Premium/Music session) and Step 2 (Optional FREQ Cloud account with password reset, registration date, and obfuscated database storage).
+- **Artist Pages, Launcher, Stats & Socials**: Discography now opens to Albums first with a clean playlist-only "In Your Playlists" dropdown underneath; updated Launcher Hub platform badges (YouTube Music Beta / Connected, other platforms In Development); added local-storage privacy banner on Stats; moved FREQ Friends & Chat above Discord/Instagram with a compact Lobby bar; fixed Instagram Story export with scrub-bar timestamps and `lowfrequency.web.app` footer; auto-flips owned Spotify playlists to Public on OAuth connect and launches playlist migration.
 ## v0.5.68 (2026-12-31)
 - **Low Frequency Lyrics Visualizer (ui/low-frequency-viz.js):** Added the signature launcher sine-wave + bokeh motes animation to the Lyrics Stage with smooth, randomized cross-fades across FREQ's theme palettes and a quick toggle inside Stage Options.
 ## v0.5.67 (2026-12-31)

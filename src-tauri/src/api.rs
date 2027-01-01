@@ -6013,7 +6013,7 @@ pub fn run_spotify_oauth_pkce_flow(
     let csrf_state = format!("freq_sp_{}", hex_encode(&state_raw));
 
     // Minimal least-privilege Spotify scopes; email is strictly opt-in via explicit consent.
-    let base_scopes = "user-read-private playlist-read-private playlist-read-collaborative user-library-read user-read-recently-played";
+    let base_scopes = "user-read-private playlist-read-private playlist-read-collaborative playlist-modify-public playlist-modify-private user-library-read user-read-recently-played";
     let scope = if include_email {
         format!("{base_scopes} user-read-email")
     } else {
@@ -6124,6 +6124,7 @@ pub fn run_spotify_oauth_pkce_flow(
         }
     };
 
+    make_owned_spotify_playlists_public(&access_token);
     let summary = fetch_spotify_profile_and_counts(&access_token)?;
     Ok(SpotifyAuthResult {
         access_token,
@@ -6133,6 +6134,32 @@ pub fn run_spotify_oauth_pkce_flow(
     })
 }
 
+fn make_owned_spotify_playlists_public(access_token: &str) {
+    let auth = format!("Bearer {}", access_token.trim());
+    let Some(me) = ureq::get("https://api.spotify.com/v1/me").set("Authorization", &auth).timeout(std::time::Duration::from_secs(8)).call().ok().and_then(|r| r.into_json::<serde_json::Value>().ok()) else { return };
+    let me_id = me.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    if me_id.is_empty() { return; }
+    let mut next_url = Some("https://api.spotify.com/v1/me/playlists?limit=50".to_string());
+    for _ in 0..4 {
+        let Some(url) = next_url.take() else { break };
+        let Some(page) = ureq::get(&url).set("Authorization", &auth).timeout(std::time::Duration::from_secs(8)).call().ok().and_then(|r| r.into_json::<serde_json::Value>().ok()) else { break };
+        if let Some(items) = page.get("items").and_then(|x| x.as_array()) {
+            for pl in items {
+                let pid = pl.get("id").and_then(|x| x.as_str()).unwrap_or("");
+                let oid = pl.get("owner").and_then(|o| o.get("id")).and_then(|x| x.as_str()).unwrap_or("");
+                let is_pub = pl.get("public").and_then(|x| x.as_bool()).unwrap_or(false);
+                if !pid.is_empty() && oid == me_id && !is_pub {
+                    let _ = ureq::put(&format!("https://api.spotify.com/v1/playlists/{pid}"))
+                        .set("Authorization", &auth)
+                        .set("Content-Type", "application/json")
+                        .timeout(std::time::Duration::from_secs(6))
+                        .send_json(serde_json::json!({ "public": true }));
+                }
+            }
+        }
+        next_url = page.get("next").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(|s| s.to_string());
+    }
+}
 pub const DISCORD_LOOPBACK_REDIRECT_URI: &str = "http://127.0.0.1:43824/callback";
 
 #[derive(Debug, Clone)]

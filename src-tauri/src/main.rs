@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod taskbar;
 mod api;
 mod lastfm;
 mod logger;
@@ -6483,6 +6484,7 @@ fn main() {
         .manage(shared_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
+            taskbar::init_taskbar_controls(&app_handle);
             let state_bg = Arc::clone(&state_for_events);
 
             let _ = thread::Builder::new().name("player-events".to_string()).spawn(move || {
@@ -6498,7 +6500,7 @@ fn main() {
                         PlayerEvent::DebugLog { category, message } => {
                             logger::log_event(&category, &message);
                         }
-                        PlayerEvent::State { playing, current_time, duration } => {
+                        PlayerEvent::State { playing, current_time, duration } => { taskbar::set_playing_state(playing);
                             let mut need_dur_lyrics_resync = false;
                             let mut should_scrobble = None;
                             let mut suppress_native_tick = false;

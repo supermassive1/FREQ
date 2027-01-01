@@ -1141,7 +1141,7 @@
     const isLearned = learnedSet.has(item.id);
     const highlights = Array.isArray(item.highlights) ? item.highlights : [];
 
-    backdrop.classList.add("modal-backdrop--ig");
+    backdrop.classList.add("modal-backdrop--ig"); backdrop.classList.remove("hidden");
     card.classList.add("modal-card--guide", "modal-card--guide-explainer");
     card.style.maxWidth = "560px";
 
@@ -1233,7 +1233,7 @@
     let searchQuery = "";
     const learnedSet = getLearnedGuideTerms();
 
-    backdrop.classList.add("modal-backdrop--ig");
+    backdrop.classList.add("modal-backdrop--ig"); backdrop.classList.remove("hidden");
     card.classList.add("modal-card--guide");
     card.style.maxWidth = "680px";
 
@@ -3999,10 +3999,10 @@
     const platforms = [
       {
         id: "YouTubeMusic",
-        name: "YouTube Music",
-        stateLabel: state.signed_in ? "Ready" : "Active",
-        stateClass: "live",
-        detail: state.signed_in ? (ytUser || "Signed in") : "Sign in or browse",
+        name: "YouTube Music · Beta",
+        stateLabel: state.signed_in ? "Connected" : "Beta",
+        stateClass: state.signed_in ? "live" : "dev",
+        detail: state.signed_in ? (ytUser || "Connected") : "Connect Google or browse",
         accent: "#ff0033",
         status: "active",
         icon: `<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><polygon points="9,6 19,12 9,18"/></svg>`
@@ -4010,31 +4010,31 @@
       {
         id: "Spotify",
         name: "Spotify",
-        stateLabel: state.spotify_signed_in ? "Connected" : "Beta",
-        stateClass: state.spotify_signed_in ? "live" : "dev",
-        detail: state.spotify_signed_in ? (state.spotify_account || "Signed in") : "Email sign-in",
+        stateLabel: "In Development",
+        stateClass: "dev",
+        detail: "Available in Settings -> Accounts",
         accent: "#1db954",
-        status: "active",
+        status: "dev",
         icon: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 9.5c4.5-1.5 10.5-1.2 14.5 1"/><path d="M6.5 13.5c3.5-1.1 8.2-.9 11.5.8"/><path d="M8 17.2c2.6-.7 6.1-.6 8.5.6"/></svg>`
       },
       {
         id: "AppleMusic",
         name: "Apple Music",
-        stateLabel: "Coming soon",
-        stateClass: "soon",
+        stateLabel: "In Development",
+        stateClass: "dev",
         detail: "",
         accent: "#fa243c",
-        status: "soon",
+        status: "dev",
         icon: `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></svg>`
       },
       {
         id: "AmazonMusic",
         name: "Amazon Music",
-        stateLabel: "Coming soon",
-        stateClass: "soon",
+        stateLabel: "In Development",
+        stateClass: "dev",
         detail: "",
         accent: "#00a8e1",
-        status: "soon",
+        status: "dev",
         icon: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 16c4.5 3 11.5 3 16 0"/><path d="M17 14.5l3 1.5-1.5 3"/><path d="M9 12V7l6-1.5V11"/></svg>`
       }
     ];
@@ -4083,7 +4083,7 @@
           } else {
             openAccountModal();
           }
-        } else if (pid === "Spotify") {
+        } else if (pid === "Spotify_Launcher_Disabled") {
           invoke("update_settings", { patch: { remember_platform: remember } });
           invoke("set_active_platform", { platform: "Spotify" }).catch(() => {});
           if (state.spotify_signed_in) {
@@ -4092,7 +4092,7 @@
             openSpotifyModal({ fromLauncher: true });
           }
         } else {
-          showToast(`${pid.replace(/([A-Z])/g, " $1").trim()} integration is coming soon!`, false);
+          showToast(`${pid.replace(/([A-Z])/g, " $1").trim()} is currently in development.`, false);
         }
       });
     });
@@ -4204,13 +4204,12 @@
     } else {
       dot.className = "status-dot " + (fullyConnected ? "connected" : state.signed_in ? "partial" : "");
       accBtn.className = "account-pill" + (state.signed_in ? "" : " disconnected");
-      $("account-label").textContent = fullyConnected
-        ? (getPreferredUserName() || "Connected")
-        : state.signed_in
-          ? "Finish Setup"
-          : "Connect Account";
+      $("account-label").textContent = state.signed_in
+        ? (getPreferredUserName() || "Google Connected")
+        : "Connect Google Account";
     }
     window.FreqAchievements?.renderNameplateFlair?.(getMergedUnlockedAchievements(), state);
+    if (typeof syncWowAchievementQuestBadge === "function") syncWowAchievementQuestBadge();
 
     const sidebarTab = activeTab === "artist-info"
       ? (artistInfoReturn.tab || "stats")
@@ -5846,13 +5845,13 @@
         ...(state?.spotify_playlists || []).map((pl) => ({ sourceTitle: pl.title, tracks: pl.tracks || [] }))
       ];
     }
-    return [
-      { sourceTitle: "Liked Music", tracks: state?.liked_tracks || [] },
-      ...(state?.playlists || []).map((pl) => ({
-        sourceTitle: pl.title,
-        tracks: collectionCache[`pl:${pl.id}`] || []
-      }))
-    ];
+    const plSources = (state?.playlists || []).map((pl) => ({
+      sourceTitle: pl.title,
+      tracks: collectionCache[`pl:${pl.id}`] || []
+    }));
+    return plSources.some((s) => s.tracks.length > 0)
+      ? plSources
+      : [{ sourceTitle: "Liked Music", tracks: state?.liked_tracks || [] }];
   }
 
   let libraryPrefetchRenderTimer = null;
@@ -5976,7 +5975,7 @@
       loading: true,
       error: null,
       data: null,
-      activeTab: "all",
+      activeTab: "albums",
       expandedReleaseId: null,
       expandedRelease: null,
       expandedTracksLoading: false,
@@ -6246,7 +6245,7 @@
       (savedTracks || []).map((t) => String(t.title || "").trim().toLowerCase()).filter(Boolean)
     );
 
-    const tab = ds.activeTab || "all";
+    const tab = ds.activeTab || "albums";
     const renderGroup = (label, list) => {
       const remaining = ds.expandedReleaseId
         ? list.filter((r) => r.id !== ds.expandedReleaseId)
@@ -6591,7 +6590,17 @@
       })
     ].join("");
 
+    const showLocalStatsAlert = !window.FreqCloud?.isSignedIn?.();
     main.innerHTML = `
+      ${showLocalStatsAlert ? `
+        <div class="panel-box" style="margin-bottom:16px;padding:12px 16px;border:1px solid rgba(251,191,36,0.38);background:rgba(251,191,36,0.08);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+          <div style="font-size:12.5px;line-height:1.55;color:var(--text)">
+            <strong style="color:#fbbf24">Local Statistics Mode:</strong> Your listening stats are currently stored locally on this PC only. To keep persistent stats across multiple devices, register a FREQ account.
+            <span style="display:block;color:var(--text-muted);font-size:11.5px;margin-top:2px">Privacy disclaimer: No personal profile information is stored — synced analytics are keyed &amp; obfuscated in the database.</span>
+          </div>
+          <button type="button" class="btn-primary" id="stats-register-freq-btn" style="flex-shrink:0;font-size:12px;padding:7px 13px">Register FREQ Account</button>
+        </div>
+      ` : ""}
       <div class="shelf-header">
         <div>
           <div class="shelf-kicker" style="color:#4ade80">SPOTIFY COLLECTION</div>
@@ -7130,12 +7139,16 @@
           <div class="collection-edit-banner">
             <span><strong>Editing playlist</strong> — click <strong>Remove</strong> on any song to take it out of <em>${esc(cv.title)}</em>, or rename / delete the playlist above.</span>
             <button type="button" class="btn-secondary" id="btn-col-edit-done" style="height:28px;padding:0 12px;font-size:12px">Done</button>
-          </div>
-        ` : ""}
+          ` + (isArtistPage ? `</div></details>` : `</div>`) : ""}
 
-        ${(!isArtistPage || tracks.length > 0 || cv.loading || cv.error) ? `
-          <div class="panel-box" style="padding:14px">
-            ${isArtistPage && tracks.length ? `<div class="artist-saved-tracks-head">In Your Playlists</div>` : ""}
+        ${(!isArtistPage || tracks.length > 0 || cv.loading || cv.error) ? (isArtistPage ? `
+          <details class="panel-box artist-playlists-dropdown" style="padding:12px 16px;margin-top:14px">
+            <summary style="cursor:pointer;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:space-between;list-style:none">
+              <span>In Your Playlists <span style="opacity:.65;font-weight:500;font-size:12.5px;margin-left:6px">(${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}${cv.subtitle ? ` · ${esc(cv.subtitle)}` : ""})</span></span>
+              <span style="font-size:12px;color:var(--text-muted)">▼ Show / Hide</span>
+            </summary>
+            <div style="margin-top:12px">
+        ` : `<div class="panel-box" style="padding:14px">`) + `
             ${cv.loading
               ? `<div style="padding:28px 16px;text-align:center;color:var(--text-muted);font-size:13.5px">Loading tracks for ${esc(cv.title)}...</div>`
               : cv.error
@@ -7176,10 +7189,7 @@
                       }).join("")}
                     </div>`
             }
-          </div>
-        ` : ""}
-
-        ${isArtistPage ? renderArtistDiscographySection(cv, tracks, isSpCol) : ""}
+          ` + (isArtistPage ? `</div></details>` : `</div>`) : ""}
       </div>
     `;
 
@@ -7366,7 +7376,17 @@
     const topArtists = [...artistMap.values()].sort((a, b) => b.count - a.count).slice(0, 12);
     const topGenres = [...genreMap.entries()].sort((a, b) => b[1] - a[1]);
 
+    const showLocalStatsAlert = !window.FreqCloud?.isSignedIn?.();
     main.innerHTML = `
+      ${showLocalStatsAlert ? `
+        <div class="panel-box" style="margin-bottom:16px;padding:12px 16px;border:1px solid rgba(251,191,36,0.38);background:rgba(251,191,36,0.08);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+          <div style="font-size:12.5px;line-height:1.55;color:var(--text)">
+            <strong style="color:#fbbf24">Local Statistics Mode:</strong> Your listening stats are currently stored locally on this PC only. To keep persistent stats across multiple devices, register a FREQ account.
+            <span style="display:block;color:var(--text-muted);font-size:11.5px;margin-top:2px">Privacy disclaimer: No personal profile information is stored — synced analytics are keyed &amp; obfuscated in the database.</span>
+          </div>
+          <button type="button" class="btn-primary" id="stats-register-freq-btn" style="flex-shrink:0;font-size:12px;padding:7px 13px">Register FREQ Account</button>
+        </div>
+      ` : ""}
       <div class="shelf-header">
         <div>
           <div class="shelf-kicker" style="color:#4ade80">SPOTIFY DISCOVERY</div>
@@ -9975,8 +9995,9 @@
         showToast("Sign in to FREQ Cloud to verify tracks.", true);
         return;
       }
-      const tr = state?.current_track || state?.tracks?.[state?.current_index];
-      const videoId = tr?.video_id || tr?.id || "";
+      const tr = currentTrack() || state?.current_track || state?.tracks?.[state?.current_idx ?? state?.current_index ?? 0];
+      const rawVid = String(tr?.video_id || tr?.id || "").trim();
+      const videoId = (!isSpotifyMode() && rawVid && !rawVid.startsWith("spotify:")) ? rawVid : "";
       if (!videoId) {
         showToast("No active YouTube track to verify.", true);
         return;
@@ -10008,7 +10029,7 @@
         btn.disabled = false;
       }
     });
-    window.FreqQA?.syncNowPlaying?.(state?.current_track || state?.tracks?.[state?.current_index], state?.tracks || []);
+    window.FreqQA?.syncNowPlaying?.(currentTrack() || state?.tracks?.[state?.current_idx ?? 0], state?.tracks || []);
     $("np-video-back-art")?.addEventListener("click", () => {
       releaseNpVideoAudioOwnership({ resumeNative: true });
       npMediaTab = "art";
@@ -10581,7 +10602,17 @@
     const unlockedMap = getMergedUnlockedAchievements();
     const unlockedCount = ACHIEVEMENTS_CATALOG.filter((a) => !!unlockedMap[a.id]).length;
 
+    const showLocalStatsAlert = !window.FreqCloud?.isSignedIn?.();
     main.innerHTML = `
+      ${showLocalStatsAlert ? `
+        <div class="panel-box" style="margin-bottom:16px;padding:12px 16px;border:1px solid rgba(251,191,36,0.38);background:rgba(251,191,36,0.08);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+          <div style="font-size:12.5px;line-height:1.55;color:var(--text)">
+            <strong style="color:#fbbf24">Local Statistics Mode:</strong> Your listening stats are currently stored locally on this PC only. To keep persistent stats across multiple devices, register a FREQ account.
+            <span style="display:block;color:var(--text-muted);font-size:11.5px;margin-top:2px">Privacy disclaimer: No personal profile information is stored — synced analytics are keyed &amp; obfuscated in the database.</span>
+          </div>
+          <button type="button" class="btn-primary" id="stats-register-freq-btn" style="flex-shrink:0;font-size:12px;padding:7px 13px">Register FREQ Account</button>
+        </div>
+      ` : ""}
       <div class="shelf-header">
         <div>
           <div class="shelf-kicker" ${spotifyMode ? 'style="color:#4ade80"' : ""}>${spotifyMode ? "SPOTIFY LISTENING ANALYTICS" : "LISTENING ANALYTICS"}</div>
@@ -12379,6 +12410,9 @@
   }
 
   function updateActiveLyric(forceScroll = false) {
+    if (activeTab === "nowplaying" && npMediaTab === "lyrics") {
+      updateNpInlineLyrics(forceScroll);
+    }
     if (!stageOpen || !state?.lyrics?.lines?.length) return;
     const nowMs = performance.now();
     if (!forceScroll && nowMs - lastStageFrameMs < 16.6) return; // Hard 60 FPS cap
@@ -13127,135 +13161,185 @@
     renderModalBody();
   }
 
-  function openAccountModal() {
+  function openAccountModal(opts = {}) {
+    const focusStep2 = !!opts?.focusFreqCloud;
     const card = $("modal-card");
-    card.style.maxWidth = "";
+    card.style.maxWidth = "560px";
     card.classList.add("modal-card--connect");
-    const oauthReady = state.yt_oauth_configured !== false;
-    const showAdvOpen = !oauthReady;
+    const fc = window.FreqCloud;
+    const cloudUser = fc?.getUser?.() || null;
+    const regDate = fc?.getRegisteredDateFormatted?.() || "";
+    let googleAck = !!state.signed_in;
+
     card.innerHTML = `
       <div class="modal-connect-head">
         <div>
-          <h2>Connect Music Platforms</h2>
-          <p class="modal-connect-sub">Sign-in is optional — FREQ plays music without an account. Connect to sync your library.</p>
+          <h2>Connect Google Account</h2>
+          <p class="modal-connect-sub">Two quick steps — connect YouTube Music, then optionally enable cross-device FREQ Cloud stats.</p>
         </div>
         <button type="button" id="m-close-x" class="modal-connect-x" aria-label="Close">✕</button>
       </div>
 
       <div class="modal-scroll-body">
-        <div class="modal-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <strong>1. YouTube Music Library (Google OAuth)</strong>
-            <span style="color:${state.signed_in ? "var(--green)" : "var(--text-muted)"};font-weight:600;font-size:12px">${state.signed_in ? "Connected" : "Optional"}</span>
+        <!-- STEP 1: GOOGLE OAUTH + MERGED AD-FREE YOUTUBE PREMIUM/MUSIC SESSION -->
+        <div class="modal-section" id="m-step1-google">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">
+            <strong>Step 1 · Connect Google &amp; YouTube Music (Ad-Free Session Included)</strong>
+            <span style="color:${state.signed_in ? "var(--green)" : "#fbbf24"};font-weight:700;font-size:12px">${state.signed_in ? "Connected" : "Step 1"}</span>
           </div>
 
-          <div class="connect-privacy-bar">
-            <strong>Privacy first:</strong> Playlists &amp; likes only — stored locally on this PC. FREQ never reads contacts, comments, or uploads.
-            <span style="opacity:0.85"> (Google labels playlist write access as &ldquo;Manage YouTube&rdquo;.)</span>
+          <div class="connect-privacy-bar" style="line-height:1.55;margin-bottom:10px">
+            <strong>Explicit Google Permissions Requested:</strong>
+            <ul style="margin:6px 0 6px 18px;padding:0;font-size:12px">
+              <li><code>https://www.googleapis.com/auth/youtube</code> (or <code>youtube.readonly</code> if Read-Only is selected) — required by Google to read your playlists/likes and save playlist edits.</li>
+              <li>Optional: <code>userinfo.email</code> only if you check "Include email address" below for local Account Info display.</li>
+              <li><strong>Ad-Free YouTube Premium / Music Session:</strong> Opens an isolated local login cookie on this PC so Premium streams play ad-free without separate setup.</li>
+            </ul>
+            <span style="font-size:11.5px;opacity:.88">OAuth tokens &amp; session cookies stay strictly on your PC. You can revoke access anytime at myaccount.google.com/permissions.</span>
           </div>
 
-          ${!oauthReady
-            ? `<p style="font-size:12px;color:var(--text-muted);margin:0 0 10px">No Google OAuth client is bundled in this build. Use browser sign-in below or add your Desktop OAuth Client ID &amp; Secret under Advanced.</p>`
-            : `<div class="connect-mode-row">
-                <label class="connect-mode-opt">
-                  <input type="radio" name="m-oauth-mode" id="m-oauth-rw" value="rw" checked />
-                  <span><strong>Read &amp; Edit Playlists</strong><small>Sync library, create playlists, and like songs</small></span>
-                </label>
-                <label class="connect-mode-opt">
-                  <input type="radio" name="m-oauth-mode" id="m-oauth-readonly" value="ro" />
-                  <span><strong>Read-Only Library</strong><small>View &amp; play playlists only (no writes)</small></span>
-                </label>
-              </div>
-              <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-bottom:10px;cursor:pointer">
-                <input type="checkbox" id="m-oauth-email" ${state.email_scope_consented ? "checked" : ""} />
-                <span><strong style="color:var(--text)">Include email address (Optional)</strong> — local Account Info display only.</span>
-              </label>`}
+          <div class="connect-mode-row" style="margin-bottom:8px">
+            <label class="connect-mode-opt">
+              <input type="radio" name="m-oauth-mode" id="m-oauth-rw" value="rw" checked />
+              <span><strong>Read &amp; Edit Playlists</strong><small>Sync library, create playlists &amp; like tracks</small></span>
+            </label>
+            <label class="connect-mode-opt">
+              <input type="radio" name="m-oauth-mode" id="m-oauth-readonly" value="ro" />
+              <span><strong>Read-Only Library</strong><small>Browse &amp; play playlists only</small></span>
+            </label>
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-bottom:10px;cursor:pointer">
+            <input type="checkbox" id="m-oauth-email" ${state.email_scope_consented ? "checked" : ""} />
+            <span><strong style="color:var(--text)">Include email address (Optional)</strong> — local Account Info display only.</span>
+          </label>
+
+          <div id="m-google-ack-box" style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface);margin-bottom:10px;display:${googleAck ? "none" : "flex"};align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <span style="font-size:12px;color:var(--text)">Acknowledge the Google scope &amp; local privacy disclosure above to unlock sign-in:</span>
+            <button type="button" id="m-hell-yeah" class="btn-primary" style="padding:6px 14px;font-weight:800">Hell yeah</button>
+          </div>
 
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button type="button" id="m-oauth" class="btn-primary">${!oauthReady
-              ? "Sign in via YouTube Music Browser"
-              : (state.signed_in ? "Reconnect Google" : "Continue to Google Sign-In")}</button>
+            <button type="button" id="m-oauth" class="btn-primary" ${googleAck ? "" : "disabled"}>${state.signed_in ? "Reconnect Google + Ad-Free Session" : "Connect Google & Ad-Free Session"}</button>
+            ${!state.yt_session_connected ? `<button type="button" id="m-sess-only" class="btn-secondary" ${googleAck ? "" : "disabled"}>Refresh Ad-Free Session</button>` : `<span style="font-size:11.5px;color:var(--green);font-weight:600">✓ Ad-Free Session Active</span>`}
             ${state.signed_in ? `<button type="button" id="m-signout" class="btn-secondary">Sign Out</button>` : ""}
           </div>
-
-          <details class="connect-adv-details" ${showAdvOpen ? "open" : ""}>
-            <summary>Advanced: Custom Google Desktop OAuth Client ${state.yt_oauth_embedded ? "(Build credentials active)" : "(Not embedded in build)"}</summary>
-            <div class="connect-adv-grid">
-              <input type="text" id="m-oauth-cid" placeholder="Google OAuth Client ID (.apps.googleusercontent.com)" autocomplete="off" />
-              <input type="password" id="m-oauth-csec" placeholder="Google OAuth Client Secret" autocomplete="off" />
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
-              <button type="button" id="m-save-oauth-creds" class="btn-secondary" style="height:30px;font-size:12px">Save Local OAuth Credentials</button>
-              <span style="font-size:11px;color:var(--text-muted)">Stored locally on this PC only. Leave blank &amp; save to reset.</span>
-            </div>
-          </details>
         </div>
 
-        <div class="connect-grid-2">
-          <div class="modal-section">
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-                <strong>2. Ad-Free Audio Session</strong>
-                <span style="color:${state.yt_session_connected ? "var(--green)" : "#fbbf24"};font-weight:600;font-size:11.5px">${state.yt_session_connected ? "Active" : "One-time"}</span>
-              </div>
-              <p style="font-size:12px;color:var(--text-muted);margin:0;line-height:1.45">Sign in once so YouTube Premium streams ad-free; hides automatically.</p>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button type="button" id="m-sess" class="btn-primary">${state.yt_session_connected ? "Re-open Login" : "Sign In"}</button>
-              <button type="button" id="m-sess-done" class="btn-secondary">Mark Connected</button>
-            </div>
+        <!-- STEP 2: OPTIONAL FREQ CLOUD ACCOUNT -->
+        <div class="modal-section" id="m-step2-freq" style="margin-top:12px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px">
+            <strong>Step 2 · FREQ Account for Persistent Multi-Device Stats</strong>
+            <span style="color:${cloudUser ? "var(--green)" : "var(--text-muted)"};font-weight:700;font-size:11.5px">${cloudUser ? "ACTIVE" : "OPTIONAL"}</span>
           </div>
+          <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px;line-height:1.5">
+            Keep achievements, listening statistics, themes, and library handoff synced across devices via Google Firebase. No personal profile data is shared publicly; database records are keyed by obfuscated UID.
+          </p>
 
-          <div class="modal-section">
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-                <strong>3. Spotify Account</strong>
-                <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Dev"}</span>
-              </div>
-              <p style="font-size:12px;color:var(--text-muted);margin:0;line-height:1.45">${state.spotify_signed_in
-                ? `Signed in as ${esc(state.spotify_account || "Spotify Account")} in an isolated local session.`
-                : "Sign in with your Spotify email &amp; 2FA in an isolated local view."}</p>
+          ${cloudUser ? `
+            <div style="font-size:12.5px;margin-bottom:10px">
+              Signed in as <strong>${esc(cloudUser.email || cloudUser.uid)}</strong>${regDate ? ` · Registered <strong>${esc(regDate)}</strong>` : ""}
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button type="button" id="m-open-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify" : "Sign in with Spotify"}</button>
+              <button type="button" id="m-freq-reset-pw" class="btn-secondary">Reset Password</button>
+              <button type="button" id="m-freq-signout" class="btn-secondary">Sign Out of FREQ Cloud</button>
             </div>
-          </div>
+          ` : `
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+              <input type="email" id="m-freq-email" class="text-input" placeholder="Email address" style="flex:1 1 170px" />
+              <input type="password" id="m-freq-pass" class="text-input" placeholder="Password (6+ chars)" style="flex:1 1 140px" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button type="button" id="m-freq-signup" class="btn-primary">Register FREQ Account</button>
+              <button type="button" id="m-freq-signin" class="btn-secondary">Sign In</button>
+              <button type="button" id="m-freq-reset-pw" class="btn-secondary">Forgot Password?</button>
+            </div>
+          `}
+          <div id="m-freq-msg" style="font-size:12px;color:var(--text-muted);margin-top:8px"></div>
         </div>
       </div>
 
       <div class="modal-connect-footer">
-        <span style="font-size:11.5px;color:var(--text-muted)">All tokens stay strictly on your device.</span>
-        <button type="button" id="m-close" class="btn-primary">OK</button>
+        <span style="font-size:11.5px;color:var(--text-muted)">Spotify connection is available anytime under Settings → Accounts.</span>
+        <button type="button" id="m-close" class="btn-primary">Done</button>
       </div>
     `;
     $("modal-backdrop").classList.remove("hidden");
+    if (focusStep2) {
+      setTimeout(() => $("m-step2-freq")?.scrollIntoView({ behavior: "smooth", block: "center" }), 40);
+    }
 
     const closeToHome = () => {
       card.classList.remove("modal-card--connect");
+      card.style.maxWidth = "";
       $("modal-backdrop").classList.add("hidden");
       invoke("update_settings", { patch: { onboarding_dismissed: true } });
-      activeTab = "home";
       renderAll();
     };
 
-    $("m-oauth").onclick = () => {
+    $("m-hell-yeah")?.addEventListener("click", () => {
+      googleAck = true;
+      const box = $("m-google-ack-box");
+      if (box) box.style.display = "none";
+      if ($("m-oauth")) $("m-oauth").disabled = false;
+      if ($("m-sess-only")) $("m-sess-only").disabled = false;
+    });
+
+    $("m-oauth")?.addEventListener("click", () => {
+      if (!googleAck) return;
       const readOnly = !!$("m-oauth-readonly")?.checked;
       const includeEmail = !!$("m-oauth-email")?.checked;
       invoke("start_google_signin", { readOnly, includeEmail });
-    };
-    $("m-save-oauth-creds")?.addEventListener("click", async () => {
-      const clientId = ($("m-oauth-cid")?.value || "").trim();
-      const clientSecret = ($("m-oauth-csec")?.value || "").trim();
-      await invoke("save_youtube_oauth_credentials", { clientId, clientSecret });
-      openAccountModal();
+      if (!state.yt_session_connected) {
+        invoke("open_session_login").catch?.(() => {});
+      }
     });
+    $("m-sess-only")?.addEventListener("click", () => { if (googleAck) invoke("open_session_login"); });
     $("m-signout")?.addEventListener("click", () => invoke("sign_out_google"));
-    $("m-sess").onclick = () => invoke("open_session_login");
-    $("m-sess-done").onclick = () => invoke("close_session_login");
-    $("m-open-spotify")?.addEventListener("click", () => {
-      card.classList.remove("modal-card--connect");
-      openSpotifyModal({ fromLauncher: false });
+
+    const setMsg = (txt, err = false) => {
+      const el = $("m-freq-msg");
+      if (el) { el.style.color = err ? "#f87171" : "var(--green)"; el.textContent = txt; }
+    };
+
+    $("m-freq-signup")?.addEventListener("click", () => {
+      const email = ($("m-freq-email")?.value || "").trim();
+      const pass = $("m-freq-pass")?.value || "";
+      if (!email || pass.length < 6) { setMsg("Enter a valid email and a 6+ character password.", true); return; }
+      openFreqCloudPrivacyConfirm(async () => {
+        try {
+          setMsg("Creating encrypted FREQ Cloud profile…");
+          await window.FreqCloud?.signUpWithEmail(email, pass);
+          openAccountModal({ focusFreqCloud: true });
+        } catch (e) { setMsg(e?.message || String(e), true); }
+      });
     });
+
+    $("m-freq-signin")?.addEventListener("click", async () => {
+      const email = ($("m-freq-email")?.value || "").trim();
+      const pass = $("m-freq-pass")?.value || "";
+      if (!email || !pass) { setMsg("Enter your email and password.", true); return; }
+      try {
+        setMsg("Signing in…");
+        await window.FreqCloud?.signInWithEmail(email, pass);
+        openAccountModal({ focusFreqCloud: true });
+      } catch (e) { setMsg(e?.message || String(e), true); }
+    });
+
+    $("m-freq-reset-pw")?.addEventListener("click", async () => {
+      const email = ($("m-freq-email")?.value || cloudUser?.email || "").trim();
+      if (!email) { setMsg("Type your account email above first so we can send a reset link.", true); return; }
+      try {
+        await window.FreqCloud?.sendPasswordReset(email);
+        setMsg(`Password reset email sent to ${email}.`);
+      } catch (e) { setMsg(e?.message || String(e), true); }
+    });
+
+    $("m-freq-signout")?.addEventListener("click", async () => {
+      await window.FreqCloud?.signOut();
+      openAccountModal({ focusFreqCloud: true });
+    });
+
     $("m-close-x").onclick = closeToHome;
     $("m-close").onclick = closeToHome;
   }
@@ -13383,7 +13467,7 @@
 
     $("sp-finish-manual")?.addEventListener("click", async () => {
       try {
-        await invoke("complete_spotify_login_manual");
+        await invoke("complete_spotify_login_manual"); $("modal-backdrop").classList.add("hidden"); setTimeout(() => { if (typeof openPlaylistImportModal === "function") openPlaylistImportModal("Spotify"); }, 350);
       } catch (err) {
         showToast(String(err), true);
       }
@@ -13862,7 +13946,17 @@
       ? (state.signed_in ? "Not shared (consent not enabled)" : "Not signed in")
       : (showAccountEmailPlain ? rawEmail : maskEmailForPrivacy(rawEmail));
 
+    const showLocalStatsAlert = !window.FreqCloud?.isSignedIn?.();
     main.innerHTML = `
+      ${showLocalStatsAlert ? `
+        <div class="panel-box" style="margin-bottom:16px;padding:12px 16px;border:1px solid rgba(251,191,36,0.38);background:rgba(251,191,36,0.08);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+          <div style="font-size:12.5px;line-height:1.55;color:var(--text)">
+            <strong style="color:#fbbf24">Local Statistics Mode:</strong> Your listening stats are currently stored locally on this PC only. To keep persistent stats across multiple devices, register a FREQ account.
+            <span style="display:block;color:var(--text-muted);font-size:11.5px;margin-top:2px">Privacy disclaimer: No personal profile information is stored — synced analytics are keyed &amp; obfuscated in the database.</span>
+          </div>
+          <button type="button" class="btn-primary" id="stats-register-freq-btn" style="flex-shrink:0;font-size:12px;padding:7px 13px">Register FREQ Account</button>
+        </div>
+      ` : ""}
       <div class="shelf-header">
         <div>
           <div class="shelf-kicker">COMMAND REFERENCE &amp; SUPPORT</div>
@@ -13978,33 +14072,48 @@
             </div>
           </div>
 
-          <div class="panel-box" style="margin-top:14px">
-            <div class="settings-section-head">
-              <h3>Connected Spotify Account</h3>
-              <span class="platform-badge ${state.spotify_signed_in ? "live" : "dev"}">${state.spotify_signed_in ? "Connected" : "In Development"}</span>
-            </div>
-            <div class="acct-info-grid">
-              <div class="acct-field">
-                <div class="acct-field-label">Spotify Display Name</div>
-                <div class="acct-field-val">${state.spotify_signed_in ? esc(state.spotify_account || "Spotify Account") : "Not connected"}</div>
+                    ${(() => {
+            const fc = window.FreqCloud;
+            const cu = fc?.getUser?.() || null;
+            const reg = fc?.getRegisteredDateFormatted?.() || (cu?.metadata?.creationTime ? new Date(cu.metadata.creationTime).toLocaleDateString() : "Not registered");
+            return `
+              <div class="panel-box" style="margin-top:14px">
+                <div class="settings-section-head">
+                  <h3>FREQ Cloud Account (Cross-Device Stats &amp; Achievements)</h3>
+                  <span class="settings-section-meta" style="color:${cu ? "var(--green)" : "var(--text-muted)"}">${cu ? "Connected" : "Optional · Local-Only"}</span>
+                </div>
+                <div class="acct-info-grid">
+                  <div class="acct-field">
+                    <div class="acct-field-label">FREQ Account Email</div>
+                    <div class="acct-field-val">${cu ? esc(cu.email || cu.uid) : "Not registered"}</div>
+                  </div>
+                  <div class="acct-field">
+                    <div class="acct-field-label">Date Registered</div>
+                    <div class="acct-field-val">${cu ? esc(reg) : "—"}</div>
+                  </div>
+                  <div class="acct-field">
+                    <div class="acct-field-label">Database Privacy</div>
+                    <div class="acct-field-val">Obfuscated UID slices (Google Firebase HTTPS/at-rest encryption)</div>
+                  </div>
+                </div>
+                ${cu ? `
+                  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
+                    <button type="button" id="help-freq-sync-now" class="btn-primary">Sync Profile Now</button>
+                    <button type="button" id="help-freq-reset-pw" class="btn-secondary">Send Password Reset Email</button>
+                    <button type="button" id="help-freq-signout" class="btn-secondary">Sign Out of FREQ Account</button>
+                  </div>
+                ` : `
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;align-items:center">
+                    <input type="email" id="help-freq-email" class="imp-input" placeholder="Email address" style="max-width:230px" />
+                    <input type="password" id="help-freq-pass" class="imp-input" placeholder="Password (6+ chars)" style="max-width:190px" />
+                    <button type="button" id="help-freq-register" class="btn-primary">Register FREQ Account</button>
+                    <button type="button" id="help-freq-signin" class="btn-secondary">Sign In</button>
+                    <button type="button" id="help-freq-reset-pw" class="btn-secondary">Reset Password</button>
+                  </div>
+                `}
               </div>
-              <div class="acct-field">
-                <div class="acct-field-label">Session Mode</div>
-                <div class="acct-field-val">${state.spotify_signed_in ? "Local WebView2 Session (Email + 2FA)" : "Not signed in"}</div>
-              </div>
-              <div class="acct-field">
-                <div class="acct-field-label">Spotify Section Skin</div>
-                <div class="acct-field-val">Spotify (Dark Emerald Default)</div>
-              </div>
-              <div class="acct-field">
-                <div class="acct-field-label">Credentials Stored</div>
-                <div class="acct-field-val">None (authenticated directly on accounts.spotify.com)</div>
-              </div>
-            </div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px">
-              <button type="button" id="help-manage-spotify" class="btn-spotify">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
-            </div>
-          </div>
+            `;
+          })()}
         ` : ""}
 
         ${helpSubTab === "troubleshoot" ? `
@@ -14660,14 +14769,30 @@
           ctx.fillText(ln, 126 * S, boxY + (68 + idx * 46) * S);
         });
       } else {
-        // Minimal playback bar
-        const barY = artistY + 130 * S;
-        ctx.fillStyle = "rgba(255,255,255,0.16)";
-        canvasRoundRect(ctx, 92 * S, barY, W - 184 * S, 8 * S, 4 * S);
+        // Playback scrub bar + live timestamps
+        const barY = artistY + 124 * S;
+        const barW = W - 184 * S;
+        const durSec = Math.max(1, Number(track.duration_sec || state?.duration_sec || 210));
+        const curTr = currentTrack();
+        const isSameTrack = curTr && String(curTr.title || "") === String(track.title || "");
+        const posSec = isSameTrack ? Math.min(durSec, Math.max(0, Math.floor(getInterpolatedPosSec()))) : Math.floor(durSec * 0.38);
+        const prog = Math.min(1, Math.max(0.06, posSec / durSec));
+        ctx.fillStyle = "rgba(255,255,255,0.18)";
+        canvasRoundRect(ctx, 92 * S, barY, barW, 8 * S, 4 * S);
         ctx.fill();
         ctx.fillStyle = accent;
-        canvasRoundRect(ctx, 92 * S, barY, (W - 184 * S) * 0.38, 8 * S, 4 * S);
+        canvasRoundRect(ctx, 92 * S, barY, barW * prog, 8 * S, 4 * S);
         ctx.fill();
+        ctx.beginPath();
+        ctx.arc(92 * S + barW * prog, barY + 4 * S, 9 * S, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.72)";
+        ctx.font = `600 ${Math.round(23 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        ctx.textAlign = "left";
+        ctx.fillText(fmtTime(posSec), 92 * S, barY + 34 * S);
+        ctx.textAlign = "right";
+        ctx.fillText(fmtTime(durSec), W - 92 * S, barY + 34 * S);
+        ctx.textAlign = "left";
       }
     }
 
@@ -14682,7 +14807,7 @@
 
     ctx.fillStyle = "rgba(255,255,255,0.64)";
     ctx.font = `600 ${Math.round(26 * S)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    ctx.fillText("Listening on FREQ", 92 * S, footY);
+    ctx.fillText("Listening on FREQ  •  lowfrequency.web.app", 92 * S, footY);
 
     if (handle) {
       ctx.textAlign = "right";
@@ -14750,7 +14875,7 @@
     card.classList.remove("modal-card--connect", "modal-card--ig-auth");
     card.classList.add("modal-card--ig");
     card.style.maxWidth = "580px";
-    backdrop.classList.add("modal-backdrop--ig");
+    backdrop.classList.add("modal-backdrop--ig"); backdrop.classList.remove("hidden");
 
     card.innerHTML = `
       <div class="modal-header ig-modal-head">
@@ -14975,7 +15100,7 @@
     card.classList.remove("modal-card--connect", "modal-card--ig");
     card.classList.add("modal-card--ig-auth");
     card.style.maxWidth = "460px";
-    backdrop.classList.add("modal-backdrop--ig");
+    backdrop.classList.add("modal-backdrop--ig"); backdrop.classList.remove("hidden");
 
     const onBackdropClick = (e) => {
       if (e.target === backdrop) closeActiveModal();
@@ -15344,7 +15469,17 @@
       ? `/freq play ${socialTrackLink(cur)}`
       : "/freq join";
 
+    const showLocalStatsAlert = !window.FreqCloud?.isSignedIn?.();
     main.innerHTML = `
+      ${showLocalStatsAlert ? `
+        <div class="panel-box" style="margin-bottom:16px;padding:12px 16px;border:1px solid rgba(251,191,36,0.38);background:rgba(251,191,36,0.08);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+          <div style="font-size:12.5px;line-height:1.55;color:var(--text)">
+            <strong style="color:#fbbf24">Local Statistics Mode:</strong> Your listening stats are currently stored locally on this PC only. To keep persistent stats across multiple devices, register a FREQ account.
+            <span style="display:block;color:var(--text-muted);font-size:11.5px;margin-top:2px">Privacy disclaimer: No personal profile information is stored — synced analytics are keyed &amp; obfuscated in the database.</span>
+          </div>
+          <button type="button" class="btn-primary" id="stats-register-freq-btn" style="flex-shrink:0;font-size:12px;padding:7px 13px">Register FREQ Account</button>
+        </div>
+      ` : ""}
       <div class="shelf-header">
         <div>
           <div class="shelf-kicker">SHARE &amp; COMMUNITY</div>
@@ -15380,7 +15515,7 @@
               </div>
             </div>
           ` : ""}
-          <div class="ig-studio-layout"${socials.instagram_connected ? "" : ' style="display:none"'}>
+          <div class="ig-studio-layout">
             <div class="ig-story-stage">
               <div class="ig-story-frame">
                 <canvas id="ig-story-canvas" width="540" height="960" aria-label="Instagram Story preview"></canvas>
@@ -17673,7 +17808,7 @@
             <input type="password" id="cloud-auth-pass" placeholder="Password (6+ chars)" autocomplete="current-password" style="flex:1 1 140px;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);" />
             <div style="display:flex;gap:8px;flex-shrink:0;">
               <button type="button" class="btn-primary" id="btn-cloud-signin">Sign In</button>
-              <button type="button" class="btn-secondary" id="btn-cloud-signup">Create Account</button>
+              <button type="button" class="btn-secondary" id="btn-cloud-signup">Register FREQ Account</button><button type="button" class="btn-secondary" id="btn-cloud-reset">Reset Password</button>
             </div>
           </div>
         ` : ``}
@@ -17704,7 +17839,7 @@
       }
 
       card.querySelector("#btn-cloud-signin")?.addEventListener("click", () => handleEmailAuth("signin"));
-      card.querySelector("#btn-cloud-signup")?.addEventListener("click", () => handleEmailAuth("signup"));
+      card.querySelector("#btn-cloud-signup")?.addEventListener("click", () => openFreqCloudPrivacyConfirm(() => handleEmailAuth("signup"))); card.querySelector("#btn-cloud-reset")?.addEventListener("click", async () => { const em = card.querySelector("#cloud-auth-email")?.value?.trim() || ""; const stEl = card.querySelector("#freq-cloud-status-line"); try { await window.FreqCloud?.sendPasswordReset(em); if (stEl) stEl.textContent = `Password reset email sent to ${em}.`; } catch (e) { if (stEl) stEl.textContent = e?.message || String(e); } });
       card.querySelector("#cloud-auth-pass")?.addEventListener("keydown", (e) => {
         if (e.key === "Enter") handleEmailAuth("signin");
       });
@@ -17935,6 +18070,192 @@
   }
 
   setTimeout(initFreqCloudBridge, 600);
-})();
 
-window.addEventListener('keydown',(e)=>{if((e.ctrlKey&&e.shiftKey&&(e.key==='I'||e.key==='i'))||e.key==='F12'){e.preventDefault();window.__TAURI__?.core?.invoke?.('toggle_devtools')?.catch?.(()=>{});}});
+  // === v0.5.69 Helpers: WoW Yellow '?' Achievement Quest Indicator, Privacy Modal & Taskbar Bridge ===
+  const SEEN_ACH_KEY = "freq_seen_achievements_v1";
+  function getSeenAchSet() {
+    try {
+      const raw = localStorage.getItem(SEEN_ACH_KEY);
+      if (raw) return new Set(JSON.parse(raw));
+    } catch (_) {}
+    return null;
+  }
+  function markAllCurrentAchievementsSeen() {
+    try {
+      const unlocked = Object.keys(typeof getMergedUnlockedAchievements === "function" ? getMergedUnlockedAchievements() : (state?.unlocked_achievements || {}));
+      localStorage.setItem(SEEN_ACH_KEY, JSON.stringify(unlocked));
+    } catch (_) {}
+    syncWowAchievementQuestBadge();
+  }
+  function injectV0569Styles() {
+    if (document.getElementById("freq-v0569-styles")) return;
+    const st = document.createElement("style");
+    st.id = "freq-v0569-styles";
+    st.textContent = `
+      @keyframes wowQuestBob {
+        0%, 100% { transform: translateY(0) scale(1); filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.75)); }
+        50% { transform: translateY(-2.5px) scale(1.08); filter: drop-shadow(0 0 11px rgba(250, 204, 21, 1)); }
+      }
+      .wow-ach-quest-mark {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-left: 7px;
+        padding: 0 5px;
+        min-width: 18px;
+        height: 18px;
+        border-radius: 999px;
+        background: radial-gradient(circle at 30% 25%, #fef08a, #eab308 65%, #a16207);
+        color: #1c1200;
+        font-weight: 900;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 13px;
+        line-height: 1;
+        border: 1px solid #fef9c3;
+        cursor: pointer;
+        animation: wowQuestBob 1.6s ease-in-out infinite;
+        vertical-align: middle;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+  function syncWowAchievementQuestBadge() {
+    injectV0569Styles();
+    const accBtn = $("btn-account");
+    if (!accBtn) return;
+    const unlockedKeys = Object.keys(typeof getMergedUnlockedAchievements === "function" ? getMergedUnlockedAchievements() : (state?.unlocked_achievements || {}));
+    let seen = getSeenAchSet();
+    if (!seen) {
+      const seed = unlockedKeys.length > 1 ? unlockedKeys.slice(0, -1) : [];
+      try { localStorage.setItem(SEEN_ACH_KEY, JSON.stringify(seed)); } catch (_) {}
+      seen = new Set(seed);
+    }
+    const unseenCount = unlockedKeys.filter((k) => !seen.has(k)).length;
+    let badge = document.getElementById("wow-ach-quest-badge");
+    if (unseenCount <= 0) {
+      badge?.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.id = "wow-ach-quest-badge";
+      badge.className = "wow-ach-quest-mark";
+      badge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        markAllCurrentAchievementsSeen();
+        if (typeof openAchievementsOverlay === "function") {
+          openAchievementsOverlay();
+        } else if (window.FreqAchievements?.openOverlay) {
+          window.FreqAchievements.openOverlay(getMergedUnlockedAchievements(), state);
+        } else if ($("btn-achievements")) {
+          $("btn-achievements").click();
+        } else {
+          activeTab = "stats";
+          renderAll();
+        }
+      });
+      accBtn.appendChild(badge);
+    }
+    badge.textContent = unseenCount > 1 ? `?${unseenCount}` : "?";
+    badge.title = `${unseenCount} newly completed achievement${unseenCount === 1 ? "" : "s"}! Click to view`;
+  }
+
+  function openFreqCloudPrivacyConfirm(onAccept) {
+    document.getElementById("freq-privacy-confirm-overlay")?.remove();
+    const wrap = document.createElement("div");
+    wrap.id = "freq-privacy-confirm-overlay";
+    wrap.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(4,6,12,0.78);backdrop-filter:blur(6px);display:grid;place-items:center;padding:20px";
+    wrap.innerHTML = `
+      <div class="panel-box" style="max-width:480px;width:100%;padding:22px;border:1px solid var(--border);box-shadow:0 24px 64px rgba(0,0,0,.6)">
+        <div class="shelf-kicker">GOOGLE FIREBASE · DATA &amp; PRIVACY DISCLOSURE</div>
+        <h3 style="margin:4px 0 10px;font-size:18px">Registering a FREQ Cloud Account</h3>
+        <p style="font-size:12.5px;color:var(--text-muted);line-height:1.6;margin:0 0 10px">
+          Before creating your account, here is what Google Firebase Auth &amp; Firestore process for cross-device stats and achievement retention:
+        </p>
+        <ul style="font-size:12px;color:var(--text);line-height:1.6;margin:0 0 14px 18px;padding:0">
+          <li><strong>Authentication (Google Firebase Auth):</strong> Stores your email and salted password hash in Google US data centers (plus temporary IP/user-agent security logs for abuse prevention).</li>
+          <li><strong>Obfuscated Sync Slices (Firestore):</strong> Listening stats, unlocked achievements, theme settings, and registration timestamp are keyed under a random non-public UID — no real name, contacts, or payment data are collected.</li>
+          <li><strong>No YouTube Access:</strong> A FREQ Cloud account does not grant access to your Google/YouTube account. You can sign out or request deletion anytime.</li>
+        </ul>
+        <div style="display:flex;justify-content:flex-end;gap:10px">
+          <button type="button" id="freq-priv-cancel" class="btn-secondary">Cancel</button>
+          <button type="button" id="freq-priv-hell-yeah" class="btn-primary" style="font-weight:800">Hell yeah — Create Account</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(wrap);
+    wrap.querySelector("#freq-priv-cancel")?.addEventListener("click", () => wrap.remove());
+    wrap.querySelector("#freq-priv-hell-yeah")?.addEventListener("click", () => {
+      wrap.remove();
+      if (typeof onAccept === "function") onAccept();
+    });
+  }
+
+  document.addEventListener("click", async (e) => {
+    const btn = e.target?.closest?.("button");
+    const id = btn?.id || e.target?.id;
+    if (!id) return;
+    if (id === "stats-register-freq-btn") {
+      openAccountModal({ focusFreqCloud: true });
+    } else if (id === "help-freq-register") {
+      const em = ($("help-freq-email")?.value || "").trim();
+      const pw = $("help-freq-pass")?.value || "";
+      if (!em || pw.length < 6) { showToast("Enter a valid email and 6+ character password.", true); return; }
+      openFreqCloudPrivacyConfirm(async () => {
+        try {
+          await window.FreqCloud?.signUpWithEmail(em, pw);
+          showToast("FREQ Cloud account registered!", false);
+          renderHelp();
+        } catch (err) { showToast(err?.message || String(err), true); }
+      });
+    } else if (id === "help-freq-signin") {
+      const em = ($("help-freq-email")?.value || "").trim();
+      const pw = $("help-freq-pass")?.value || "";
+      try {
+        await window.FreqCloud?.signInWithEmail(em, pw);
+        showToast("Signed in to FREQ Cloud.", false);
+        renderHelp();
+      } catch (err) { showToast(err?.message || String(err), true); }
+    } else if (id === "help-freq-reset-pw") {
+      const em = ($("help-freq-email")?.value || window.FreqCloud?.getUser?.()?.email || "").trim();
+      try {
+        await window.FreqCloud?.sendPasswordReset(em);
+        showToast(`Password reset link sent to ${em}.`, false);
+      } catch (err) { showToast(err?.message || String(err), true); }
+    } else if (id === "help-freq-signout") {
+      await window.FreqCloud?.signOut();
+      showToast("Signed out of FREQ Cloud.", false);
+      renderHelp();
+    } else if (id === "help-freq-sync-now") {
+      await window.FreqCloud?.pullAllSlices?.();
+      showToast("FREQ Cloud profile synced.", false);
+      renderHelp();
+    }
+  });
+
+  window.addEventListener("freq-cloud-meta", () => {
+    if (activeTab === "help" && helpSubTab === "account") renderHelp();
+    if (activeTab === "stats") renderStats();
+  });
+
+  if (window.__TAURI__?.event?.listen) {
+    window.__TAURI__.event.listen("taskbar-media-control", (ev) => {
+      const act = ev?.payload;
+      if (isSpotifyMode()) {
+        if (act === "prev") spPrev();
+        else if (act === "next") spNext();
+        else if (act === "toggle") $("btn-play")?.click();
+      } else {
+        if (act === "prev") invoke("prev_track");
+        else if (act === "next") invoke("next_track");
+        else if (act === "toggle") invoke("toggle_play_pause");
+      }
+    });
+    window.__TAURI__.event.listen("spotify-login-complete", () => {
+      setTimeout(() => {
+        if (typeof openPlaylistImportModal === "function") openPlaylistImportModal("Spotify");
+      }, 450);
+    });
+  }
+})();

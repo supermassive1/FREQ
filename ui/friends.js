@@ -349,7 +349,12 @@
       card = document.createElement("section");
       card.id = "freq-friends-card";
       card.className = "panel-box freq-friends-card";
-      main.appendChild(card);
+      const grid = main.querySelector(".socials-grid");
+      if (grid && grid.parentNode) {
+        grid.parentNode.insertBefore(card, grid);
+      } else {
+        main.appendChild(card);
+      }
     }
     return card;
   }
@@ -603,7 +608,28 @@
     });
   }
 
+  function injectCompactLobbyCss() {
+    if (document.getElementById("freq-compact-lobby-css")) return;
+    const st = document.createElement("style");
+    st.id = "freq-compact-lobby-css";
+    st.textContent = `
+      #freq-friends-card { margin-bottom: 18px; }
+      #freq-friends-card .fr-lobby-bar {
+        max-width: 540px;
+        padding: 9px 13px !important;
+        border-radius: 11px !important;
+        gap: 10px !important;
+        margin: 10px 0 12px !important;
+        display: inline-flex !important;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      #freq-friends-card .fr-join-input { width: 112px !important; height: 30px !important; font-size: 12px !important; }
+    `;
+    document.head.appendChild(st);
+  }
   function init() {
+    injectCompactLobbyCss();
     syncFriendsAch();
     // Delegated context-menu & quick-add listeners for lobby/friends @handles
     document.addEventListener("contextmenu", (e) => {
