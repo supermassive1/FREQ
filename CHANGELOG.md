@@ -1,3 +1,11 @@
+## v0.5.67 (2026-12-31)
+- **End-to-End Community QA Playback:** Now Playing shows **Needs Verification** / **Verified ✓**, verified tracks display a **✓** badge in discography & playlist track lists, and clicking a verified track in an album's discography serves the pinned ideo_id directly without searching YouTube.
+## v0.5.66 (2026-12-31)
+- **Community QA Auto-Badges (ui/qa.js):** Now Playing automatically reads erified_tracks (with a 24h local cache) to display **Verified ✓**, **Swap Needed** on mismatched uploads, and **Confirmed Album ✓** when every track in the active album/queue is verified.
+- **Perf & CI Speed:** Guarded redundant get_artist_info invokes when already cached and added Swatinem/rust-cache@v2 to uild-windows.yml to speed up windows-latest releases.
+## v0.5.65 (2026-12-31)
+- **Audio Leveling & dBFS Telemetry:** Added a gentle Web Audio DynamicsCompressorNode to smooth inconsistent YouTube track volumes and an AnalyserNode that logs per-track RMS/Peak dBFS and sample rate ([FREQ Audio]).
+- **Community QA (Verify Track & Confirmed Album):** Added a **Verify Track** button in Now Playing backed by Firestore (erified_tracks) to pin verified studio YouTube video IDs and detect when an entire album/queue is confirmed.
 ## v0.5.63 (2026-12-31)
 - Added #[serde(other)] fallback on ThemeMode so unknown/future theme variants never reset profiles.
 - Added rolling freq-profile.json.bak backups on save and corrupt-file quarantine + automatic .bak recovery on load.

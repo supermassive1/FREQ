@@ -3265,7 +3265,7 @@
       renderAll();
       const mv = $("main-view");
       if (mv) mv.scrollTop = 0;
-      if (!thumb && invoke) {
+      if (!thumb && invoke && !artistInfoCache[artistKeyLower]?.data) {
         invoke("get_artist_info", { artistName, trackTitle: null })
           .then((infoData) => {
             if (!infoData) return;
@@ -6445,7 +6445,7 @@
         const rowId = `${discoPrefix}${i}`;
         return {
           id: rowId,
-          video_id: prevVidById.get(rowId) || "",
+          video_id: prevVidById.get(rowId) || window.FreqQA?.getVerifiedVideoIdSync?.(item.artist || artistName, item.title) || "",
           title: item.title,
           artist: item.artist || artistName,
           album: rel.title,
@@ -9850,6 +9850,13 @@
                     </svg>
                     <span>Swap Official</span>
                   </button>
+                  <button class="np-mini-btn np-chip-btn" id="np-verify-track" title="Confirm this is a clean studio-quality version of this track (community QA)">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                      <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                    </svg>
+                    <span>Needs Verification</span>
+                  </button>
                   <button class="np-mini-btn np-chip-btn" id="np-artist-info" title="View artist biography and stats">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <circle cx="12" cy="12" r="10"></circle>
@@ -9961,6 +9968,47 @@
         if (span) span.textContent = origText;
       }
     });
+    $("np-verify-track")?.addEventListener("click", async () => {
+      const btn = $("np-verify-track");
+      if (!btn || btn.disabled) return;
+      if (!window.FreqCloud?.isSignedIn?.()) {
+        showToast("Sign in to FREQ Cloud to verify tracks.", true);
+        return;
+      }
+      const tr = state?.current_track || state?.tracks?.[state?.current_index];
+      const videoId = tr?.video_id || tr?.id || "";
+      if (!videoId) {
+        showToast("No active YouTube track to verify.", true);
+        return;
+      }
+      const span = btn.querySelector("span");
+      btn.disabled = true;
+      if (span) span.textContent = "Verifying...";
+      try {
+        await window.FreqCloud.verifyTrack({
+          videoId,
+          artist: tr.artist || tr.channel || "",
+          title: tr.title || tr.name || "",
+          album: tr.album || ""
+        });
+        btn.classList.add("is-active");
+        if (span) span.textContent = "Verified ✓";
+        window.FreqQA?.rememberVerified?.(tr.artist || tr.channel || "", tr.title || tr.name || "", videoId);
+        const albumCheck = await window.FreqCloud.checkAlbumConfirmed(state?.tracks || []);
+        if (albumCheck.confirmed && albumCheck.totalCount > 1) {
+          showToast(`Album Confirmed! All ${albumCheck.totalCount} tracks verified.`);
+        } else {
+          showToast(`Track verified (${albumCheck.verifiedCount}/${albumCheck.totalCount || 1} in queue).`);
+        }
+        window.FreqQA?.syncNowPlaying?.(tr, state?.tracks || []);
+      } catch (err) {
+        showToast(String(err?.message || err || "Could not verify track."), true);
+        if (span) span.textContent = "Verify Track";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    window.FreqQA?.syncNowPlaying?.(state?.current_track || state?.tracks?.[state?.current_index], state?.tracks || []);
     $("np-video-back-art")?.addEventListener("click", () => {
       releaseNpVideoAudioOwnership({ resumeNative: true });
       npMediaTab = "art";

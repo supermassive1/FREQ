@@ -210,6 +210,45 @@
     }
   });
 
+  function normalizeTrackKey(artist, title) {
+    const clean = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const a = clean(artist) || "unknown";
+    const t = clean(title) || "unknown";
+    return `${a}__${t}`.slice(0, 140);
+  }
+
+  async function verifyTrack({ videoId, artist, title, album }) {
+    if (!currentUser) throw new Error("Sign in to FREQ Cloud to verify tracks.");
+    if (!videoId) throw new Error("No YouTube video ID available for this track.");
+    const key = normalizeTrackKey(artist, title);
+    const ref = db.collection("verified_tracks").doc(key);
+    await ref.set({
+      videoId,
+      artist: String(artist || ""),
+      title: String(title || ""),
+      album: String(album || ""),
+      verifiedBy: window.firebase.firestore.FieldValue.arrayUnion(currentUser.uid),
+      updated_at: Date.now()
+    }, { merge: true });
+    return { key, videoId };
+  }
+
+  async function getVerifiedTrack(artist, title) {
+    const key = normalizeTrackKey(artist, title);
+    const snap = await db.collection("verified_tracks").doc(key).get();
+    return snap.exists ? snap.data() : null;
+  }
+
+  async function checkAlbumConfirmed(tracks) {
+    const list = Array.isArray(tracks) ? tracks.filter((t) => t && (t.title || t.name)) : [];
+    if (!list.length) return { confirmed: false, verifiedCount: 0, totalCount: 0 };
+    const snaps = await Promise.all(
+      list.map((t) => db.collection("verified_tracks").doc(normalizeTrackKey(t.artist, t.title || t.name)).get().catch(() => null))
+    );
+    const verifiedCount = snaps.filter((s) => s && s.exists).length;
+    return { confirmed: verifiedCount === list.length, verifiedCount, totalCount: list.length };
+  }
+
   window.FreqCloud = {
     auth,
     db,
@@ -228,6 +267,10 @@
     syncLibrary,
     syncHistory,
     syncHandoff,
-    updateNowPlayingPresence
+    updateNowPlayingPresence,
+    normalizeTrackKey,
+    verifyTrack,
+    getVerifiedTrack,
+    checkAlbumConfirmed
   };
 })();

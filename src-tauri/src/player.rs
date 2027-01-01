@@ -1227,7 +1227,6 @@ pub fn run_engine_process() {
                                         const v = document.querySelector('video');
                                         if (!v) return;
                                         if (!v.__freqEqGraph) {{
-                                            if (!c.enabled) return;
                                             const AC = window.AudioContext || window.webkitAudioContext;
                                             if (!AC) return;
                                             const ctx = window.__freqAudioCtx || new AC();
@@ -1242,14 +1241,50 @@ pub fn run_engine_process() {
                                                 b.gain.value = 0;
                                                 return b;
                                             }});
+                                            const comp = ctx.createDynamicsCompressor();
+                                            comp.threshold.value = -18;
+                                            comp.knee.value = 24;
+                                            comp.ratio.value = 4;
+                                            comp.attack.value = 0.005;
+                                            comp.release.value = 0.25;
+                                            const analyser = ctx.createAnalyser();
+                                            analyser.fftSize = 2048;
                                             src.connect(preampNode);
                                             let last = preampNode;
                                             for (let i = 0; i < filters.length; i++) {{
                                                 last.connect(filters[i]);
                                                 last = filters[i];
                                             }}
-                                            last.connect(ctx.destination);
-                                            v.__freqEqGraph = {{ ctx: ctx, preamp: preampNode, filters: filters }};
+                                            last.connect(comp);
+                                            comp.connect(analyser);
+                                            analyser.connect(ctx.destination);
+                                            v.__freqEqGraph = {{ ctx: ctx, preamp: preampNode, filters: filters, comp: comp, analyser: analyser }};
+                                            if (!window.__freqDbTimer) {{
+                                                const buf = new Float32Array(analyser.fftSize);
+                                                let lastLoggedSrc = '';
+                                                window.__freqDbTimer = setInterval(function() {{
+                                                    try {{
+                                                        if (!v || v.paused || v.currentTime < 5) return;
+                                                        analyser.getFloatTimeDomainData(buf);
+                                                        let sumSq = 0, peak = 0;
+                                                        for (let i = 0; i < buf.length; i++) {{
+                                                            const a = Math.abs(buf[i]);
+                                                            if (a > peak) peak = a;
+                                                            sumSq += buf[i] * buf[i];
+                                                        }}
+                                                        const rms = Math.sqrt(sumSq / buf.length);
+                                                        if (rms < 1e-5) return;
+                                                        const rmsDb = Number((20 * Math.log10(rms)).toFixed(1));
+                                                        const peakDb = Number((20 * Math.log10(Math.max(peak, 1e-6))).toFixed(1));
+                                                        window.__freqAudioTelemetry = {{ rmsDb: rmsDb, peakDb: peakDb, sampleRate: ctx.sampleRate, ts: Date.now() }};
+                                                        const curSrc = v.currentSrc || location.href;
+                                                        if (curSrc !== lastLoggedSrc) {{
+                                                            lastLoggedSrc = curSrc;
+                                                            console.log('[FREQ Audio] RMS: ' + rmsDb + ' dBFS | Peak: ' + peakDb + ' dBFS | ' + ctx.sampleRate + ' Hz');
+                                                        }}
+                                                    }} catch (_) {{}}
+                                                }}, 2000);
+                                            }}
                                         }}
                                         const g = v.__freqEqGraph;
                                         if (g.ctx.state === 'suspended') {{ g.ctx.resume().catch(function(){{}}); }}
