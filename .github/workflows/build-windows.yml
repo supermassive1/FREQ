@@ -66,7 +66,7 @@ jobs:
             git fetch --tags --quiet 2>$null
             $prevTag = (git tag --sort=-version:refname 2>$null | Where-Object { $_ -ne "v$ver" } | Select-Object -First 1)
             $prevVer = if ($prevTag) { $prevTag -replace '^v', '' } else { "" }
-            $allLines = Get-Content "CHANGELOG.md"
+            $allLines = [System.IO.File]::ReadAllLines((Join-Path (Get-Location) "CHANGELOG.md"), [System.Text.Encoding]::UTF8)
             $verEsc = [regex]::Escape($ver)
             $capturing = $false
             $extracted = @()
@@ -99,7 +99,7 @@ jobs:
               }
             }
           }
-          Set-Content -Path "release-notes.md" -Value ($notesLines -join [Environment]::NewLine) -Encoding UTF8
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "release-notes.md"), (($notesLines -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
 
           if ([string]::IsNullOrWhiteSpace($env:FREQ_YT_CLIENT_ID) -or $env:FREQ_YT_CLIENT_ID -match 'PASTE_' -or $env:FREQ_YT_CLIENT_ID -notmatch '^\d+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$') {
             throw "FREQ_YT_CLIENT_ID secret is missing, a placeholder, or invalid format!"
