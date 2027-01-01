@@ -1,3 +1,6 @@
+## v0.5.70 — 2027-01-01
+- **Artist Profile & Discography Fix**: Restored full Discography rendering (defaulting to Albums) above the collapsible "In Your Playlists" dropdown and restricted "In Your Playlists" strictly to actual user playlists (no Liked Music bleed-through).
+
 ## v0.5.69 — 2027-01-01
 - **Community QA & Now Playing**: Fixed track verification lookup on Now Playing ("Verify ✓") and fixed real-time inline lyric synchronization on the Now Playing Lyrics tab.
 - **Windows Taskbar Mini Controls**: Hovering the FREQ icon on the Windows taskbar now provides native Previous, Play/Pause, and Next transport buttons.
