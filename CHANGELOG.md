@@ -1,3 +1,5 @@
+## v0.5.68 (2026-12-31)
+- **Low Frequency Lyrics Visualizer (ui/low-frequency-viz.js):** Added the signature launcher sine-wave + bokeh motes animation to the Lyrics Stage with smooth, randomized cross-fades across FREQ's theme palettes and a quick toggle inside Stage Options.
 ## v0.5.67 (2026-12-31)
 - **End-to-End Community QA Playback:** Now Playing shows **Needs Verification** / **Verified ✓**, verified tracks display a **✓** badge in discography & playlist track lists, and clicking a verified track in an album's discography serves the pinned ideo_id directly without searching YouTube.
 ## v0.5.66 (2026-12-31)
