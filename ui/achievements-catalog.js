@@ -168,7 +168,7 @@
     ["collector_albums", "quirks", "◎", "Album Purist", "Play 5+ tracks from the same album", 5, "tracks", "maxTracksPerAlbum"],
     ["binge_50", "quirks", "★", "Heavy Rotation", "Log 50 tracks in a single calendar day", 50, "tracks", "maxDayPlays"],
     ["cabin_caller", "secrets", "❄", "Alpine Signal", "Summon the snowy owl & bunny to the glowing mountain cabin", 1, "visit", "cabinVisits", true],
-    ["old_school_enjoyer", "secrets", "⌘", "Old-School Enjoyer", "Sampled Napster, Kazaa, and LimeWire — true P2P nostalgia", 3, "themes", "retroThemesVisited", true],
+    ["old_school_enjoyer", "secrets", "⌘", "Old-School Enjoyer", "Sampled Freqster, Freqzaa, and FreqWire — true P2P nostalgia", 3, "themes", "retroThemesVisited", true],
     ["abyssal_treasure", "secrets", "♫", "Sunken Hoard", "Uncovered the golden treasure chest resting on the abyssal ocean floor", 1, "chest", "abyssalTreasures", true],
     ["tuned_in", "secrets", "≈", "Tuned In", "Play any track with Frequency, Freq, or Hertz in the title", 1, "track", "freqTitlePlays", true],
     ["synthwave_midnight", "secrets", "☾", "Synthwave Midnight", "Use the Synthwave theme after midnight", 1, "session", "synthwaveMidnight", true],

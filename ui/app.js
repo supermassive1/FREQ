@@ -2462,18 +2462,18 @@
 
   // Alphabetized A-Z standard (lightweight static) theme catalog
   const STANDARD_THEMES = [
-    { id: "AppleMusic", label: "Apple Music", mood: "Frosted Top Bar", swatches: ["#ffffff", "#f5f5f7", "#fa243c"] },
     { id: "Crimson", label: "Crimson", mood: "Obsidian & Ruby", swatches: ["#120a0d", "#1e1116", "#e11d48"] },
     { id: "Forest", label: "Forest", mood: "Deep Pine & Sage", swatches: ["#08120e", "#10211a", "#34d399"] },
     { id: "Ambient", label: "FREQ Dark", mood: "Midnight Sonar", swatches: ["#070b14", "#101829", "#38bdf8"] },
     { id: "Oled", label: "FREQ OLED", mood: "True-Black Hi-Fi", swatches: ["#000000", "#080b0a", "#10b981"] },
     { id: "FreqStudio", label: "FREQ Studio", mood: "Analog Console", swatches: ["#110f0d", "#1c1814", "#f59e0b"] },
-    { id: "Kazaa", label: "Kazaa", mood: "2001 Indigo & Flame", swatches: ["#141026", "#221a42", "#f97316"] },
-    { id: "LimeWire", label: "LimeWire", mood: "Citrus P2P Lime", swatches: ["#0b1610", "#13261b", "#84cc16"] },
-    { id: "Napster", label: "Napster", mood: "1999 Steel Blue", swatches: ["#0a1526", "#132645", "#3b82f6"] },
+    { id: "Spotify", label: "Freqify", mood: "Dark Emerald", swatches: ["#000000", "#181818", "#1db954"] },
+    { id: "AppleMusic", label: "Freqle", mood: "Frosted Top Bar", swatches: ["#ffffff", "#f5f5f7", "#fa243c"] },
+    { id: "Napster", label: "Freqster", mood: "1999 Steel Blue", swatches: ["#0a1526", "#132645", "#3b82f6"] },
+    { id: "LimeWire", label: "FreqWire", mood: "Citrus P2P Lime", swatches: ["#0b1610", "#13261b", "#84cc16"] },
+    { id: "Kazaa", label: "Freqzaa", mood: "2001 Indigo & Flame", swatches: ["#141026", "#221a42", "#f97316"] },
     { id: "Nordic", label: "Nordic", mood: "Slate & Glacier Teal", swatches: ["#0f172a", "#1e293b", "#2dd4bf"] },
     { id: "Sakura", label: "Sakura", mood: "Soft Blush Light", swatches: ["#fdf2f8", "#ffffff", "#db2777"] },
-    { id: "Spotify", label: "Spotify", mood: "Dark Emerald", swatches: ["#000000", "#181818", "#1db954"] },
     { id: "Light", label: "Studio Light", mood: "Editorial Paper", swatches: ["#f3efe6", "#fbf9f4", "#c2410c"] },
     { id: "Sunset", label: "Sunset", mood: "Espresso & Coral", swatches: ["#180e0c", "#271714", "#fb7185"] },
     { id: "Synthwave", label: "Synthwave", mood: "Midnight Violet & Neon", swatches: ["#12081f", "#1e1035", "#d946ef"] }
@@ -11017,7 +11017,7 @@
           id: "themes",
           tab: "appearance",
           tabLabel: "Appearance",
-          keywords: "themes appearance skin dark light ambient winter snow island life retro kazaa limewire napster spotify apple music live animated color",
+          keywords: "themes appearance skin dark light ambient winter snow island life retro freqzaa freqwire freqster freqify freqle live animated color",
           html: `
             <div class="panel-box">
               <div class="settings-section-head">
@@ -11428,7 +11428,7 @@
                     <p class="settings-desc">
                       ${state.spotify_signed_in
                         ? `Signed in as ${esc(state.spotify_account || "Spotify Account")} in its own isolated Spotify space.`
-                        : "Connect Spotify to browse in an isolated space with the Spotify skin."}
+                        : "Connect Spotify to browse in an isolated space with the Freqify skin."}
                     </p>
                     <div class="settings-actions">
                       <button id="settings-open-spotify" class="${state.spotify_signed_in ? "btn-secondary" : "btn-spotify"}">${state.spotify_signed_in ? "Manage Spotify Account" : "Sign in with Spotify"}</button>
@@ -13403,7 +13403,7 @@
         <div class="modal-section" style="padding:18px">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
             <strong>Connected Session</strong>
-            <span style="color:var(--green);font-weight:600;font-size:12px">Spotify Skin Active</span>
+            <span style="color:var(--green);font-weight:600;font-size:12px">Freqify Skin Active</span>
           </div>
 
           <div class="sp-acct-grid" style="margin-bottom:16px">
@@ -13434,7 +13434,7 @@
           </p>
 
           <p style="font-size:13px;color:var(--text-muted);margin:0 0 18px;line-height:1.65">
-            FREQ opens an isolated Spotify view with the Spotify skin — nothing is pulled from YouTube Music.
+            FREQ opens an isolated Spotify view with the Freqify skin — nothing is pulled from YouTube Music.
           </p>
 
           <div class="sp-dev-banner" style="margin-bottom:18px;padding:12px 14px;line-height:1.65">

@@ -3300,7 +3300,7 @@ fn complete_spotify_login_manual(
         guard.store.theme_mode = ThemeMode::Spotify;
         let _ = guard.store.save();
         guard.player.close_spotify_login();
-        guard.status = "Signed in to Spotify — FREQ Spotify skin active.".to_string();
+        guard.status = "Signed in to Spotify — Freqify skin active.".to_string();
     }
     emit_snapshot(&app, &state);
     let _ = app.emit("spotify-login-complete", true);
@@ -6703,7 +6703,7 @@ fn main() {
                                 let acct = guard.store.spotify_auth.connected_account.clone();
                                 guard.player.close_spotify_login();
                                 let _ = guard.store.save();
-                                guard.status = format!("Signed in to Spotify as {acct} — Spotify skin active.");
+                                guard.status = format!("Signed in to Spotify as {acct} — Freqify skin active.");
                                 Some(acct)
                             } else {
                                 None
