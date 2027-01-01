@@ -5840,15 +5840,18 @@
 
   function gatherActiveLibrarySources() {
     if (isSpotifyMode()) {
-      return (state?.spotify_playlists || []).map((pl) => ({
-        sourceTitle: pl.title,
-        tracks: pl.tracks || []
-      }));
+      return [
+        { sourceTitle: "Liked Songs", tracks: state?.spotify_liked_tracks || [] },
+        ...(state?.spotify_playlists || []).map((pl) => ({ sourceTitle: pl.title, tracks: pl.tracks || [] }))
+      ];
     }
-    return (state?.playlists || []).map((pl) => ({
+    const plSources = (state?.playlists || []).map((pl) => ({
       sourceTitle: pl.title,
       tracks: collectionCache[`pl:${pl.id}`] || []
     }));
+    return plSources.some((s) => s.tracks.length > 0)
+      ? plSources
+      : [{ sourceTitle: "Liked Music", tracks: state?.liked_tracks || [] }];
   }
 
   let libraryPrefetchRenderTimer = null;
@@ -5961,37 +5964,8 @@
     artistDiscographyState = null;
   }
 
-  async function warmPlaylistsForOpenArtist(artistKey, artistName) {
-    if (isSpotifyMode() || !invoke) return;
-    const target = cleanArtist(artistName || "").toLowerCase();
-    if (!target) return;
-    const uncached = (state?.playlists || []).filter((pl) => pl?.id && !collectionCache[`pl:${pl.id}`]);
-    if (!uncached.length) return;
-    let updated = false;
-    for (let i = 0; i < uncached.length; i += 4) {
-      const slice = uncached.slice(i, i + 4);
-      await Promise.all(slice.map(async (pl) => {
-        try {
-          const trs = await invoke("browse_playlist_tracks", { playlistId: pl.id });
-          collectionCache[`pl:${pl.id}`] = Array.isArray(trs) ? trs : [];
-          updated = true;
-        } catch (_) {}
-      }));
-    }
-    if (!updated || activeTab !== "collection" || !collectionView || collectionView.key !== artistKey) return;
-    const matched = extractPlaylistArtists(gatherActiveLibrarySources(), []).find((a) => a.key === target || a.name.toLowerCase() === target);
-    if (matched) {
-      collectionView.tracks = Array.isArray(matched.tracks) ? [...matched.tracks] : [];
-      collectionView.subtitle = matched.playlists.length > 2
-        ? `From ${matched.playlists.slice(0, 2).join(" · ")} +${matched.playlists.length - 2}`
-        : (matched.playlists.length ? `From ${matched.playlists.join(" · ")}` : "");
-      renderCollectionView();
-    }
-  }
-
   async function loadArtistDiscography(artistKey, artistName) {
     const cleanName = String(artistName || "").trim();
-    warmPlaylistsForOpenArtist(artistKey, cleanName).catch?.(() => {});
     if (!cleanName || !invoke) return;
     const reqId = ++artistDiscographyReqId;
     artistReleaseTracksReqId += 1;
@@ -6271,7 +6245,7 @@
       (savedTracks || []).map((t) => String(t.title || "").trim().toLowerCase()).filter(Boolean)
     );
 
-    const tab = (ds.activeTab === "albums" && !albums.length && totalCount > 0) ? "all" : (ds.activeTab || "albums");
+    const tab = ds.activeTab || "albums";
     const renderGroup = (label, list) => {
       const remaining = ds.expandedReleaseId
         ? list.filter((r) => r.id !== ds.expandedReleaseId)
@@ -6580,6 +6554,7 @@
 
     const filteredPlaylists = spPlaylists.filter((pl) => !q || String(pl.title || "").toLowerCase().includes(q));
     const spSources = [
+      { sourceTitle: "Liked Songs", tracks: spLiked },
       ...spPlaylists.map((pl) => ({ sourceTitle: pl.title, tracks: pl.tracks || [] }))
     ];
     queueArtistReferenceSync(spSources);
@@ -7164,10 +7139,7 @@
           <div class="collection-edit-banner">
             <span><strong>Editing playlist</strong> — click <strong>Remove</strong> on any song to take it out of <em>${esc(cv.title)}</em>, or rename / delete the playlist above.</span>
             <button type="button" class="btn-secondary" id="btn-col-edit-done" style="height:28px;padding:0 12px;font-size:12px">Done</button>
-          </div>
-        ` : ""}
-
-        ${isArtistPage ? renderArtistDiscographySection(cv, tracks, isSpCol) : ""}
+          ` + (isArtistPage ? `</div></details>` : `</div>`) : ""}
 
         ${(!isArtistPage || tracks.length > 0 || cv.loading || cv.error) ? (isArtistPage ? `
           <details class="panel-box artist-playlists-dropdown" style="padding:12px 16px;margin-top:14px">
@@ -16400,7 +16372,7 @@
             if (aName) {
               delete artistDiscographyCache[aName.toLowerCase()];
               delete artistInfoCache[aName.toLowerCase()];
-              loadArtistDiscography(cv.key, aName);
+              loadArtistDiscography(aName);
             }
             renderCollectionView();
             showToast(`Refreshed ${cv.title} discography.`, false);
