@@ -2,7 +2,16 @@
   const KEY = "freq_friends_state_v1";
 
   function genCode() {
-    return "FREQ-" + Math.random().toString(36).slice(2, 6).toUpperCase();
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    try {
+      const bytes = new Uint8Array(6);
+      window.crypto.getRandomValues(bytes);
+      let code = "";
+      for (let i = 0; i < bytes.length; i++) code += alphabet[bytes[i] % alphabet.length];
+      return "FREQ-" + code;
+    } catch {
+      return "FREQ-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+    }
   }
 
   function defaultState() {
@@ -129,21 +138,10 @@
   let state = loadState();
 
   function isLauncherVisible() {
-    const selectors = [
-      "#launcher-screen",
-      "#launcher-overlay", "#launcher-screen", "#launcher-modal", "#launcher",
-      ".launcher-overlay", ".launcher-screen", ".launcher-modal", ".launcher-card"
-    ].filter(Boolean);
-    for (const sel of selectors) {
-      const el = document.querySelector(sel);
-      if (el) {
-        const cs = getComputedStyle(el);
-        if (cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0" && el.getBoundingClientRect().width > 0) {
-          return true;
-        }
-      }
-    }
-    return false;
+    const el = document.getElementById("launcher-screen");
+    if (!el || el.classList.contains("hidden")) return false;
+    const cs = getComputedStyle(el);
+    return cs.display !== "none" && cs.visibility !== "hidden" && cs.opacity !== "0";
   }
 
   function renderLauncherFriendsPill(launcherOpen) {
@@ -660,18 +658,23 @@
       obs.observe(main, { childList: true });
     }
     renderCard();
-    // Keep the in-app lobby's Now Playing line fresh without re-rendering chat input
+    // Observe #launcher-screen class/style changes instead of polling every 700ms
     let _lastLauncherState = isLauncherVisible();
+    const launcherEl = document.getElementById("launcher-screen");
+    if (launcherEl) {
+      const lObs = new MutationObserver(() => {
+        const nowLauncher = isLauncherVisible();
+        if (nowLauncher !== _lastLauncherState) {
+          _lastLauncherState = nowLauncher;
+          renderLobbyDock();
+        } else if (nowLauncher && state.enabled) {
+          renderLauncherFriendsPill(true);
+        }
+      });
+      lObs.observe(launcherEl, { attributes: true, attributeFilter: ["class", "style"] });
+    }
     setInterval(() => {
-      const nowLauncher = isLauncherVisible();
-      if (nowLauncher !== _lastLauncherState) {
-        _lastLauncherState = nowLauncher;
-        renderLobbyDock();
-      } else if (nowLauncher) {
-        renderLauncherFriendsPill(true);
-      }
-    }, 700);
-    setInterval(() => {
+      if (!state.enabled || !state.lobbyCode) return;
       const npEl = document.getElementById("fr-dock-np-text");
       if (npEl) npEl.textContent = getNowPlayingText() || "Nothing playing yet";
     }, 2500);

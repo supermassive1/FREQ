@@ -1,7 +1,11 @@
 (function () {
   const CACHE_KEY = "freq_verified_qa_v1";
   const TTL_MS = 24 * 60 * 60 * 1000;
+  const MAX_CACHE_ENTRIES = 400;
+  const MAX_BATCH_PER_PASS = 40;
+  const VALID_YT_ID = /^[A-Za-z0-9_-]{11}$/;
   let memCache = {};
+  const inflight = new Map();
 
   try {
     const raw = localStorage.getItem(CACHE_KEY);
@@ -9,13 +13,24 @@
       const parsed = JSON.parse(raw);
       const now = Date.now();
       for (const [k, v] of Object.entries(parsed || {})) {
-        if (v && (now - (v.ts || 0)) < TTL_MS) memCache[k] = v;
+        if (v && (now - (v.ts || 0)) < TTL_MS) {
+          if (!v.data || VALID_YT_ID.test(String(v.data.videoId || ""))) {
+            memCache[k] = v;
+          }
+        }
       }
     }
   } catch (_) {}
 
   function persistCache() {
-    try { localStorage.setItem(CACHE_KEY, JSON.stringify(memCache)); } catch (_) {}
+    try {
+      const entries = Object.entries(memCache);
+      if (entries.length > MAX_CACHE_ENTRIES) {
+        entries.sort((a, b) => (b[1]?.ts || 0) - (a[1]?.ts || 0));
+        memCache = Object.fromEntries(entries.slice(0, MAX_CACHE_ENTRIES));
+      }
+      localStorage.setItem(CACHE_KEY, JSON.stringify(memCache));
+    } catch (_) {}
   }
 
   function injectStyles() {
@@ -48,7 +63,7 @@
     if (!fc?.normalizeTrackKey) return "";
     const key = fc.normalizeTrackKey(artist, title);
     const hit = memCache[key];
-    if (hit && (Date.now() - hit.ts) < TTL_MS && hit.data?.videoId) {
+    if (hit && (Date.now() - hit.ts) < TTL_MS && VALID_YT_ID.test(String(hit.data?.videoId || ""))) {
       return hit.data.videoId;
     }
     return "";
@@ -60,21 +75,30 @@
     const key = fc.normalizeTrackKey(artist, title);
     const hit = memCache[key];
     if (hit && (Date.now() - hit.ts) < TTL_MS) return hit.data;
-    try {
-      const data = await fc.getVerifiedTrack(artist, title);
-      memCache[key] = { data: data || null, ts: Date.now() };
-      persistCache();
-      return data || null;
-    } catch (_) {
-      return null;
-    }
+    if (inflight.has(key)) return inflight.get(key);
+    const req = (async () => {
+      try {
+        const data = await fc.getVerifiedTrack(artist, title);
+        const safeData = data && VALID_YT_ID.test(String(data.videoId || "")) ? data : null;
+        memCache[key] = { data: safeData, ts: Date.now() };
+        persistCache();
+        return safeData;
+      } catch (_) {
+        return null;
+      } finally {
+        inflight.delete(key);
+      }
+    })();
+    inflight.set(key, req);
+    return req;
   }
 
   function rememberVerified(artist, title, videoId) {
     const fc = window.FreqCloud;
-    if (!fc?.normalizeTrackKey) return;
+    const cleanId = String(videoId || "").trim();
+    if (!fc?.normalizeTrackKey || !VALID_YT_ID.test(cleanId)) return;
     const key = fc.normalizeTrackKey(artist, title);
-    memCache[key] = { data: { videoId, artist, title, updated_at: Date.now() }, ts: Date.now() };
+    memCache[key] = { data: { videoId: cleanId, artist, title, updated_at: Date.now() }, ts: Date.now() };
     persistCache();
     scheduleDecorate();
   }
@@ -91,20 +115,23 @@
   async function decorateTrackLists() {
     injectStyles();
     if (!window.FreqCloud?.normalizeTrackKey) return;
+    let remaining = MAX_BATCH_PER_PASS;
 
     // 1. Discography track rows (also pre-warms cache for instant verified playback)
     const discoRows = document.querySelectorAll(".disco-track-row:not([data-qa-checked])");
-    if (discoRows.length) {
+    if (discoRows.length && remaining > 0) {
       const headerArtist = document.querySelector(".shelf-title, .artist-hero-title, .disco-artist-name")?.textContent?.trim() || "";
       for (const row of discoRows) {
+        if (remaining <= 0) break;
         row.setAttribute("data-qa-checked", "1");
         const titleEl = row.querySelector(".disco-track-title");
         const artistEl = row.querySelector(".disco-track-artist");
         const rawTitle = titleEl?.childNodes?.[0]?.textContent?.trim() || titleEl?.textContent?.replace(/In library/i, "").trim() || "";
         const artist = artistEl?.textContent?.trim() || headerArtist;
         if (!rawTitle) continue;
+        remaining--;
         getCachedVerified(artist, rawTitle).then((rec) => {
-          if (rec && rec.videoId) attachRowBadge(titleEl);
+          if (rec && VALID_YT_ID.test(String(rec.videoId || ""))) attachRowBadge(titleEl);
         });
       }
     }
@@ -112,14 +139,16 @@
     // 2. Collection / Playlist track rows
     const colRows = document.querySelectorAll(".collection-track-row:not([data-qa-checked])");
     for (const row of colRows) {
+      if (remaining <= 0) break;
       row.setAttribute("data-qa-checked", "1");
       const titleEl = row.querySelector(".track-title");
       const subEl = row.querySelector(".track-sub");
       const title = titleEl?.textContent?.trim() || "";
       const artist = (subEl?.textContent || "").split("•")[0].trim();
       if (!title) continue;
+      remaining--;
       getCachedVerified(artist, title).then((rec) => {
-        if (rec && rec.videoId) attachRowBadge(titleEl);
+        if (rec && VALID_YT_ID.test(String(rec.videoId || ""))) attachRowBadge(titleEl);
       });
     }
   }
@@ -128,7 +157,11 @@
   function scheduleDecorate() {
     if (decTimer) clearTimeout(decTimer);
     decTimer = setTimeout(() => {
-      document.querySelectorAll("[data-qa-checked]").forEach((el) => el.removeAttribute("data-qa-checked"));
+      document.querySelectorAll("[data-qa-checked]").forEach((el) => {
+        if (!el.querySelector(".freq-verified-badge")) {
+          el.removeAttribute("data-qa-checked");
+        }
+      });
       decorateTrackLists();
     }, 140);
   }
@@ -147,7 +180,7 @@
     if (title) {
       const rec = await getCachedVerified(artist, title);
       if (seq !== syncSeq) return;
-      if (rec && rec.videoId && rec.videoId === vid) {
+      if (rec && VALID_YT_ID.test(String(rec.videoId || "")) && rec.videoId === vid) {
         btn.classList.add("is-active");
         if (span) span.textContent = "Verified ✓";
         btn.title = "Community-verified studio audio";
@@ -165,7 +198,7 @@
         list.map((t) => getCachedVerified(t.artist || t.channel || "", t.title || t.name || ""))
       );
       if (seq !== syncSeq) return;
-      const allVerified = results.every((x) => x && x.videoId);
+      const allVerified = results.every((x) => x && VALID_YT_ID.test(String(x.videoId || "")));
       if (allVerified) {
         if (!existingBadge && btn.parentElement) {
           const badge = document.createElement("span");
@@ -184,16 +217,22 @@
     }
   }
 
-  window.addEventListener("DOMContentLoaded", () => {
+  function init() {
     injectStyles();
     const target = document.getElementById("main-view") || document.body;
     const obs = new MutationObserver(() => {
       if (decTimer) clearTimeout(decTimer);
-      decTimer = setTimeout(decorateTrackLists, 140);
+      decTimer = setTimeout(decorateTrackLists, 160);
     });
     obs.observe(target, { childList: true, subtree: true });
     decorateTrackLists();
-  });
+  }
+
+  if (document.readyState === "loading") {
+    window.addEventListener("DOMContentLoaded", init, { once: true });
+  } else {
+    init();
+  }
 
   window.FreqQA = {
     syncNowPlaying,

@@ -1422,3 +1422,164 @@ pub fn fetch_genre_iceberg(custom_api_key: &str, genre: &str) -> Result<GenreIce
     }
     Ok(result)
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct LastfmArtistInfo {
+    pub name: String,
+    pub bio_summary: String,
+    pub bio_content: String,
+    pub url: String,
+    pub listeners: u64,
+    pub playcount: u64,
+    pub tags: Vec<String>,
+    pub similar: Vec<String>,
+}
+
+fn clean_lastfm_bio_html(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    if s.is_empty() {
+        return String::new();
+    }
+    // Strip Last.fm's appended "<a href=...>Read more on Last.fm</a>..." footer
+    if let Some(pos) = s.find("<a href=\"https://www.last.fm") {
+        s.truncate(pos);
+    } else if let Some(pos) = s.find("<a href=\"http://www.last.fm") {
+        s.truncate(pos);
+    }
+    if let Some(pos) = s.find("User-contributed text is available under") {
+        s.truncate(pos);
+    }
+    // Strip any remaining HTML tags
+    let mut stripped = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => stripped.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = stripped
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace('\r', "");
+    // Trim trailing "Read more on Last.fm." plain text if any
+    let trimmed = decoded
+        .trim()
+        .trim_end_matches("Read more on Last.fm.")
+        .trim_end_matches("Read more on Last.fm")
+        .trim();
+    // Normalize consecutive blank lines into clean paragraph breaks
+    let paragraphs: Vec<String> = trimmed
+        .split('\n')
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty())
+        .map(|line| line.to_string())
+        .collect();
+    paragraphs.join("\n\n")
+}
+
+pub fn fetch_artist_info_lastfm(custom_key: &str, artist_name: &str) -> Option<LastfmArtistInfo> {
+    let api_key = resolve_api_key_only(custom_key)?;
+    let clean = artist_name.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let url = format!(
+        "{LASTFM_API_URL}?method=artist.getinfo&artist={}&api_key={}&autocorrect=1&format=json",
+        urlencoding::encode(clean),
+        urlencoding::encode(&api_key)
+    );
+    let resp = lastfm_agent().get(&url).call().ok()?;
+    let val = resp.into_json::<Value>().ok()?;
+    let artist_obj = val.get("artist")?;
+
+    let name = artist_obj
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or(clean)
+        .trim()
+        .to_string();
+    let artist_url = artist_obj
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let stats = artist_obj.get("stats");
+    let listeners = stats
+        .and_then(|s| s.get("listeners"))
+        .and_then(|v| v.as_str().and_then(|x| x.parse::<u64>().ok()).or_else(|| v.as_u64()))
+        .unwrap_or(0);
+    let playcount = stats
+        .and_then(|s| s.get("playcount"))
+        .and_then(|v| v.as_str().and_then(|x| x.parse::<u64>().ok()).or_else(|| v.as_u64()))
+        .unwrap_or(0);
+
+    let bio = artist_obj.get("bio");
+    let bio_summary = bio
+        .and_then(|b| b.get("summary"))
+        .and_then(|v| v.as_str())
+        .map(clean_lastfm_bio_html)
+        .unwrap_or_default();
+    let bio_content = bio
+        .and_then(|b| b.get("content"))
+        .and_then(|v| v.as_str())
+        .map(clean_lastfm_bio_html)
+        .unwrap_or_default();
+
+    let mut tags = Vec::new();
+    if let Some(arr) = artist_obj
+        .get("tags")
+        .and_then(|t| t.get("tag"))
+        .and_then(|a| a.as_array())
+    {
+        for item in arr {
+            if let Some(tn) = item.get("name").and_then(|v| v.as_str()) {
+                let clean_t = tn.trim();
+                if clean_t.len() >= 2 && !is_noise_tag(clean_t) {
+                    tags.push(clean_t.to_string());
+                    if tags.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    let mut similar = Vec::new();
+    if let Some(arr) = artist_obj
+        .get("similar")
+        .and_then(|s| s.get("artist"))
+        .and_then(|a| a.as_array())
+    {
+        for item in arr {
+            if let Some(sn) = item.get("name").and_then(|v| v.as_str()) {
+                let clean_s = sn.trim();
+                if !clean_s.is_empty() && !clean_s.eq_ignore_ascii_case(&name) {
+                    similar.push(clean_s.to_string());
+                    if similar.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    Some(LastfmArtistInfo {
+        name,
+        bio_summary,
+        bio_content,
+        url: artist_url,
+        listeners,
+        playcount,
+        tags,
+        similar,
+    })
+}

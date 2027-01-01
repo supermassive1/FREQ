@@ -11,6 +11,7 @@ mod platform;
 mod player;
 mod provider;
 mod local_files;
+mod diagnostics;
 mod singleflight;
 mod storage;
 mod updater;
@@ -2929,6 +2930,23 @@ fn bootstrap_profile(app: AppHandle, state: State<'_, SharedState>) -> Result<()
     Ok(())
 }
 
+static GOOGLE_OAUTH_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn format_friendly_oauth_error(raw: &str) -> String {
+    let low = raw.to_ascii_lowercase();
+    if low.contains("access_denied") {
+        "Google declined sign-in. If you saw 'Google hasn't verified this app', click Advanced -> Go to FREQ (unsafe) -> Continue and make sure the YouTube access checkbox is ticked. If Google said 'Access blocked', FREQ's Google Testing list may need your Gmail added, or you can use Built-In YouTube Sign-In below.".to_string()
+    } else if low.contains("timed out") {
+        "Google sign-in timed out after 3 minutes. Click 'Try Google Sign-In Again' to reopen the browser sign-in page.".to_string()
+    } else if low.contains("state mismatch") {
+        "Sign-in was cancelled because a newer sign-in attempt was started. Click 'Try Google Sign-In Again'.".to_string()
+    } else if low.contains("invalid_client") || low.contains("unauthorized_client") {
+        "This FREQ build's Google OAuth credentials were rejected by Google. You can still use Built-In YouTube Sign-In below.".to_string()
+    } else {
+        format!("Google sign-in did not complete ({raw}). Try again or use Built-In YouTube Sign-In below.")
+    }
+}
+
 #[tauri::command]
 fn start_google_signin(
     app: AppHandle,
@@ -2938,6 +2956,7 @@ fn start_google_signin(
 ) -> Result<(), String> {
     let ro = read_only.unwrap_or(false);
     let inc_email = include_email.unwrap_or(false);
+    let my_gen = GOOGLE_OAUTH_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let (client_id, client_secret) = {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
         // Always prefer the active build/env OAuth credentials as a matched pair over saved creds.
@@ -2955,24 +2974,20 @@ fn start_google_signin(
             (default_cid, default_csec)
         };
 
-        // Option C automatic fallback when no OAuth Client ID is present in this build/env
+        // Clean notification if this dev build has no embedded OAuth Client ID
         if cid.is_empty() {
-            let vol = guard.store.volume;
-            guard.player.open_session_login(vol);
-            guard.status =
-                "Opening YouTube Music browser session sign-in (Google OAuth not configured)..."
-                    .to_string();
+            let msg = "Google OAuth is not configured in this build. Use Built-In YouTube Sign-In below to connect directly.".to_string();
+            guard.status = msg.clone();
             logger::log_event(
                 "AUTH",
-                "Google OAuth client_id is not configured; falling back to YouTube Music browser session sign-in.",
+                "Google OAuth client_id is not configured in this build.",
             );
             drop(guard);
-            emit_snapshot(&app, &state);
-            emit_toast(
-                &app,
-                "Opening YouTube Music browser sign-in (direct session mode).".to_string(),
-                false,
+            let _ = app.emit(
+                "oauth-signin-error",
+                serde_json::json!({ "error": msg, "code": "no_oauth_client" }),
             );
+            emit_snapshot(&app, &state);
             return Ok(());
         }
 
@@ -2989,6 +3004,9 @@ fn start_google_signin(
     let used_csec = client_secret.clone();
     thread::spawn(move || match run_oauth_loopback_flow(client_id, client_secret, ro, inc_email) {
         Ok((access_token, refresh_token, expires_in, account_label, account_handle, account_email)) => {
+            if GOOGLE_OAUTH_GEN.load(std::sync::atomic::Ordering::SeqCst) != my_gen {
+                return;
+            }
             if let Ok(mut guard) = shared.lock() {
                 guard.store.yt_auth.client_id = used_cid;
                 guard.store.yt_auth.client_secret = used_csec;
@@ -3008,28 +3026,35 @@ fn start_google_signin(
                 let _ = guard.store.save();
                 guard.status = format!("Connected Google Library ({account_label})");
             }
-            emit_snapshot(&app, &shared);
-            emit_toast(&app, format!("Signed in as {account_label}"), false);
-        }
-        Err(err) => {
-            logger::log_event(
-                "AUTH",
-                &format!(
-                    "Google OAuth failed ({err}); automatically falling back to YouTube Music browser session sign-in."
-                ),
-            );
-            if let Ok(mut guard) = shared.lock() {
-                let vol = guard.store.volume;
-                guard.player.open_session_login(vol);
-                guard.status =
-                    "Google OAuth unavailable — switched to YouTube Music browser session sign-in."
-                        .to_string();
+            // Bring FREQ back to the foreground automatically once browser OAuth completes
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.set_focus();
             }
             emit_snapshot(&app, &shared);
-            emit_toast(
-                &app,
-                "Google OAuth failed — opening YouTube Music browser sign-in instead.".to_string(),
-                false,
+            let _ = app.emit(
+                "oauth-signin-complete",
+                serde_json::json!({ "account": account_label }),
+            );
+            emit_toast(&app, format!("Connected YouTube Music as {account_label}"), false);
+        }
+        Err(err) => {
+            if GOOGLE_OAUTH_GEN.load(std::sync::atomic::Ordering::SeqCst) != my_gen {
+                return;
+            }
+            logger::log_event("AUTH", &format!("Google OAuth did not complete: {err}"));
+            let friendly = format_friendly_oauth_error(&err);
+            if let Ok(mut guard) = shared.lock() {
+                guard.status = friendly.clone();
+            }
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.unminimize();
+                let _ = win.set_focus();
+            }
+            emit_snapshot(&app, &shared);
+            let _ = app.emit(
+                "oauth-signin-error",
+                serde_json::json!({ "error": friendly, "raw": err }),
             );
         }
     });
@@ -4357,6 +4382,34 @@ async fn scan_local_folders(folders: Vec<String>) -> Result<local_files::LocalSc
     tauri::async_runtime::spawn_blocking(move || local_files::scan_folders(&folders))
         .await
         .map_err(|e| format!("Local scan worker failed: {e}"))
+}
+
+#[tauri::command]
+async fn get_system_diagnostics(
+    state: State<'_, SharedState>,
+    measure_network: Option<bool>,
+) -> Result<diagnostics::SystemDiagnosticsSnapshot, String> {
+    let (scrobbles_cached, tracks_in_queue, playlists_count, artists_indexed) = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        (
+            guard.store.scrobbles.len(),
+            guard.tracks.len(),
+            guard.playlists.len() + guard.store.spotify_playlists.len(),
+            guard.store.library_artists.len(),
+        )
+    };
+    let ping = measure_network.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::collect_system_diagnostics(
+            ping,
+            scrobbles_cached,
+            tracks_in_queue,
+            playlists_count,
+            artists_indexed,
+        )
+    })
+    .await
+    .map_err(|e| format!("Diagnostics worker failed: {e}"))
 }
 
 #[tauri::command]
@@ -6897,6 +6950,7 @@ fn main() {
             assign_playlist_to_folder,
             close_app,
             get_diagnostics_bundle,
+            get_system_diagnostics,
             open_mailto_report,
             rescan_scrobble_genres,
             sync_library_artists,
@@ -7032,6 +7086,7 @@ async fn get_artist_info(
     state: State<'_, SharedState>,
     artist_name: String,
     track_title: Option<String>,
+    genre_hints: Option<Vec<String>>,
 ) -> Result<ArtistInfo, String> {
     let raw_title = track_title.as_deref().unwrap_or("");
     let (resolved, _label) = resolve_track_artist(&artist_name, raw_title);
@@ -7039,19 +7094,36 @@ async fn get_artist_info(
     if lookup.is_empty() {
         return Err("No artist specified.".to_string());
     }
-    let cached_graph = {
+    let (cached_graph, lfm_custom_key) = {
         let guard = state.lock().map_err(|e| e.to_string())?;
-        guard.store.artist_graphs.get(&lookup.to_lowercase()).cloned()
+        (
+            guard.store.artist_graphs.get(&lookup.to_lowercase()).cloned(),
+            guard.store.social_state.lastfm_api_key.clone(),
+        )
     };
     let raw_artist = artist_name.clone();
     let title_owned = track_title.clone();
+    let hints_owned: Vec<String> = genre_hints
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(8)
+        .collect();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut info = fetch_artist_info(&raw_artist, title_owned.as_deref(), cached_graph.as_ref());
+        let lfm_info = lastfm::fetch_artist_info_lastfm(&lfm_custom_key, &lookup);
+        let mut info = fetch_artist_info(
+            &raw_artist,
+            title_owned.as_deref(),
+            cached_graph.as_ref(),
+            &hints_owned,
+            lfm_info.as_ref(),
+        );
         if info.top_tracks.is_empty() && !info.top_track_items.is_empty() {
             info.top_tracks = info.top_track_items.iter().map(|t| t.title.clone()).collect();
         }
         if info.top_tracks.is_empty() {
-            info.top_tracks = lastfm::fetch_artist_top_tracks_quick("", &info.name, 8);
+            info.top_tracks = lastfm::fetch_artist_top_tracks_quick(&lfm_custom_key, &info.name, 8);
         }
         if info.top_track_items.is_empty() && !info.top_tracks.is_empty() {
             info.top_track_items = info

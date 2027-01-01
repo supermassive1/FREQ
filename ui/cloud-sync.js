@@ -10,9 +10,19 @@
   const rtdb = window.firebase.database(app);
 
   const DEVICE_ID_KEY = "freq_device_id_v1";
+  const VALID_YT_ID = /^[A-Za-z0-9_-]{11}$/;
+  function randomHex(bytes = 6) {
+    try {
+      const buf = new Uint8Array(bytes);
+      window.crypto.getRandomValues(buf);
+      return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+    } catch {
+      return Math.random().toString(36).slice(2, 12);
+    }
+  }
   let deviceId = localStorage.getItem(DEVICE_ID_KEY);
   if (!deviceId) {
-    deviceId = "dev_" + Math.random().toString(36).slice(2, 10) + "_" + Date.now().toString(36);
+    deviceId = "dev_" + randomHex(6) + "_" + Date.now().toString(36);
     localStorage.setItem(DEVICE_ID_KEY, deviceId);
   }
 
@@ -186,6 +196,14 @@
     return auth.createUserWithEmailAndPassword(email.trim(), password);
   }
 
+  async function sendPasswordReset(email) {
+    const clean = String(email || "").trim();
+    if (!clean || !clean.includes("@")) {
+      throw new Error("Enter a valid email address to reset your password.");
+    }
+    return auth.sendPasswordResetEmail(clean);
+  }
+
   async function signOut() {
     if (presenceRef) {
       await presenceRef.update({ online: false, lastSeen: window.firebase.database.ServerValue.TIMESTAMP }).catch(() => {});
@@ -219,24 +237,28 @@
 
   async function verifyTrack({ videoId, artist, title, album }) {
     if (!currentUser) throw new Error("Sign in to FREQ Cloud to verify tracks.");
-    if (!videoId) throw new Error("No YouTube video ID available for this track.");
+    const cleanId = String(videoId || "").trim();
+    if (!VALID_YT_ID.test(cleanId)) throw new Error("Invalid YouTube video ID for track verification.");
     const key = normalizeTrackKey(artist, title);
     const ref = db.collection("verified_tracks").doc(key);
     await ref.set({
-      videoId,
-      artist: String(artist || ""),
-      title: String(title || ""),
-      album: String(album || ""),
+      videoId: cleanId,
+      artist: String(artist || "").slice(0, 160),
+      title: String(title || "").slice(0, 200),
+      album: String(album || "").slice(0, 160),
       verifiedBy: window.firebase.firestore.FieldValue.arrayUnion(currentUser.uid),
       updated_at: Date.now()
     }, { merge: true });
-    return { key, videoId };
+    return { key, videoId: cleanId };
   }
 
   async function getVerifiedTrack(artist, title) {
     const key = normalizeTrackKey(artist, title);
     const snap = await db.collection("verified_tracks").doc(key).get();
-    return snap.exists ? snap.data() : null;
+    if (!snap.exists) return null;
+    const data = snap.data();
+    if (!data || !VALID_YT_ID.test(String(data.videoId || ""))) return null;
+    return data;
   }
 
   async function checkAlbumConfirmed(tracks) {
@@ -245,7 +267,7 @@
     const snaps = await Promise.all(
       list.map((t) => db.collection("verified_tracks").doc(normalizeTrackKey(t.artist, t.title || t.name)).get().catch(() => null))
     );
-    const verifiedCount = snaps.filter((s) => s && s.exists).length;
+    const verifiedCount = snaps.filter((s) => s && s.exists && VALID_YT_ID.test(String(s.data()?.videoId || ""))).length;
     return { confirmed: verifiedCount === list.length, verifiedCount, totalCount: list.length };
   }
 
@@ -260,6 +282,7 @@
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
+    sendPasswordReset,
     signOut,
     pullAllSlices,
     syncSettings,

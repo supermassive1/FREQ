@@ -2080,6 +2080,196 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   background: rgba(0, 0, 0, 0.18);
   flex-shrink: 0;
 }
+.connect-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.connect-google-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #ffffff;
+  color: #111827;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.15s ease, background 0.15s ease;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+.connect-google-btn:hover {
+  background: #f3f4f6;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+}
+.connect-google-btn:active {
+  transform: translateY(0);
+}
+.connect-inline-note {
+  margin-top: 9px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.connect-inline-note code {
+  font-size: 11px;
+  opacity: 0.92;
+}
+.connect-waiting-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  background: rgba(59, 130, 246, 0.1);
+  margin-bottom: 10px;
+}
+.connect-waiting-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.connect-waiting-sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.connect-pulse-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border-radius: 999px;
+  background: #60a5fa;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.65);
+  animation: connectPulse 1.5s ease-out infinite;
+}
+@keyframes connectPulse {
+  0% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.65); }
+  70% { box-shadow: 0 0 0 9px rgba(96, 165, 250, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0); }
+}
+.connect-tip-box {
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.08);
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.connect-tip-title {
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 4px;
+}
+.connect-tip-steps {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text);
+}
+.connect-tip-steps li {
+  margin: 2px 0;
+}
+.connect-err-box {
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(239, 68, 68, 0.11);
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.connect-err-box strong {
+  display: block;
+  color: #fca5a5;
+  margin-bottom: 3px;
+}
+.connect-err-box p {
+  margin: 0;
+  color: var(--text);
+}
+.connect-ok-box {
+  padding: 11px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(34, 197, 94, 0.32);
+  background: rgba(34, 197, 94, 0.09);
+  margin-bottom: 12px;
+}
+.connect-ok-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.connect-ok-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--green, #22c55e);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.55);
+  flex-shrink: 0;
+}
+.connect-ok-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.connect-ok-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+.connect-badge-ok {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--green, #22c55e);
+  white-space: nowrap;
+}
+.connect-ghost-link {
+  background: transparent;
+  border: none;
+  padding: 4px 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.connect-ghost-link:hover {
+  color: var(--text);
+}
+:root[data-theme="Light"] .connect-google-btn,
+:root[data-theme="AppleMusic"] .connect-google-btn,
+:root[data-theme="Sakura"] .connect-google-btn {
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.1);
+}
+:root[data-theme="Light"] .connect-tip-title,
+:root[data-theme="AppleMusic"] .connect-tip-title,
+:root[data-theme="Sakura"] .connect-tip-title {
+  color: #92400e;
+}
+:root[data-theme="Light"] .connect-err-box strong,
+:root[data-theme="AppleMusic"] .connect-err-box strong,
+:root[data-theme="Sakura"] .connect-err-box strong {
+  color: #b91c1c;
+}
+:root[data-theme="Light"] .modal-connect-footer,
+:root[data-theme="AppleMusic"] .modal-connect-footer,
+:root[data-theme="Sakura"] .modal-connect-footer {
+  background: rgba(15, 23, 42, 0.04);
+  border-top-color: rgba(15, 23, 42, 0.09);
+}
 @media (max-width: 640px) {
   .connect-mode-row,
   .connect-grid-2,
@@ -2245,7 +2435,15 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
     radial-gradient(ellipse 68% 46% at 50% -4%, rgba(229, 57, 69, 0.17), transparent 64%),
     radial-gradient(ellipse 52% 40% at 50% 108%, rgba(238, 237, 232, 0.05), transparent 65%);
   pointer-events: none;
-  transition: opacity 0.85s ease;
+  transition: opacity 0.36s ease;
+}
+.launcher-spawn-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 6;
+  pointer-events: none;
 }
 .launcher-inner {
   position: relative;
@@ -2259,18 +2457,20 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
   backdrop-filter: blur(18px);
-  transform-origin: center bottom;
+  transform-origin: center center;
   transition:
-    opacity 0.92s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 0.92s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
+    opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform, filter;
 }
 .launcher-screen.launcher-staging .launcher-bg {
-  opacity: 0.34;
+  opacity: 0.72;
 }
 .launcher-screen.launcher-staging .launcher-inner {
-  opacity: 0;
-  transform: translate3d(0, 70vh, 0) scale(1.06) rotateX(14deg);
+  opacity: 0.14;
+  transform: scale(0.98);
+  filter: blur(8px) contrast(1.18) saturate(0.65);
   pointer-events: none;
   transition: none;
 }
@@ -2279,7 +2479,8 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
 }
 .launcher-screen.launcher-revealed .launcher-inner {
   opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1) rotateX(0deg);
+  transform: scale(1);
+  filter: none;
   pointer-events: auto;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2290,7 +2491,11 @@ body[data-theme="AppleMusic"] .explore-genre-banner {
   .launcher-screen.launcher-staging .launcher-inner {
     opacity: 1;
     transform: none;
+    filter: none;
     pointer-events: auto;
+  }
+  .launcher-spawn-canvas {
+    display: none !important;
   }
 }
 .launcher-header {
@@ -10975,6 +11180,261 @@ body[data-theme="AppleMusic"] .settings-update-notes-scroll {
   margin-bottom: 4px;
 }
 
+/* ================= STATS FOR NERDS (SETTINGS -> SYSTEM & UPDATES) ================= */
+.nerds-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.nerds-live-badge.is-live {
+  color: var(--green, #4ade80);
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(74, 222, 128, 0.09);
+}
+.nerds-body {
+  margin-top: 12px;
+}
+.nerds-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (max-width: 720px) {
+  .nerds-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.nerds-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+}
+.nerds-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.nerds-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.nerds-chip {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.nerds-chip.is-good {
+  color: var(--green, #4ade80);
+  background: rgba(74, 222, 128, 0.12);
+}
+.nerds-chip.is-warn {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+.nerds-value {
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.nerds-unit {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-left: 3px;
+}
+.nerds-bar {
+  position: relative;
+  height: 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  margin: 8px 0 7px;
+}
+.nerds-bar-sys {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 4px;
+  transition: width 0.35s ease;
+}
+.nerds-bar-proc {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent, #38bdf8);
+  border-radius: 4px;
+  transition: width 0.35s ease;
+}
+.nerds-bar-proc.is-warn {
+  background: #f59e0b;
+}
+.nerds-sub {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.nerds-sub strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.nerds-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.nerds-strip strong {
+  color: var(--text);
+  font-weight: 600;
+  margin-right: 4px;
+}
+.nerds-bench-running {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--accent, #38bdf8);
+  font-size: 12px;
+  color: var(--text);
+  background: rgba(56, 189, 248, 0.06);
+}
+.nerds-bench-box {
+  margin-top: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(0, 0, 0, 0.16);
+  overflow: hidden;
+}
+.nerds-bench-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+}
+.nerds-mono {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent, #38bdf8);
+}
+.nerds-bench-list {
+  display: flex;
+  flex-direction: column;
+}
+.nerds-bench-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.1fr) minmax(120px, 1.2fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 12px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.nerds-bench-row:last-child {
+  border-bottom: none;
+}
+.nerds-bench-name {
+  font-weight: 600;
+  color: var(--text);
+}
+.nerds-bench-detail {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nerds-bench-ms {
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+.nerds-bench-ms.is-ok {
+  color: var(--green, #4ade80);
+  background: rgba(74, 222, 128, 0.12);
+}
+.nerds-bench-ms.is-slow {
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+.nerds-bench-ms.is-err {
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.14);
+}
+body[data-theme="Sakura"] .nerds-card,
+body[data-theme="Light"] .nerds-card,
+body[data-theme="AppleMusic"] .nerds-card,
+body[data-theme="Sakura"] .nerds-strip,
+body[data-theme="Light"] .nerds-strip,
+body[data-theme="AppleMusic"] .nerds-strip,
+body[data-theme="Sakura"] .nerds-bench-box,
+body[data-theme="Light"] .nerds-bench-box,
+body[data-theme="AppleMusic"] .nerds-bench-box {
+  background: rgba(15, 23, 42, 0.035);
+}
+body[data-theme="Sakura"] .nerds-bar,
+body[data-theme="Light"] .nerds-bar,
+body[data-theme="AppleMusic"] .nerds-bar {
+  background: rgba(15, 23, 42, 0.10);
+}
+body[data-theme="Sakura"] .nerds-bar-sys,
+body[data-theme="Light"] .nerds-bar-sys,
+body[data-theme="AppleMusic"] .nerds-bar-sys {
+  background: rgba(15, 23, 42, 0.22);
+}
+body[data-theme="Sakura"] .nerds-chip,
+body[data-theme="Light"] .nerds-chip,
+body[data-theme="AppleMusic"] .nerds-chip {
+  background: rgba(15, 23, 42, 0.07);
+}
+body[data-theme="Sakura"] .nerds-live-badge.is-live,
+body[data-theme="Light"] .nerds-live-badge.is-live,
+body[data-theme="AppleMusic"] .nerds-live-badge.is-live,
+body[data-theme="Sakura"] .nerds-chip.is-good,
+body[data-theme="Light"] .nerds-chip.is-good,
+body[data-theme="AppleMusic"] .nerds-chip.is-good,
+body[data-theme="Sakura"] .nerds-bench-ms.is-ok,
+body[data-theme="Light"] .nerds-bench-ms.is-ok,
+body[data-theme="AppleMusic"] .nerds-bench-ms.is-ok {
+  color: #15803d;
+  background: rgba(21, 128, 61, 0.11);
+  border-color: rgba(21, 128, 61, 0.30);
+}
+
 .unmatched-import-list {
   max-height: 320px;
   overflow-y: auto;
@@ -13024,7 +13484,7 @@ body[data-theme]:not(.launcher-theme-default):not([data-theme="WinterSnow"]):not
   transition: opacity 0.85s ease;
 }
 .launcher-screen.launcher-staging .launcher-wave-canvas {
-  opacity: 0.25;
+  opacity: 0.82;
 }
 .launcher-screen.launcher-revealed .launcher-wave-canvas {
   opacity: 1;

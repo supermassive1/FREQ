@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.64) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.73) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.64) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.73) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -648,6 +648,414 @@
   let settingsTab = "appearance"; // "appearance" | "typography" | "accounts" | "discovery" | "system"
   let settingsSearchQuery = "";
   const powerTipCursor = {};
+
+  // --- Stats for Nerds & Performance Self-Test (Settings -> System & Updates) ---
+  const nerdsState = {
+    live: true,
+    snapshot: null,
+    lastPingMs: null,
+    lastPingTarget: "music.youtube.com",
+    lastPingOk: true,
+    pinging: false,
+    fps: 0,
+    domNodes: 0,
+    lsBytes: 0,
+    jsHeapUsed: 0,
+    jsHeapLimit: 0,
+    selfTestRunning: false,
+    selfTestResults: null,
+    selfTestTotalMs: 0,
+    pollTimer: null,
+    warmupTimer: null,
+    fpsRaf: null,
+    fpsFrames: 0,
+    fpsWindowStart: 0,
+    inFlight: false,
+  };
+
+  function formatDiagBytes(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  function formatDiagUptime(secs) {
+    const s = Math.max(0, Math.floor(Number(secs) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const rem = s % 60;
+    if (h > 0) return `${h}h ${m}m ${rem}s`;
+    if (m > 0) return `${m}m ${rem}s`;
+    return `${rem}s`;
+  }
+
+  function measureLocalStorageBytes() {
+    try {
+      let total = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || "";
+        const v = localStorage.getItem(k) || "";
+        total += (k.length + v.length) * 2;
+      }
+      return total;
+    } catch {
+      return 0;
+    }
+  }
+
+  function stopNerdsTelemetry() {
+    if (nerdsState.pollTimer) {
+      clearInterval(nerdsState.pollTimer);
+      nerdsState.pollTimer = null;
+    }
+    if (nerdsState.warmupTimer) {
+      clearTimeout(nerdsState.warmupTimer);
+      nerdsState.warmupTimer = null;
+    }
+    if (nerdsState.fpsRaf) {
+      cancelAnimationFrame(nerdsState.fpsRaf);
+      nerdsState.fpsRaf = null;
+    }
+  }
+
+  function isNerdsPanelMounted() {
+    return activeTab === "settings" && Boolean($("settings-nerds-body"));
+  }
+
+  function paintNerdsLiveDom() {
+    const host = $("settings-nerds-body");
+    if (!host) {
+      stopNerdsTelemetry();
+      return;
+    }
+    const snap = nerdsState.snapshot;
+    const liveBadge = $("settings-nerds-live-badge");
+    if (liveBadge) {
+      liveBadge.textContent = nerdsState.live ? "LIVE · 1.5s" : "PAUSED";
+      liveBadge.classList.toggle("is-live", nerdsState.live);
+    }
+    const toggleBtn = $("settings-nerds-toggle-live");
+    if (toggleBtn) {
+      toggleBtn.textContent = nerdsState.live ? "Pause Live" : "Resume Live";
+    }
+
+    const procCpu = snap ? Number(snap.process_cpu_pct || 0) : 0;
+    const sysCpu = snap ? Number(snap.system_cpu_pct || 0) : 0;
+    const cores = snap ? Number(snap.logical_cores || 1) : (navigator.hardwareConcurrency || 4);
+    const procRam = snap ? Number(snap.process_ram_bytes || 0) : 0;
+    const peakRam = snap ? Number(snap.process_peak_ram_bytes || 0) : 0;
+    const sysRamUsed = snap ? Number(snap.system_ram_used_bytes || 0) : 0;
+    const sysRamTotal = snap ? Number(snap.system_ram_total_bytes || 0) : 0;
+    const sysRamPct = snap ? Number(snap.system_ram_pct || 0) : 0;
+    const totalDisk = snap ? Number(snap.data_dir_bytes || 0) + Number(snap.cache_dir_bytes || 0) : 0;
+
+    const pingMs = nerdsState.lastPingMs;
+    const pingOnline = navigator.onLine !== false && nerdsState.lastPingOk;
+    let pingLabel = "Idle";
+    let pingTone = "neutral";
+    if (nerdsState.pinging) {
+      pingLabel = "Measuring...";
+      pingTone = "neutral";
+    } else if (!pingOnline || pingMs == null) {
+      pingLabel = navigator.onLine === false ? "Offline" : "Tap Ping";
+      pingTone = navigator.onLine === false ? "warn" : "neutral";
+    } else if (pingMs < 90) {
+      pingLabel = "Excellent";
+      pingTone = "good";
+    } else if (pingMs < 200) {
+      pingLabel = "Good";
+      pingTone = "good";
+    } else {
+      pingLabel = "High Lag";
+      pingTone = "warn";
+    }
+
+    const benchHtml = nerdsState.selfTestRunning
+      ? `<div class="nerds-bench-running">Running live backend &amp; network self-test...</div>`
+      : nerdsState.selfTestResults
+        ? `
+          <div class="nerds-bench-box">
+            <div class="nerds-bench-head">
+              <span>Performance Self-Test Scorecard</span>
+              <span class="nerds-mono">Total ${nerdsState.selfTestTotalMs} ms</span>
+            </div>
+            <div class="nerds-bench-list">
+              ${nerdsState.selfTestResults.map((r) => `
+                <div class="nerds-bench-row">
+                  <span class="nerds-bench-name">${esc(r.name)}</span>
+                  <span class="nerds-bench-detail">${esc(r.detail)}</span>
+                  <span class="nerds-bench-ms ${r.ok ? (r.ms > 600 ? "is-slow" : "is-ok") : "is-err"}">
+                    ${r.ok ? `${r.ms} ms` : "FAIL"}
+                  </span>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        `
+        : "";
+
+    host.innerHTML = `
+      <div class="nerds-grid">
+        <div class="nerds-card">
+          <div class="nerds-card-top">
+            <span class="nerds-label">CPU Draw</span>
+            <span class="nerds-chip">${esc(`${cores} cores`)}</span>
+          </div>
+          <div class="nerds-value">${snap ? `${procCpu.toFixed(1)}%` : "—"} <span class="nerds-unit">FREQ</span></div>
+          <div class="nerds-bar" aria-hidden="true">
+            <div class="nerds-bar-sys" style="width:${Math.min(100, Math.max(0, sysCpu))}%"></div>
+            <div class="nerds-bar-proc" style="width:${Math.min(100, Math.max(0, procCpu))}%"></div>
+          </div>
+          <div class="nerds-sub">
+            System <strong>${snap ? `${sysCpu.toFixed(1)}%` : "—"}</strong> · PID ${snap ? esc(String(snap.pid || "—")) : "—"} · ${snap ? esc(`${snap.os_name}/${snap.arch}`) : "—"}
+          </div>
+        </div>
+
+        <div class="nerds-card">
+          <div class="nerds-card-top">
+            <span class="nerds-label">RAM Utilization</span>
+            <span class="nerds-chip">${snap ? `${sysRamPct.toFixed(0)}% sys` : "—"}</span>
+          </div>
+          <div class="nerds-value">${snap ? esc(formatDiagBytes(procRam)) : "—"} <span class="nerds-unit">working set</span></div>
+          <div class="nerds-bar" aria-hidden="true">
+            <div class="nerds-bar-proc" style="width:${Math.min(100, Math.max(0, sysRamPct))}%"></div>
+          </div>
+          <div class="nerds-sub">
+            Peak <strong>${snap ? esc(formatDiagBytes(peakRam)) : "—"}</strong> · Sys ${snap ? esc(`${formatDiagBytes(sysRamUsed)} / ${formatDiagBytes(sysRamTotal)}`) : "—"}
+            ${nerdsState.jsHeapUsed > 0 ? ` · JS Heap ${esc(formatDiagBytes(nerdsState.jsHeapUsed))}` : ""}
+          </div>
+        </div>
+
+        <div class="nerds-card">
+          <div class="nerds-card-top">
+            <span class="nerds-label">Network Latency</span>
+            <span class="nerds-chip is-${pingTone}">${esc(pingLabel)}</span>
+          </div>
+          <div class="nerds-value">
+            ${nerdsState.pinging ? "..." : (pingMs != null ? `${pingMs} ms` : "—")}
+            <span class="nerds-unit">RTT</span>
+          </div>
+          <div class="nerds-bar" aria-hidden="true">
+            <div class="nerds-bar-proc ${pingTone === "warn" ? "is-warn" : ""}" style="width:${pingMs != null ? Math.min(100, Math.max(6, Math.round((pingMs / 350) * 100))) : 0}%"></div>
+          </div>
+          <div class="nerds-sub">
+            Target <strong>${esc(nerdsState.lastPingTarget)}</strong> · ${pingOnline ? "Reachable" : "Offline / Blocked"}
+          </div>
+        </div>
+
+        <div class="nerds-card">
+          <div class="nerds-card-top">
+            <span class="nerds-label">Local Cache &amp; Storage</span>
+            <span class="nerds-chip">${snap ? esc(`${snap.total_local_files || 0} files`) : "—"}</span>
+          </div>
+          <div class="nerds-value">${snap ? esc(formatDiagBytes(totalDisk)) : "—"} <span class="nerds-unit">on disk</span></div>
+          <div class="nerds-sub">
+            Profile <strong>${snap ? esc(formatDiagBytes(snap.profile_json_bytes)) : "—"}</strong> · Cache <strong>${snap ? esc(formatDiagBytes(snap.cache_dir_bytes)) : "—"}</strong> · Logs ${snap ? esc(formatDiagBytes(snap.logs_bytes)) : "—"} · Stories ${snap ? esc(formatDiagBytes(snap.stories_bytes)) : "—"}
+          </div>
+          <div class="nerds-sub" style="margin-top:4px">
+            localStorage <strong>${esc(formatDiagBytes(nerdsState.lsBytes))}</strong> · ${snap ? `${snap.scrobbles_cached || 0} plays · ${snap.artists_indexed || 0} indexed artists` : "—"}
+          </div>
+        </div>
+      </div>
+
+      <div class="nerds-strip">
+        <span><strong>Render FPS</strong> ${nerdsState.fps ? `${nerdsState.fps} fps` : "sampling..."}</span>
+        <span><strong>DOM Nodes</strong> ${nerdsState.domNodes.toLocaleString()}</span>
+        <span><strong>Uptime</strong> ${snap ? esc(formatDiagUptime(snap.uptime_secs)) : "—"}</span>
+        <span><strong>Queue</strong> ${snap ? `${snap.tracks_in_queue || 0} tracks` : "—"}</span>
+        <span><strong>Playlists</strong> ${snap ? `${snap.playlists_count || 0}` : "—"}</span>
+      </div>
+
+      ${benchHtml}
+    `;
+  }
+
+  async function refreshNerdsSnapshot(measureNetwork = false) {
+    if (!invoke || (!isNerdsPanelMounted() && !measureNetwork)) return;
+    if (nerdsState.inFlight && !measureNetwork) return;
+    nerdsState.inFlight = true;
+    if (measureNetwork) {
+      nerdsState.pinging = true;
+      paintNerdsLiveDom();
+    }
+    try {
+      const snap = await invoke("get_system_diagnostics", { measureNetwork: Boolean(measureNetwork) });
+      nerdsState.snapshot = snap || null;
+      if (snap && (measureNetwork || snap.network_ping_ms != null)) {
+        nerdsState.lastPingMs = snap.network_ping_ms != null ? Number(snap.network_ping_ms) : null;
+        nerdsState.lastPingTarget = snap.network_target || "music.youtube.com";
+        nerdsState.lastPingOk = Boolean(snap.network_ok);
+      }
+      nerdsState.domNodes = document.getElementsByTagName("*").length;
+      nerdsState.lsBytes = measureLocalStorageBytes();
+      if (performance && performance.memory) {
+        nerdsState.jsHeapUsed = Number(performance.memory.usedJSHeapSize || 0);
+        nerdsState.jsHeapLimit = Number(performance.memory.jsHeapSizeLimit || 0);
+      }
+    } catch (_e) {
+      if (measureNetwork) nerdsState.lastPingOk = false;
+    } finally {
+      nerdsState.inFlight = false;
+      nerdsState.pinging = false;
+      if (isNerdsPanelMounted()) paintNerdsLiveDom();
+    }
+  }
+
+  function startNerdsTelemetry() {
+    stopNerdsTelemetry();
+    if (!isNerdsPanelMounted()) return;
+
+    nerdsState.domNodes = document.getElementsByTagName("*").length;
+    nerdsState.lsBytes = measureLocalStorageBytes();
+    paintNerdsLiveDom();
+
+    // Prime CPU baseline + measure network RTT once on open, then take a fast follow-up CPU delta sample
+    refreshNerdsSnapshot(nerdsState.lastPingMs == null);
+    nerdsState.warmupTimer = setTimeout(() => {
+      if (isNerdsPanelMounted()) refreshNerdsSnapshot(false);
+    }, 380);
+
+    if (!nerdsState.live) return;
+
+    // Lightweight FPS window counter (only active while Stats for Nerds panel is mounted & visible)
+    nerdsState.fpsFrames = 0;
+    nerdsState.fpsWindowStart = performance.now();
+    const tickFps = (now) => {
+      if (!isNerdsPanelMounted() || !nerdsState.live) {
+        nerdsState.fpsRaf = null;
+        return;
+      }
+      if (!document.hidden) {
+        nerdsState.fpsFrames += 1;
+        const dt = now - nerdsState.fpsWindowStart;
+        if (dt >= 950) {
+          nerdsState.fps = Math.round((nerdsState.fpsFrames * 1000) / dt);
+          nerdsState.fpsFrames = 0;
+          nerdsState.fpsWindowStart = now;
+        }
+      }
+      nerdsState.fpsRaf = requestAnimationFrame(tickFps);
+    };
+    nerdsState.fpsRaf = requestAnimationFrame(tickFps);
+
+    nerdsState.pollTimer = setInterval(() => {
+      if (!isNerdsPanelMounted() || !nerdsState.live) {
+        stopNerdsTelemetry();
+        return;
+      }
+      if (!document.hidden) refreshNerdsSnapshot(false);
+    }, 1500);
+  }
+
+  async function runPerfSelfTest() {
+    if (!invoke || nerdsState.selfTestRunning) return;
+    nerdsState.selfTestRunning = true;
+    nerdsState.selfTestResults = null;
+    if (isNerdsPanelMounted()) paintNerdsLiveDom();
+
+    const seedArtist = (currentTrack()?.artist || state?.library_artists?.[0] || "Bon Iver")
+      .split(/[,&]|feat\.|ft\./i)[0]
+      .trim() || "Bon Iver";
+
+    const steps = [
+      {
+        name: "Network RTT Ping",
+        run: async () => {
+          const s = await invoke("get_system_diagnostics", { measureNetwork: true });
+          if (s) {
+            nerdsState.snapshot = s;
+            nerdsState.lastPingMs = s.network_ping_ms != null ? Number(s.network_ping_ms) : null;
+            nerdsState.lastPingOk = Boolean(s.network_ok);
+          }
+          return s?.network_ok
+            ? `${s.network_ping_ms ?? "?"} ms to ${s.network_target || "music.youtube.com"}`
+            : "Unreachable";
+        }
+      },
+      {
+        name: "Backend State Sync",
+        run: async () => {
+          const s = await invoke("get_state");
+          return `${(s?.tracks || []).length} queue · ${(s?.playlists || []).length} playlists`;
+        }
+      },
+      {
+        name: `Live Search ("${seedArtist}")`,
+        run: async () => {
+          const res = await invoke("search_dropdown", { query: seedArtist });
+          const songs = (res?.songs || []).length;
+          const artists = (res?.artists || []).length;
+          return `${songs} songs · ${artists} artists`;
+        }
+      },
+      {
+        name: `Discography ("${seedArtist}")`,
+        run: async () => {
+          const res = await invoke("get_artist_discography", { artistName: seedArtist });
+          const top = (res?.top_songs || []).length;
+          const albums = (res?.albums || []).length;
+          return `${top} top songs · ${albums} albums`;
+        }
+      },
+      {
+        name: `Artist Orbit ("${seedArtist}")`,
+        run: async () => {
+          const res = await invoke("get_artist_orbit", { artistName: seedArtist, originArtist: seedArtist, forceRefresh: false });
+          return `${(res?.nodes || []).length} orbit nodes`;
+        }
+      },
+      {
+        name: 'Genre Iceberg ("Indie")',
+        run: async () => {
+          const res = await invoke("get_genre_iceberg", { genreName: "Indie", forceRefresh: false });
+          const count = (res?.tiers || []).reduce((acc, tier) => acc + ((tier?.artists || []).length), 0);
+          return `${count} artists across ${(res?.tiers || []).length} tiers`;
+        }
+      }
+    ];
+
+    const results = [];
+    const totalStart = performance.now();
+    for (const step of steps) {
+      const t0 = performance.now();
+      try {
+        const detail = await step.run();
+        results.push({ name: step.name, ok: true, ms: Math.round(performance.now() - t0), detail: String(detail || "OK") });
+      } catch (err) {
+        results.push({ name: step.name, ok: false, ms: Math.round(performance.now() - t0), detail: String(err || "Error").slice(0, 64) });
+      }
+    }
+
+    nerdsState.selfTestTotalMs = Math.round(performance.now() - totalStart);
+    nerdsState.selfTestResults = results;
+    nerdsState.selfTestRunning = false;
+    if (isNerdsPanelMounted()) paintNerdsLiveDom();
+    showToast(`Performance Self-Test complete in ${nerdsState.selfTestTotalMs} ms.`, false);
+  }
+
+  function buildNerdsReportText() {
+    const snap = nerdsState.snapshot;
+    const totalDisk = snap ? Number(snap.data_dir_bytes || 0) + Number(snap.cache_dir_bytes || 0) : 0;
+    const lines = [
+      `=== FREQ Stats for Nerds Report (v${state?.version || "0.5.73"}) ===`,
+      `Platform: ${snap ? `${snap.os_name}/${snap.arch} (${snap.logical_cores} cores)` : "web-preview"} | Uptime: ${snap ? formatDiagUptime(snap.uptime_secs) : "—"}`,
+      `CPU: FREQ ${snap ? snap.process_cpu_pct : "—"}% | System ${snap ? snap.system_cpu_pct : "—"}%`,
+      `RAM: FREQ ${snap ? formatDiagBytes(snap.process_ram_bytes) : "—"} (Peak ${snap ? formatDiagBytes(snap.process_peak_ram_bytes) : "—"}) | System ${snap ? `${formatDiagBytes(snap.system_ram_used_bytes)} / ${formatDiagBytes(snap.system_ram_total_bytes)} (${snap.system_ram_pct}%)` : "—"}${nerdsState.jsHeapUsed > 0 ? ` | JS Heap ${formatDiagBytes(nerdsState.jsHeapUsed)}` : ""}`,
+      `Network RTT: ${nerdsState.lastPingMs != null ? `${nerdsState.lastPingMs} ms` : "not measured"} (${nerdsState.lastPingTarget})`,
+      `Local Disk Cache: ${snap ? formatDiagBytes(totalDisk) : "—"} (Profile ${snap ? formatDiagBytes(snap.profile_json_bytes) : "—"}, Cache ${snap ? formatDiagBytes(snap.cache_dir_bytes) : "—"}, Logs ${snap ? formatDiagBytes(snap.logs_bytes) : "—"}, Stories ${snap ? formatDiagBytes(snap.stories_bytes) : "—"}) | localStorage ${formatDiagBytes(nerdsState.lsBytes)}`,
+      `UI Health: ${nerdsState.fps || "—"} fps | ${document.getElementsByTagName("*").length} DOM nodes | Queue ${snap ? snap.tracks_in_queue : 0} | Playlists ${snap ? snap.playlists_count : 0}`,
+    ];
+    if (nerdsState.selfTestResults) {
+      lines.push(`--- Performance Self-Test (Total ${nerdsState.selfTestTotalMs} ms) ---`);
+      for (const r of nerdsState.selfTestResults) {
+        lines.push(`  [${r.ok ? "OK" : "FAIL"}] ${r.name}: ${r.ms} ms (${r.detail})`);
+      }
+    }
+    lines.push("", __freqPerf.report());
+    return lines.join("\n");
+  }
 
   const GUIDE_TERMS_INDEX = [
     {
@@ -3805,7 +4213,7 @@
     $("modal-taste").classList.remove("hidden");
   }
 
-  function clearLauncherRevealStaging() {
+  function clearLauncherRevealStaging(stopCanvas = false) {
     if (launcherRevealTimer) {
       clearTimeout(launcherRevealTimer);
       launcherRevealTimer = null;
@@ -3814,10 +4222,13 @@
       window.removeEventListener("keydown", launcherStagingKeyHandler);
       launcherStagingKeyHandler = null;
     }
+    if (stopCanvas) {
+      window.FreqLauncherSpawn?.stop?.();
+    }
   }
 
-  function revealLauncherContent() {
-    clearLauncherRevealStaging();
+  function revealLauncherContent(stopCanvas = false) {
+    clearLauncherRevealStaging(stopCanvas);
     const screen = $("launcher-screen");
     if (!screen || !launcherOpen) return;
     screen.classList.remove("launcher-staging");
@@ -3825,7 +4236,7 @@
   }
 
   function openLauncher(opts = {}) {
-    clearLauncherRevealStaging();
+    clearLauncherRevealStaging(true);
     launcherOpen = true;
     launcherStep = "platform";
     const grid = $("launcher-grid");
@@ -3858,12 +4269,24 @@
     });
 
     if (!immediate) {
+      // Frequency Tuning / Signal-Lock reveal — ~1620ms two-beat PLL sweep synced with background sine wave
+      requestAnimationFrame(() => {
+        if (!launcherOpen) return;
+        if (window.FreqLauncherSpawn?.play) {
+          window.FreqLauncherSpawn.play({
+            onCardReady: () => revealLauncherContent(false)
+          });
+        } else {
+          revealLauncherContent(false);
+        }
+      });
+      // Safety fallback so launcher is always interactive within 1080ms
       launcherRevealTimer = setTimeout(() => {
-        revealLauncherContent();
-      }, 3000);
+        revealLauncherContent(false);
+      }, 1080);
       launcherStagingKeyHandler = (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          revealLauncherContent();
+        if (e.key === "Enter" || e.key === " " || e.key === "Escape") {
+          revealLauncherContent(true);
         }
       };
       window.addEventListener("keydown", launcherStagingKeyHandler);
@@ -3871,7 +4294,7 @@
   }
 
   function closeLauncher() {
-    clearLauncherRevealStaging();
+    clearLauncherRevealStaging(true);
     clearGuideSpotlight();
     setTimeout(() => {
       if (state?.release_notes?.should_prompt && !releaseNotesShown && $("modal-backdrop").classList.contains("hidden")) {
@@ -4070,13 +4493,10 @@
         const remember = !!$("chk-remember-platform")?.checked;
         if (pid === "YouTubeMusic") {
           invoke("set_active_platform", { platform: "YouTubeMusic" }).catch(() => {});
-          if (!state.playlist_import_onboarding_done) {
-            launcherStep = "import";
-            invoke("update_settings", { patch: { remember_platform: remember } });
-            renderLauncherImportPrompt();
-            return;
-          }
           invoke("update_settings", { patch: { remember_platform: remember } });
+          if (!state.playlist_import_onboarding_done) {
+            invoke("dismiss_import_onboarding").catch(() => {});
+          }
           closeLauncher();
           if (state.signed_in) {
             invoke("bootstrap_profile");
@@ -7288,7 +7708,8 @@
       openGenreView(cv.title, cv.query, cv.returnTab, cv.kicker, cv.kind, true);
     });
     $("btn-col-artist-info")?.addEventListener("click", () => {
-      openArtistInfo(cv.title, { tab: "collection", reopenStage: false });
+      const colHints = cv?.genre ? [cv.genre] : [];
+      openArtistInfo(cv.title, { tab: "collection", reopenStage: false, genreHints: colHints });
     });
     $("btn-col-open-yt")?.addEventListener("click", () => {
       invoke("open_youtube_channel", { channelId: cv.id }).catch((e) => showToast(String(e), true));
@@ -7472,7 +7893,7 @@
                   <div class="explore-spot-title">${esc(a.name)}</div>
                   ${a.genre ? `<div class="explore-spot-genre">${esc(a.genre)}</div>` : ""}
                   <div class="explore-spot-context">${a.count} ${a.count === 1 ? "track" : "tracks"} in your Spotify playlists</div>
-                  <button type="button" class="inline-more-info-link" data-artist-info="${esc(a.name)}">Artist info</button>
+                  <button type="button" class="inline-more-info-link" data-artist-info="${esc(a.name)}" data-artist-genre="${esc(a.genre || "")}">Artist info</button>
                 </div>
               </div>
             `).join("")}
@@ -7498,7 +7919,8 @@
     main.querySelectorAll("[data-artist-info]").forEach((el) => {
       el.addEventListener("click", (e) => {
         e.stopPropagation();
-        openArtistInfo(el.dataset.artistInfo, { tab: "explore", reopenStage: false });
+        const gh = el.dataset.artistGenre ? [el.dataset.artistGenre] : [];
+        openArtistInfo(el.dataset.artistInfo, { tab: "explore", reopenStage: false, genreHints: gh });
       });
     });
   }
@@ -8349,7 +8771,16 @@
       });
     });
     main.querySelectorAll("[data-orbit-artist-info]").forEach((btn) => {
-      btn.addEventListener("click", () => openArtistInfo(btn.dataset.orbitArtistInfo, { tab: "explore", reopenStage: false }));
+      btn.addEventListener("click", () => {
+        const targetName = btn.dataset.orbitArtistInfo;
+        const orbitHints = [
+          ...(Array.isArray(sel?.tags) ? sel.tags : []),
+          selDirectionGenre || "",
+          ...(Array.isArray(d?.center_tags) ? d.center_tags : []),
+          orbitState.originGenre || ""
+        ].filter(Boolean);
+        openArtistInfo(targetName, { tab: "explore", reopenStage: false, genreHints: orbitHints });
+      });
     });
 
     // Interactive smooth zoom, drag-pan, AND reliable delegated click/dblclick on Artist Orbit SVG
@@ -8585,7 +9016,10 @@
       btn.addEventListener("click", () => loadGenreIceberg(btn.dataset.icebergGenre));
     });
     main.querySelectorAll("[data-iceberg-info]").forEach((btn) => {
-      btn.addEventListener("click", () => openArtistInfo(btn.dataset.icebergInfo, { tab: "explore", reopenStage: false }));
+      btn.addEventListener("click", () => {
+        const iceHints = [d?.genre, icebergState.query].filter(Boolean);
+        openArtistInfo(btn.dataset.icebergInfo, { tab: "explore", reopenStage: false, genreHints: iceHints });
+      });
     });
     main.querySelectorAll("[data-iceberg-orbit]").forEach((btn) => {
       btn.addEventListener("click", () => openArtistOrbit(btn.dataset.icebergOrbit));
@@ -9044,7 +9478,8 @@
     main.querySelectorAll("[data-artist-info]").forEach((el) => {
       el.addEventListener("click", (e) => {
         e.stopPropagation();
-        openArtistInfo(el.dataset.artistInfo, { tab: "explore", reopenStage: false });
+        const feedHints = [el.dataset.artistGenre || "", isFiltered ? exploreGenreFilter : ""].filter(Boolean);
+        openArtistInfo(el.dataset.artistInfo, { tab: "explore", reopenStage: false, genreHints: feedHints });
       });
     });
     bindCarousels(main);
@@ -10183,7 +10618,38 @@
     });
   }
 
-  function openArtistInfo(name, returnCtx = null, trackTitle = "") {
+  let artistInfoContextHints = [];
+
+  function normalizeArtistGenreHints(raw) {
+    const arr = Array.isArray(raw) ? raw : (typeof raw === "string" && raw.trim() ? [raw] : []);
+    const out = [];
+    const seen = new Set();
+    for (const item of arr) {
+      const clean = String(item || "").trim();
+      const low = clean.toLowerCase();
+      if (low.length >= 2 && !seen.has(low)) {
+        seen.add(low);
+        out.push(clean);
+        if (out.length >= 6) break;
+      }
+    }
+    return out;
+  }
+
+  function getArtistInfoCacheKey(name, hints = []) {
+    const base = String(name || "").trim().toLowerCase();
+    const norm = normalizeArtistGenreHints(hints);
+    return norm.length ? `${base}::${norm[0].toLowerCase()}` : base;
+  }
+
+  function formatCompactCount(n) {
+    const num = Number(n) || 0;
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
+    return String(num);
+  }
+
+  function openArtistInfo(name, returnCtx = null, trackTitle = "", genreHints = []) {
     const { artist: resolved } = resolveTrackArtist(name || "", trackTitle || "");
     const clean = resolved || cleanArtist(name || "");
     if (!clean) return;
@@ -10195,13 +10661,18 @@
     } else if (activeTab !== "artist-info") {
       artistInfoReturn = { tab: activeTab, reopenStage: false };
     }
+    const mergedHints = normalizeArtistGenreHints([
+      ...(Array.isArray(genreHints) ? genreHints : []),
+      ...(Array.isArray(returnCtx?.genreHints) ? returnCtx.genreHints : (returnCtx?.genreHints ? [returnCtx.genreHints] : []))
+    ]);
     artistInfoName = clean;
+    artistInfoContextHints = mergedHints;
     if (stageOpen) {
       closeLyricsStage();
     }
     activeTab = "artist-info";
     renderAll();
-    ensureArtistInfoLoaded(name || clean, trackTitle || "", clean);
+    ensureArtistInfoLoaded(name || clean, trackTitle || "", clean, mergedHints);
   }
 
   function closeArtistInfo() {
@@ -10213,32 +10684,36 @@
     }
   }
 
-  async function ensureArtistInfoLoaded(rawName, trackTitle = "", displayKeyName = "") {
+  async function ensureArtistInfoLoaded(rawName, trackTitle = "", displayKeyName = "", genreHints = []) {
     const targetName = displayKeyName || cleanArtist(rawName || "");
-    const key = targetName.toLowerCase();
-    if (artistInfoCache[key] && !artistInfoCache[key].error) return;
-    artistInfoCache[key] = { loading: true, data: null, error: null };
-    if (activeTab === "artist-info" && artistInfoName.toLowerCase() === key) {
+    const normHints = normalizeArtistGenreHints(genreHints);
+    const cacheKey = getArtistInfoCacheKey(targetName, normHints);
+    const baseKey = targetName.toLowerCase();
+    if (artistInfoCache[cacheKey] && !artistInfoCache[cacheKey].error) return;
+    artistInfoCache[cacheKey] = { loading: true, data: null, error: null };
+    if (activeTab === "artist-info" && artistInfoName.toLowerCase() === baseKey) {
       renderArtistInfo();
     }
     try {
       const data = await invoke("get_artist_info", {
         artistName: rawName || targetName,
-        trackTitle: trackTitle || null
+        trackTitle: trackTitle || null,
+        genreHints: normHints.length ? normHints : null
       });
       const resolvedKey = (data?.name || targetName).toLowerCase();
       const entry = { loading: false, data: data || null, error: null };
-      artistInfoCache[key] = entry;
-      if (resolvedKey && resolvedKey !== key) {
-        artistInfoCache[resolvedKey] = entry;
-        if (activeTab === "artist-info" && artistInfoName.toLowerCase() === key) {
+      artistInfoCache[cacheKey] = entry;
+      if (resolvedKey && resolvedKey !== baseKey) {
+        artistInfoCache[getArtistInfoCacheKey(resolvedKey, normHints)] = entry;
+        if (activeTab === "artist-info" && artistInfoName.toLowerCase() === baseKey) {
           artistInfoName = data.name;
         }
       }
     } catch (err) {
-      artistInfoCache[key] = { loading: false, data: null, error: String(err) };
+      artistInfoCache[cacheKey] = { loading: false, data: null, error: String(err) };
     }
-    if (activeTab === "artist-info" && (artistInfoName.toLowerCase() === key || artistInfoCache[artistInfoName.toLowerCase()])) {
+    const curKey = getArtistInfoCacheKey(artistInfoName, artistInfoContextHints);
+    if (activeTab === "artist-info" && (curKey === cacheKey || artistInfoCache[curKey])) {
       renderArtistInfo();
     }
   }
@@ -10251,7 +10726,8 @@
       return;
     }
     const key = name.toLowerCase();
-    const entry = artistInfoCache[key];
+    const cacheKey = getArtistInfoCacheKey(name, artistInfoContextHints);
+    const entry = artistInfoCache[cacheKey] || artistInfoCache[key];
     const info = entry?.data;
     const isLoading = !entry || entry.loading;
 
@@ -10358,7 +10834,7 @@
           </button>
           <div style="display:flex;align-items:center;gap:10px;">
             <button type="button" class="more-btn" data-open-artist-orbit="${esc(resolvedArtistName)}">Artist Orbit</button>
-            <span class="artist-source-note">${isLoading ? "Looking up Wikipedia & MusicBrainz..." : `Source: ${esc(info?.source_label || "FREQ Library")}`}</span>
+            <span class="artist-source-note">${isLoading ? "Verifying via Last.fm, Wikipedia & MusicBrainz..." : `Source: ${esc(info?.source_label || "FREQ Library")}`}</span>
           </div>
         </div>
 
@@ -10367,7 +10843,7 @@
             ${artHtml(localThumb, resolvedArtistName, false)}
           </div>
           <div class="artist-info-meta">
-            <div class="shelf-kicker">ABOUT THE ARTIST${info?.official_verified ? ` · <span class="artist-verified-meta">VERIFIED ARTIST</span>` : ""}</div>
+            <div class="shelf-kicker">ABOUT THE ARTIST${info?.genre_verified && info?.verified_context ? ` · <span class="artist-verified-meta">GENRE-VERIFIED · ${esc(info.verified_context.toUpperCase())}</span>` : (info?.official_verified ? ` · <span class="artist-verified-meta">VERIFIED ARTIST</span>` : "")}</div>
             <h1 class="artist-info-name">${esc(resolvedArtistName)}</h1>
             ${info?.disambiguation ? `<div class="artist-info-tagline">${esc(info.disambiguation)}</div>` : ""}
             ${info?.uploaded_by_label ? `<div class="artist-label-notice">Uploaded via <strong>${esc(info.uploaded_by_label)}</strong> · Showing artist profile for <strong>${esc(resolvedArtistName)}</strong></div>` : ""}
@@ -10375,6 +10851,7 @@
               ${info?.artist_type ? `<span>Type: <strong>${esc(info.artist_type)}</strong></span>` : ""}
               ${info?.country ? `<span>Origin: <strong>${esc(info.country)}</strong></span>` : ""}
               ${info?.active_years ? `<span>Active: <strong>${esc(info.active_years)}</strong></span>` : ""}
+              ${Number(info?.lastfm_listeners) > 0 ? `<span>Last.fm Listeners: <strong>${esc(formatCompactCount(info.lastfm_listeners))}</strong></span>` : ""}
               <span>Your Plays: <strong>${artistScrobbles.length}</strong></span>
             </div>
             ${genres.length ? `<div class="artist-genre-line">${esc(genres.slice(0, 5).join(" · "))}</div>` : ""}
@@ -10382,6 +10859,7 @@
               <button type="button" class="btn-primary" id="btn-ai-play">Play Top Tracks</button>
               <button type="button" class="btn-secondary" id="btn-ai-discography">Discography</button>
               <button type="button" class="btn-secondary" id="btn-ai-radio">Start Vibe Radio</button>
+              ${safeHttpUrl(info?.lastfm_url) ? `<a class="btn-secondary" href="${esc(safeHttpUrl(info.lastfm_url))}" target="_blank" rel="noopener noreferrer">Last.fm ↗</a>` : ""}
               ${safeHttpUrl(info?.wikipedia_url) ? `<a class="btn-secondary" href="${esc(safeHttpUrl(info.wikipedia_url))}" target="_blank" rel="noopener noreferrer">Wikipedia ↗</a>` : ""}
             </div>
           </div>
@@ -10392,10 +10870,10 @@
             <div class="shelf-kicker">BIOGRAPHY</div>
             <h3 style="margin-top:2px">Background &amp; Overview</h3>
             ${isLoading
-              ? `<p style="color:var(--text-muted);margin-top:12px;font-size:13.5px">Fetching artist biography from Wikipedia &amp; MusicBrainz...</p>`
+              ? `<p style="color:var(--text-muted);margin-top:12px;font-size:13.5px">Verifying artist biography across Last.fm, Wikipedia &amp; MusicBrainz...</p>`
               : bioParagraphs.length
                 ? `<div class="artist-bio-paragraphs">${bioParagraphs.map((p) => `<p>${esc(p)}</p>`).join("")}</div>`
-                : `<p style="color:var(--text-muted);margin-top:12px;font-size:13.5px">No Wikipedia biography was found for "${esc(resolvedArtistName)}" yet. You can still browse their tracks, open their full discography, or launch a Vibe Radio station above.</p>`}
+                : `<p style="color:var(--text-muted);margin-top:12px;font-size:13.5px">No verified biography matching this genre was found for "${esc(resolvedArtistName)}" yet. You can still browse their tracks, open their full discography, or launch a Vibe Radio station above.</p>`}
             ${peers.length ? `
               <div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border)">
                 <div class="shelf-kicker">SCENE &amp; AFFILIATED PEERS</div>
@@ -10460,7 +10938,10 @@
       invoke("search_and_play", { query: `${resolvedArtistName} similar artists official audio`, label: `Vibe Radio: ${resolvedArtistName}` });
     });
     main.querySelectorAll("[data-peer-artist]").forEach((btn) => {
-      btn.addEventListener("click", () => openArtistInfo(btn.dataset.peerArtist));
+      btn.addEventListener("click", () => {
+        const peerHints = genres.length ? genres.slice(0, 3) : artistInfoContextHints;
+        openArtistInfo(btn.dataset.peerArtist, null, "", peerHints);
+      });
     });
     main.querySelectorAll("[data-ai-track-q]").forEach((row) => {
       row.addEventListener("click", () => {
@@ -11678,6 +12159,32 @@
           `,
         },
         {
+          id: "nerds",
+          tab: "system",
+          tabLabel: "System & Updates",
+          keywords: "stats for nerds cpu ram memory network lag ping latency cache disk storage local files benchmark self test performance telemetry fps dom",
+          html: `
+            <div class="panel-box" id="settings-nerds-panel">
+              <div class="settings-section-head">
+                <div>
+                  <h3>Stats for Nerds</h3>
+                  <p class="settings-desc" style="margin:4px 0 0">Live CPU draw, RAM footprint, network latency, local cache size, and one-click performance self-test. Polls only while this tab is open.</p>
+                </div>
+                <span id="settings-nerds-live-badge" class="nerds-live-badge ${nerdsState.live ? "is-live" : ""}">${nerdsState.live ? "LIVE · 1.5s" : "PAUSED"}</span>
+              </div>
+              <div id="settings-nerds-body" class="nerds-body"></div>
+              <div class="settings-actions" style="margin-top:14px">
+                <button type="button" id="settings-nerds-selftest" class="btn-primary" ${nerdsState.selfTestRunning ? "disabled" : ""}>
+                  ${nerdsState.selfTestRunning ? "Running Self-Test..." : "Run Performance Self-Test"}
+                </button>
+                <button type="button" id="settings-nerds-ping" class="btn-secondary">Ping Network</button>
+                <button type="button" id="settings-nerds-toggle-live" class="btn-secondary">${nerdsState.live ? "Pause Live" : "Resume Live"}</button>
+                <button type="button" id="settings-nerds-copy-report" class="btn-secondary">Copy Full Report</button>
+              </div>
+            </div>
+          `,
+        },
+        {
           id: "diagnostics",
           tab: "system",
           tabLabel: "System & Updates",
@@ -12104,6 +12611,32 @@
         renderSettings();
         $("settings-search-input")?.focus();
       });
+
+      // Stats for Nerds telemetry controls & lifecycle
+      if ($("settings-nerds-body")) {
+        $("settings-nerds-selftest")?.addEventListener("click", () => runPerfSelfTest());
+        $("settings-nerds-ping")?.addEventListener("click", () => refreshNerdsSnapshot(true));
+        $("settings-nerds-toggle-live")?.addEventListener("click", () => {
+          nerdsState.live = !nerdsState.live;
+          if (nerdsState.live) startNerdsTelemetry();
+          else {
+            stopNerdsTelemetry();
+            paintNerdsLiveDom();
+          }
+        });
+        $("settings-nerds-copy-report")?.addEventListener("click", async () => {
+          const txt = buildNerdsReportText();
+          try {
+            await navigator.clipboard.writeText(txt);
+            showToast("Stats for Nerds report copied to clipboard.", false);
+          } catch (_e) {
+            showToast("Could not access clipboard.", true);
+          }
+        });
+        startNerdsTelemetry();
+      } else {
+        stopNerdsTelemetry();
+      }
     };
 
     main.innerHTML = `
@@ -13189,169 +13722,303 @@
     renderModalBody();
   }
 
+  const oauthUiState = {
+    pending: false,
+    error: "",
+    readOnly: false,
+    includeEmail: false
+  };
+
+  function isConnectModalOpen() {
+    const backdrop = $("modal-backdrop");
+    const card = $("modal-card");
+    return Boolean(
+      backdrop &&
+      !backdrop.classList.contains("hidden") &&
+      card &&
+      card.classList.contains("modal-card--connect")
+    );
+  }
+
   function openAccountModal(opts = {}) {
     const focusStep2 = !!opts?.focusFreqCloud;
+    const preserveScroll = !!opts?.preserveScroll;
+    const prevScrollEl = preserveScroll ? $("modal-card")?.querySelector(".modal-scroll-body") : null;
+    const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
+
+    if (state?.signed_in) {
+      oauthUiState.pending = false;
+      oauthUiState.error = "";
+    }
+    if (!preserveScroll && !oauthUiState.pending) {
+      oauthUiState.includeEmail = !!state?.email_scope_consented;
+    }
+
     const card = $("modal-card");
     card.style.maxWidth = "560px";
     card.classList.add("modal-card--connect");
     const fc = window.FreqCloud;
     const cloudUser = fc?.getUser?.() || null;
     const regDate = fc?.getRegisteredDateFormatted?.() || "";
-    let googleAck = !!state.signed_in;
+    const signedIn = !!state?.signed_in;
+    const ytSessOk = !!state?.yt_session_connected;
+    const acctLabel = state?.connected_account || "YouTube Music Account";
+    const acctMeta = [state?.account_handle, state?.connected_email].filter(Boolean).join(" · ");
+
+    const googleLogoSvg = `<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="flex-shrink:0"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/><path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29A11.99 11.99 0 0 0 0 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/></svg>`;
+
+    const step1Body = signedIn ? `
+      <div class="connect-ok-box">
+        <div class="connect-ok-head">
+          <span class="connect-ok-dot" aria-hidden="true"></span>
+          <div style="min-width:0;flex:1">
+            <div class="connect-ok-title">${esc(acctLabel)}</div>
+            ${acctMeta ? `<div class="connect-ok-meta">${esc(acctMeta)}</div>` : `<div class="connect-ok-meta">YouTube Music library &amp; playlists synced locally</div>`}
+          </div>
+          ${ytSessOk ? `<span class="connect-badge-ok">✓ Ad-Free Active</span>` : ""}
+        </div>
+      </div>
+
+      <div class="connect-action-row">
+        <button type="button" id="m-start-listening" class="btn-primary">Start Listening →</button>
+        ${!ytSessOk ? `<button type="button" id="m-sess-only" class="btn-secondary">Enable Ad-Free Playback</button>` : ""}
+        <button type="button" id="m-open-import" class="btn-secondary">Import Playlists</button>
+        <button type="button" id="m-signout" class="btn-secondary">Sign Out</button>
+      </div>
+      ${!ytSessOk ? `<div class="connect-inline-note">Have YouTube Premium? Click <strong>Enable Ad-Free Playback</strong> anytime for an isolated ad-free playback session (completely optional).</div>` : ""}
+    ` : oauthUiState.pending ? `
+      <div class="connect-waiting-box">
+        <div class="connect-waiting-head">
+          <span class="connect-pulse-dot" aria-hidden="true"></span>
+          <div>
+            <strong>Waiting for Google sign-in in your browser…</strong>
+            <div class="connect-waiting-sub">Finish signing in on the browser tab that just opened. FREQ will automatically come back to focus when done.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="connect-tip-box">
+        <div class="connect-tip-title">Seeing “Google hasn’t verified this app”?</div>
+        <ol class="connect-tip-steps">
+          <li>Click <strong>Advanced</strong> (bottom-left) → <strong>Go to FREQ (unsafe)</strong>.</li>
+          <li>Click <strong>Continue</strong> and make sure the <strong>YouTube</strong> checkbox is ticked.</li>
+        </ol>
+      </div>
+
+      <div class="connect-action-row">
+        <button type="button" id="m-oauth-retry" class="btn-secondary">Re-open Sign-In Page</button>
+        <button type="button" id="m-sess-only" class="btn-secondary">Use Built-In YouTube Sign-In</button>
+        <button type="button" id="m-oauth-cancel" class="btn-secondary">Cancel</button>
+      </div>
+    ` : `
+      ${oauthUiState.error ? `
+        <div class="connect-err-box" role="alert">
+          <strong>Couldn’t finish Google sign-in</strong>
+          <p>${esc(oauthUiState.error)}</p>
+        </div>
+      ` : ""}
+
+      <div class="connect-action-row">
+        <button type="button" id="m-oauth" class="connect-google-btn">${googleLogoSvg}<span>${oauthUiState.error ? "Try Google Sign-In Again" : "Continue with Google"}</span></button>
+        <button type="button" id="m-sess-only" class="btn-secondary">Built-In YouTube Sign-In</button>
+      </div>
+
+      <div class="connect-inline-note">
+        Opens Google sign-in in your default browser to load your playlists &amp; likes. Tokens stay strictly on this PC and can be revoked anytime at <code>myaccount.google.com/permissions</code>.
+      </div>
+
+      <details class="connect-adv-details">
+        <summary>Permissions &amp; Advanced Options (${oauthUiState.readOnly ? "Read-Only" : "Read & Edit"} · Local Only)</summary>
+        <div class="connect-mode-row" style="margin-top:8px">
+          <label class="connect-mode-opt">
+            <input type="radio" name="m-oauth-mode" id="m-oauth-rw" value="rw" ${oauthUiState.readOnly ? "" : "checked"} />
+            <span><strong>Read &amp; Edit Playlists</strong><small>Sync library, create playlists &amp; like tracks</small></span>
+          </label>
+          <label class="connect-mode-opt">
+            <input type="radio" name="m-oauth-mode" id="m-oauth-readonly" value="ro" ${oauthUiState.readOnly ? "checked" : ""} />
+            <span><strong>Read-Only Library</strong><small>Browse &amp; play playlists only</small></span>
+          </label>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-bottom:2px;cursor:pointer">
+          <input type="checkbox" id="m-oauth-email" ${oauthUiState.includeEmail ? "checked" : ""} />
+          <span><strong style="color:var(--text)">Include email address (Optional)</strong> — local Account Info display only.</span>
+        </label>
+      </details>
+    `;
 
     card.innerHTML = `
       <div class="modal-connect-head">
         <div>
-          <h2>Connect Google Account</h2>
-          <p class="modal-connect-sub">Two quick steps — connect YouTube Music, then optionally enable cross-device FREQ Cloud stats.</p>
+          <h2>${signedIn ? "Your FREQ Accounts" : "Connect YouTube Music"}</h2>
+          <p class="modal-connect-sub">${signedIn ? "You’re all set. Jump straight into your library or optionally enable FREQ Cloud sync below." : "One click to sign in with Google and load your playlists, likes, and mixes."}</p>
         </div>
         <button type="button" id="m-close-x" class="modal-connect-x" aria-label="Close">✕</button>
       </div>
 
       <div class="modal-scroll-body">
-        <!-- STEP 1: GOOGLE OAUTH + MERGED AD-FREE YOUTUBE PREMIUM/MUSIC SESSION -->
+        <!-- STEP 1: GOOGLE OAUTH / YOUTUBE MUSIC -->
         <div class="modal-section" id="m-step1-google">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">
-            <strong>Step 1 · Connect Google &amp; YouTube Music (Ad-Free Session Included)</strong>
-            <span style="color:${state.signed_in ? "var(--green)" : "#fbbf24"};font-weight:700;font-size:12px">${state.signed_in ? "Connected" : "Step 1"}</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px">
+            <strong>YouTube Music</strong>
+            <span style="color:${signedIn ? "var(--green)" : oauthUiState.pending ? "#60a5fa" : "var(--text-muted)"};font-weight:700;font-size:11.5px">${signedIn ? "CONNECTED" : oauthUiState.pending ? "WAITING FOR BROWSER…" : "RECOMMENDED"}</span>
           </div>
-
-          <div class="connect-privacy-bar" style="line-height:1.55;margin-bottom:10px">
-            <strong>Explicit Google Permissions Requested:</strong>
-            <ul style="margin:6px 0 6px 18px;padding:0;font-size:12px">
-              <li><code>https://www.googleapis.com/auth/youtube</code> (or <code>youtube.readonly</code> if Read-Only is selected) — required by Google to read your playlists/likes and save playlist edits.</li>
-              <li>Optional: <code>userinfo.email</code> only if you check "Include email address" below for local Account Info display.</li>
-              <li><strong>Ad-Free YouTube Premium / Music Session:</strong> Opens an isolated local login cookie on this PC so Premium streams play ad-free without separate setup.</li>
-            </ul>
-            <span style="font-size:11.5px;opacity:.88">OAuth tokens &amp; session cookies stay strictly on your PC. You can revoke access anytime at myaccount.google.com/permissions.</span>
-          </div>
-
-          <div class="connect-mode-row" style="margin-bottom:8px">
-            <label class="connect-mode-opt">
-              <input type="radio" name="m-oauth-mode" id="m-oauth-rw" value="rw" checked />
-              <span><strong>Read &amp; Edit Playlists</strong><small>Sync library, create playlists &amp; like tracks</small></span>
-            </label>
-            <label class="connect-mode-opt">
-              <input type="radio" name="m-oauth-mode" id="m-oauth-readonly" value="ro" />
-              <span><strong>Read-Only Library</strong><small>Browse &amp; play playlists only</small></span>
-            </label>
-          </div>
-
-          <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);margin-bottom:10px;cursor:pointer">
-            <input type="checkbox" id="m-oauth-email" ${state.email_scope_consented ? "checked" : ""} />
-            <span><strong style="color:var(--text)">Include email address (Optional)</strong> — local Account Info display only.</span>
-          </label>
-
-          <div id="m-google-ack-box" style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface);margin-bottom:10px;display:${googleAck ? "none" : "flex"};align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-            <span style="font-size:12px;color:var(--text)">Acknowledge the Google scope &amp; local privacy disclosure above to unlock sign-in:</span>
-            <button type="button" id="m-hell-yeah" class="btn-primary" style="padding:6px 14px;font-weight:800">Hell yeah</button>
-          </div>
-
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-            <button type="button" id="m-oauth" class="btn-primary" ${googleAck ? "" : "disabled"}>${state.signed_in ? "Reconnect Google + Ad-Free Session" : "Connect Google & Ad-Free Session"}</button>
-            ${!state.yt_session_connected ? `<button type="button" id="m-sess-only" class="btn-secondary" ${googleAck ? "" : "disabled"}>Refresh Ad-Free Session</button>` : `<span style="font-size:11.5px;color:var(--green);font-weight:600">✓ Ad-Free Session Active</span>`}
-            ${state.signed_in ? `<button type="button" id="m-signout" class="btn-secondary">Sign Out</button>` : ""}
-          </div>
+          ${step1Body}
         </div>
 
         <!-- STEP 2: OPTIONAL FREQ CLOUD ACCOUNT -->
-        <div class="modal-section" id="m-step2-freq" style="margin-top:12px">
+        <div class="modal-section" id="m-step2-freq">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px">
-            <strong>Step 2 · FREQ Account for Persistent Multi-Device Stats</strong>
+            <strong>FREQ Cloud Sync</strong>
             <span style="color:${cloudUser ? "var(--green)" : "var(--text-muted)"};font-weight:700;font-size:11.5px">${cloudUser ? "ACTIVE" : "OPTIONAL"}</span>
           </div>
-          <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px;line-height:1.5">
-            Keep achievements, listening statistics, themes, and library handoff synced across devices via Google Firebase. No personal profile data is shared publicly; database records are keyed by obfuscated UID.
+          <p style="font-size:12px;color:var(--text-muted);margin:0 0 10px;line-height:1.45">
+            Sync achievements, listening stats, themes, and devices with a quick email &amp; password — skip this anytime if you just want to listen locally.
           </p>
 
           ${cloudUser ? `
             <div style="font-size:12.5px;margin-bottom:10px">
               Signed in as <strong>${esc(cloudUser.email || cloudUser.uid)}</strong>${regDate ? ` · Registered <strong>${esc(regDate)}</strong>` : ""}
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <div class="connect-action-row">
               <button type="button" id="m-freq-reset-pw" class="btn-secondary">Reset Password</button>
               <button type="button" id="m-freq-signout" class="btn-secondary">Sign Out of FREQ Cloud</button>
             </div>
           ` : `
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-              <input type="email" id="m-freq-email" class="text-input" placeholder="Email address" style="flex:1 1 170px" />
-              <input type="password" id="m-freq-pass" class="text-input" placeholder="Password (6+ chars)" style="flex:1 1 140px" />
+              <input type="email" id="m-freq-email" class="text-input" placeholder="Email address" autocomplete="email" style="flex:1 1 170px" />
+              <input type="password" id="m-freq-pass" class="text-input" placeholder="Password (6+ chars)" autocomplete="current-password" style="flex:1 1 140px" />
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-              <button type="button" id="m-freq-signup" class="btn-primary">Register FREQ Account</button>
+            <div class="connect-action-row">
+              <button type="button" id="m-freq-signup" class="btn-primary">Create Account</button>
               <button type="button" id="m-freq-signin" class="btn-secondary">Sign In</button>
               <button type="button" id="m-freq-reset-pw" class="btn-secondary">Forgot Password?</button>
             </div>
+            <div class="connect-inline-note">Stored via Google Firebase under an anonymous UID — never shared publicly.</div>
           `}
           <div id="m-freq-msg" style="font-size:12px;color:var(--text-muted);margin-top:8px"></div>
         </div>
       </div>
 
       <div class="modal-connect-footer">
-        <span style="font-size:11.5px;color:var(--text-muted)">Spotify connection is available anytime under Settings → Accounts.</span>
-        <button type="button" id="m-close" class="btn-primary">Done</button>
+        ${signedIn
+          ? `<span style="font-size:11.5px;color:var(--text-muted)">Spotify &amp; Last.fm are available anytime under Settings → Accounts.</span>
+             <button type="button" id="m-close" class="btn-primary">Start Listening →</button>`
+          : `<button type="button" id="m-browse-guest" class="connect-ghost-link">Browse without signing in</button>
+             <button type="button" id="m-close" class="btn-secondary">Close</button>`}
       </div>
     `;
     $("modal-backdrop").classList.remove("hidden");
-    if (focusStep2) {
+    if (preserveScroll) {
+      const nextScrollEl = card.querySelector(".modal-scroll-body");
+      if (nextScrollEl) nextScrollEl.scrollTop = prevScrollTop;
+    } else if (focusStep2) {
       setTimeout(() => $("m-step2-freq")?.scrollIntoView({ behavior: "smooth", block: "center" }), 40);
     }
 
     const closeToHome = () => {
+      oauthUiState.pending = false;
+      oauthUiState.error = "";
       card.classList.remove("modal-card--connect");
       card.style.maxWidth = "";
       $("modal-backdrop").classList.add("hidden");
       invoke("update_settings", { patch: { onboarding_dismissed: true } });
+      if (state?.signed_in && !(state?.playlists?.length)) {
+        invoke("bootstrap_profile").catch(() => {});
+      }
       renderAll();
     };
 
-    $("m-hell-yeah")?.addEventListener("click", () => {
-      googleAck = true;
-      const box = $("m-google-ack-box");
-      if (box) box.style.display = "none";
-      if ($("m-oauth")) $("m-oauth").disabled = false;
-      if ($("m-sess-only")) $("m-sess-only").disabled = false;
-    });
+    const launchGoogleOAuth = () => {
+      const roEl = $("m-oauth-readonly");
+      const emEl = $("m-oauth-email");
+      if (roEl) oauthUiState.readOnly = !!roEl.checked;
+      if (emEl) oauthUiState.includeEmail = !!emEl.checked;
+      oauthUiState.pending = true;
+      oauthUiState.error = "";
+      openAccountModal({ preserveScroll: true });
+      invoke("start_google_signin", {
+        readOnly: oauthUiState.readOnly,
+        includeEmail: oauthUiState.includeEmail
+      }).catch((err) => {
+        oauthUiState.pending = false;
+        oauthUiState.error = String(err || "Could not start Google sign-in.");
+        if (isConnectModalOpen()) openAccountModal({ preserveScroll: true });
+      });
+    };
 
-    $("m-oauth")?.addEventListener("click", () => {
-      if (!googleAck) return;
-      const readOnly = !!$("m-oauth-readonly")?.checked;
-      const includeEmail = !!$("m-oauth-email")?.checked;
-      invoke("start_google_signin", { readOnly, includeEmail });
-      if (!state.yt_session_connected) {
-        invoke("open_session_login").catch?.(() => {});
-      }
+    $("m-oauth-rw")?.addEventListener("change", () => { oauthUiState.readOnly = false; });
+    $("m-oauth-readonly")?.addEventListener("change", () => { oauthUiState.readOnly = true; });
+    $("m-oauth-email")?.addEventListener("change", (e) => { oauthUiState.includeEmail = !!e.target.checked; });
+
+    $("m-oauth")?.addEventListener("click", launchGoogleOAuth);
+    $("m-oauth-retry")?.addEventListener("click", launchGoogleOAuth);
+    $("m-oauth-cancel")?.addEventListener("click", () => {
+      oauthUiState.pending = false;
+      oauthUiState.error = "";
+      openAccountModal({ preserveScroll: true });
     });
-    $("m-sess-only")?.addEventListener("click", () => { if (googleAck) invoke("open_session_login"); });
-    $("m-signout")?.addEventListener("click", () => invoke("sign_out_google"));
+    $("m-sess-only")?.addEventListener("click", () => {
+      oauthUiState.pending = false;
+      invoke("open_session_login").catch((err) => showToast(String(err), true));
+    });
+    $("m-signout")?.addEventListener("click", () => {
+      oauthUiState.pending = false;
+      oauthUiState.error = "";
+      invoke("sign_out_google").then(() => {
+        if (isConnectModalOpen()) openAccountModal({ preserveScroll: true });
+      }).catch((err) => showToast(String(err), true));
+    });
+    $("m-start-listening")?.addEventListener("click", closeToHome);
+    $("m-open-import")?.addEventListener("click", () => {
+      card.classList.remove("modal-card--connect");
+      card.style.maxWidth = "";
+      openPlaylistImportModal("Csv");
+    });
 
     const setMsg = (txt, err = false) => {
       const el = $("m-freq-msg");
       if (el) { el.style.color = err ? "#f87171" : "var(--green)"; el.textContent = txt; }
     };
 
-    $("m-freq-signup")?.addEventListener("click", () => {
+    const doFreqSignup = async () => {
       const email = ($("m-freq-email")?.value || "").trim();
       const pass = $("m-freq-pass")?.value || "";
       if (!email || pass.length < 6) { setMsg("Enter a valid email and a 6+ character password.", true); return; }
-      openFreqCloudPrivacyConfirm(async () => {
-        try {
-          setMsg("Creating encrypted FREQ Cloud profile…");
-          await window.FreqCloud?.signUpWithEmail(email, pass);
-          openAccountModal({ focusFreqCloud: true });
-        } catch (e) { setMsg(e?.message || String(e), true); }
-      });
-    });
+      const btn = $("m-freq-signup");
+      if (btn) btn.disabled = true;
+      try {
+        setMsg("Creating your FREQ Cloud account…");
+        await window.FreqCloud?.signUpWithEmail(email, pass);
+        openAccountModal({ focusFreqCloud: true, preserveScroll: true });
+      } catch (e) {
+        setMsg(e?.message || String(e), true);
+        if (btn) btn.disabled = false;
+      }
+    };
 
-    $("m-freq-signin")?.addEventListener("click", async () => {
+    const doFreqSignin = async () => {
       const email = ($("m-freq-email")?.value || "").trim();
       const pass = $("m-freq-pass")?.value || "";
       if (!email || !pass) { setMsg("Enter your email and password.", true); return; }
+      const btn = $("m-freq-signin");
+      if (btn) btn.disabled = true;
       try {
         setMsg("Signing in…");
         await window.FreqCloud?.signInWithEmail(email, pass);
-        openAccountModal({ focusFreqCloud: true });
-      } catch (e) { setMsg(e?.message || String(e), true); }
+        openAccountModal({ focusFreqCloud: true, preserveScroll: true });
+      } catch (e) {
+        setMsg(e?.message || String(e), true);
+        if (btn) btn.disabled = false;
+      }
+    };
+
+    $("m-freq-signup")?.addEventListener("click", doFreqSignup);
+    $("m-freq-signin")?.addEventListener("click", doFreqSignin);
+    $("m-freq-pass")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        doFreqSignin();
+      }
     });
 
     $("m-freq-reset-pw")?.addEventListener("click", async () => {
@@ -13365,9 +14032,10 @@
 
     $("m-freq-signout")?.addEventListener("click", async () => {
       await window.FreqCloud?.signOut();
-      openAccountModal({ focusFreqCloud: true });
+      openAccountModal({ focusFreqCloud: true, preserveScroll: true });
     });
 
+    $("m-browse-guest")?.addEventListener("click", closeToHome);
     $("m-close-x").onclick = closeToHome;
     $("m-close").onclick = closeToHome;
   }
@@ -17504,6 +18172,15 @@
         renderAll({ skipMain });
         __freqPerf.record("snapshot", skipMain ? "skipMain" : activeTab, performance.now() - __snT0, `tracks=${next?.tracks?.length || 0}`);
         enforceSingleAudioLayer();
+        if (
+          prev &&
+          isConnectModalOpen() &&
+          (!!prev.signed_in !== !!next.signed_in ||
+            !!prev.yt_session_connected !== !!next.yt_session_connected ||
+            (prev.connected_account || "") !== (next.connected_account || ""))
+        ) {
+          openAccountModal({ preserveScroll: true });
+        }
       });
       await listen("video-audio-control", (ev) => {
         const action = String(ev.payload || "");
@@ -17522,6 +18199,23 @@
           sendNpVideoCommand("seekTo", [0, true]);
           sendNpVideoCommand("playVideo");
           renderTransport();
+        }
+      });
+      await listen("oauth-signin-complete", () => {
+        oauthUiState.pending = false;
+        oauthUiState.error = "";
+        invoke("bootstrap_profile").catch(() => {});
+        if (isConnectModalOpen()) {
+          openAccountModal({ preserveScroll: true });
+        }
+      });
+      await listen("oauth-signin-error", (ev) => {
+        oauthUiState.pending = false;
+        oauthUiState.error = ev.payload?.error || "Google sign-in didn’t complete. Try again or use Built-In YouTube Sign-In.";
+        if (isConnectModalOpen()) {
+          openAccountModal({ preserveScroll: true });
+        } else {
+          showToast(oauthUiState.error, true);
         }
       });
       await listen("spotify-login-complete", () => {
@@ -17643,25 +18337,43 @@
       openUpdateAvailableModal();
     });
 
+    // Load Google Fonts non-blockingly after first paint so Launcher Hub never stalls on network fonts
+    if (!document.getElementById("freq-google-fonts-css")) {
+      setTimeout(() => {
+        if (document.getElementById("freq-google-fonts-css")) return;
+        const link = document.createElement("link");
+        link.id = "freq-google-fonts-css";
+        link.rel = "stylesheet";
+        link.href = "https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&family=Open+Sans:wght@400;600;700;800&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap";
+        document.head.appendChild(link);
+      }, 60);
+    }
+
     if (invoke) {
       state = await invoke("get_state");
-      renderAll();
 
-      // Show Platform Launcher on startup unless user chose "Remember my choice"
+      // Show Platform Launcher FIRST on startup (deferring hidden main-shell renderAll by 1 frame for faster Hub paint)
       if (!state.remember_platform && !launcherResolved) {
+        applyTheme(state.theme_mode || "Ambient", state.stage_effect || "Aura");
         openLauncher();
+        requestAnimationFrame(() => renderAll());
       } else if (isSpotifyMode()) {
+        renderAll();
         // Isolated Spotify startup — NEVER call YouTube bootstrap_profile or Google OAuth modal!
         if (!state.spotify_signed_in) {
           openSpotifyModal({ fromLauncher: false });
         }
       } else if (state.signed_in) {
+        renderAll();
         invoke("bootstrap_profile");
         if (!state.taste_onboarding_done && (!state.scrobbles || state.scrobbles.length === 0) && (!state.taste_seeds || state.taste_seeds.length === 0)) {
           setTimeout(() => openTasteModal(), 900);
         }
       } else if (!state.onboarding_dismissed) {
+        renderAll();
         openAccountModal();
+      } else {
+        renderAll();
       }
 
       // Show "What's New" Release Notes pop-up automatically when updated to a new version
@@ -18230,13 +18942,11 @@
       const em = ($("help-freq-email")?.value || "").trim();
       const pw = $("help-freq-pass")?.value || "";
       if (!em || pw.length < 6) { showToast("Enter a valid email and 6+ character password.", true); return; }
-      openFreqCloudPrivacyConfirm(async () => {
-        try {
-          await window.FreqCloud?.signUpWithEmail(em, pw);
-          showToast("FREQ Cloud account registered!", false);
-          renderHelp();
-        } catch (err) { showToast(err?.message || String(err), true); }
-      });
+      try {
+        await window.FreqCloud?.signUpWithEmail(em, pw);
+        showToast("FREQ Cloud account registered!", false);
+        renderHelp();
+      } catch (err) { showToast(err?.message || String(err), true); }
     } else if (id === "help-freq-signin") {
       const em = ($("help-freq-email")?.value || "").trim();
       const pw = $("help-freq-pass")?.value || "";
@@ -18262,10 +18972,13 @@
     }
   });
 
-  window.addEventListener("freq-cloud-meta", () => {
+  const refreshCloudDependentViews = () => {
     if (activeTab === "help" && helpSubTab === "account") renderHelp();
     if (activeTab === "stats") renderStats();
-  });
+  };
+  window.addEventListener("freq-cloud-meta", refreshCloudDependentViews);
+  window.addEventListener("freq:cloud-auth", refreshCloudDependentViews);
+  window.addEventListener("freq:cloud-profile-loaded", refreshCloudDependentViews);
 
   if (window.__TAURI__?.event?.listen) {
     window.__TAURI__.event.listen("taskbar-media-control", (ev) => {

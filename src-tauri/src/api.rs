@@ -650,7 +650,28 @@ pub fn is_safe_discord_bridge_url(raw: &str) -> bool {
     if is_http {
         matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
     } else {
-        true
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+            match ip {
+                std::net::IpAddr::V4(v4) => {
+                    !(v4.is_private()
+                        || v4.is_link_local()
+                        || v4.is_unspecified()
+                        || v4.is_broadcast()
+                        || v4.is_multicast()
+                        || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64))
+                }
+                std::net::IpAddr::V6(v6) => {
+                    let seg0 = v6.segments()[0];
+                    !(v6.is_unspecified()
+                        || v6.is_multicast()
+                        || (seg0 & 0xfe00) == 0xfc00
+                        || (seg0 & 0xffc0) == 0xfe80)
+                }
+            }
+        } else {
+            true
+        }
     }
 }
 
@@ -672,7 +693,11 @@ pub fn open_mailto_url(mailto: &str) -> Result<(), String> {
     if !trimmed.to_ascii_lowercase().starts_with("mailto:") {
         return Err("Only mailto: links are permitted for issue reports.".to_string());
     }
-    if trimmed.len() > 4096 || trimmed.chars().any(|c| c.is_control()) {
+    if trimmed.len() > 4096
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '`'))
+    {
         return Err("Invalid mailto: URI.".to_string());
     }
     open_shell_uri(trimmed)
@@ -843,7 +868,7 @@ pub fn run_oauth_loopback_flow(
 
         // Strictly serve the 3D concrete & subwoofer page ONLY once the account is connected.
         const OAUTH_SUCCESS_HTML: &str = include_str!("oauth_callback.html");
-        const OAUTH_ERROR_HTML: &str = "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='referrer' content='no-referrer'><title>FREQ — Sign-In Incomplete</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div><h2 style='margin:0 0 10px;font-size:22px'>FREQ Sign-In Incomplete</h2><p style='margin:0;color:#94a3b8;font-size:14px'>Your account was not connected. You can close this browser tab and try again from FREQ.</p></div></body></html>";
+        const OAUTH_ERROR_HTML: &str = "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'><meta name='referrer' content='no-referrer'><title>FREQ — Return to App</title></head><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:32px'><div style='max-width:460px'><h2 style='margin:0 0 10px;font-size:22px'>Google Sign-In Didn't Finish</h2><p style='margin:0 0 12px;color:#cbd5e1;font-size:14px;line-height:1.55'>No problem — switch back to the <strong>FREQ</strong> window to retry Google Sign-In or use Built-In YouTube Sign-In instead.</p><p style='margin:0;color:#64748b;font-size:12.5px'>You can safely close this browser tab.</p></div></body></html>";
 
         let body = if connected_tokens.is_some() {
             OAUTH_SUCCESS_HTML
@@ -5137,6 +5162,14 @@ pub struct ArtistInfo {
     pub top_tracks: Vec<String>,
     #[serde(default)]
     pub top_track_items: Vec<ArtistTopTrackItem>,
+    #[serde(default)]
+    pub lastfm_url: String,
+    #[serde(default)]
+    pub lastfm_listeners: u64,
+    #[serde(default)]
+    pub genre_verified: bool,
+    #[serde(default)]
+    pub verified_context: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -5243,11 +5276,184 @@ fn fetch_wikipedia_page_details(agent: &ureq::Agent, title: &str) -> Option<(Str
     None
 }
 
+#[derive(Debug, Clone, Default)]
+struct GenreContextProfile {
+    primary_label: String,
+    keywords: Vec<String>,
+    preferred_suffixes: Vec<&'static str>,
+    prefer_person: bool,
+    prefer_group: bool,
+}
+
+fn build_genre_context_profile(hints: &[String]) -> GenreContextProfile {
+    let mut cleaned: Vec<String> = Vec::new();
+    let mut seen_hint: HashSet<String> = HashSet::new();
+    for h in hints {
+        let trimmed = h.trim();
+        let low = trimmed.to_ascii_lowercase();
+        if low.len() >= 2 && seen_hint.insert(low) {
+            cleaned.push(trimmed.to_string());
+        }
+    }
+    if cleaned.is_empty() {
+        return GenreContextProfile {
+            primary_label: String::new(),
+            keywords: Vec::new(),
+            preferred_suffixes: vec!["(musician)", "(band)", "(singer)", "(rapper)"],
+            prefer_person: false,
+            prefer_group: false,
+        };
+    }
+
+    let primary_label = cleaned[0].clone();
+    let joined = cleaned.join(" ").to_ascii_lowercase();
+    let mut kw: Vec<String> = Vec::new();
+    let mut kw_seen: HashSet<String> = HashSet::new();
+    let mut push_kw = |term: &str| {
+        let t = term.trim().to_ascii_lowercase();
+        if t.len() >= 2 && kw_seen.insert(t.clone()) {
+            kw.push(t);
+        }
+    };
+
+    for h in &cleaned {
+        let low = h.to_ascii_lowercase();
+        push_kw(&low);
+        for tok in low.split(|c: char| !c.is_ascii_alphanumeric()) {
+            if tok.len() >= 3 && !matches!(tok, "and" | "the" | "music" | "new" | "alt" | "old") {
+                push_kw(tok);
+            }
+        }
+    }
+
+    let is_rap = ["rap", "hip hop", "hip-hop", "hiphop", "trap", "drill", "boom bap", "gangsta", "grime", "g-funk"]
+        .iter()
+        .any(|k| joined.contains(k));
+    let is_electronic = ["electronic", "edm", "house", "techno", "dubstep", "drum and bass", "dnb", "trance", "synthwave", "ambient", "electro", "hyperpop", "breakbeat", "idm"]
+        .iter()
+        .any(|k| joined.contains(k));
+    let is_metal = ["metal", "metalcore", "deathcore", "hardcore", "grindcore", "thrash", "djent", "doom", "sludge", "blackgaze"]
+        .iter()
+        .any(|k| joined.contains(k));
+    let is_rock = ["rock", "indie", "alternative", "punk", "grunge", "shoegaze", "emo", "post-punk", "psychedelic", "britpop", "garage"]
+        .iter()
+        .any(|k| joined.contains(k));
+    let is_pop_rnb = ["pop", "r&b", "rnb", "soul", "funk", "k-pop", "j-pop", "disco", "motown"]
+        .iter()
+        .any(|k| joined.contains(k));
+    let is_country_folk = ["country", "folk", "americana", "bluegrass", "singer-songwriter"]
+        .iter()
+        .any(|k| joined.contains(k));
+    let is_jazz_classical = ["jazz", "blues", "classical", "orchestra", "bossa nova", "bebop", "swing"]
+        .iter()
+        .any(|k| joined.contains(k));
+    let is_reggae = ["reggae", "dancehall", "dub", "ska"]
+        .iter()
+        .any(|k| joined.contains(k));
+
+    if is_rap {
+        for k in ["rap", "rapper", "hip hop", "hip-hop", "emcee", "mixtape", "trap", "gangsta", "west coast", "east coast", "rapping", "hiphop"] {
+            push_kw(k);
+        }
+    }
+    if is_electronic {
+        for k in ["electronic", "dj", "disc jockey", "record producer", "producer", "edm", "house", "techno", "dubstep", "synth", "trance", "ambient"] {
+            push_kw(k);
+        }
+    }
+    if is_metal {
+        for k in ["metal", "heavy metal", "metalcore", "deathcore", "hardcore", "thrash", "screamo", "post-hardcore"] {
+            push_kw(k);
+        }
+    }
+    if is_rock {
+        for k in ["rock", "indie", "alternative", "punk", "grunge", "shoegaze", "emo", "guitar"] {
+            push_kw(k);
+        }
+    }
+    if is_pop_rnb {
+        for k in ["pop", "singer", "vocalist", "r&b", "rhythm and blues", "soul", "funk", "songwriter"] {
+            push_kw(k);
+        }
+    }
+    if is_country_folk {
+        for k in ["country", "folk", "americana", "bluegrass", "singer-songwriter", "acoustic"] {
+            push_kw(k);
+        }
+    }
+    if is_jazz_classical {
+        for k in ["jazz", "blues", "classical", "composer", "pianist", "saxophonist", "trumpeter", "orchestra"] {
+            push_kw(k);
+        }
+    }
+    if is_reggae {
+        for k in ["reggae", "dancehall", "dub", "ska", "jamaican"] {
+            push_kw(k);
+        }
+    }
+
+    let preferred_suffixes = if is_rap {
+        vec!["(rapper)", "(hip hop artist)", "(musician)", "(singer)", "(band)"]
+    } else if is_electronic {
+        vec!["(DJ)", "(musician)", "(record producer)", "(producer)", "(band)"]
+    } else if is_metal || is_rock {
+        vec!["(band)", "(musician)", "(singer)", "(rapper)"]
+    } else if is_pop_rnb || is_country_folk {
+        vec!["(singer)", "(musician)", "(rapper)", "(band)"]
+    } else if is_jazz_classical {
+        vec!["(musician)", "(composer)", "(band)", "(singer)"]
+    } else {
+        vec!["(musician)", "(band)", "(singer)", "(rapper)"]
+    };
+
+    GenreContextProfile {
+        primary_label,
+        keywords: kw,
+        preferred_suffixes,
+        prefer_person: is_rap || is_electronic || is_pop_rnb || is_country_folk,
+        prefer_group: is_metal || is_rock,
+    }
+}
+
+fn count_keyword_hits(text_lower: &str, keywords: &[String]) -> usize {
+    if text_lower.is_empty() || keywords.is_empty() {
+        return 0;
+    }
+    let mut hits = 0usize;
+    for k in keywords {
+        if k.len() <= 3 {
+            // Avoid substring false positives for short words like "rap" inside "drape" or "graph"
+            let padded = format!(" {} ", text_lower);
+            let mut matched = false;
+            for sep_l in [' ', '(', '"', '\'', '-', '/', ','] {
+                for sep_r in [' ', ')', '"', '\'', '-', '/', ',', '.', ';', ':'] {
+                    let needle = format!("{sep_l}{k}{sep_r}");
+                    if padded.contains(&needle) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if matched {
+                    break;
+                }
+            }
+            if matched {
+                hits += 1;
+            }
+        } else if text_lower.contains(k.as_str()) {
+            hits += 1;
+        }
+    }
+    hits
+}
+
 fn fetch_artist_info_core(
     agent: &ureq::Agent,
     display_name: &str,
     cached_graph: Option<&CachedArtistGraph>,
     uploaded_by_label: String,
+    genre_hints: &[String],
+    lastfm_info: Option<&crate::lastfm::LastfmArtistInfo>,
 ) -> (ArtistInfo, bool) {
     let mut summary = String::new();
     let mut full_extract = String::new();
@@ -5257,60 +5463,217 @@ fn fetch_artist_info_core(
     let mut source_parts: Vec<&str> = Vec::new();
     let mut wiki_is_label_only = false;
 
-    // 1. Try direct Wikipedia lookups with music-aware disambiguation
-    let mut candidate_titles: Vec<String> = vec![
-        format!("{display_name} (band)"),
-        format!("{display_name} (musician)"),
-        format!("{display_name} (singer)"),
-        display_name.to_string(),
-    ];
+    let explicit_profile = build_genre_context_profile(genre_hints);
+    let has_explicit_genre = !explicit_profile.keywords.is_empty();
 
-    let search_q = format!("\"{display_name}\" musician OR band OR singer OR rapper");
+    // Check whether Last.fm's artist profile aligns with the caller's genre context (or always allow when no explicit context was given)
+    let lastfm_aligned: Option<&crate::lastfm::LastfmArtistInfo> = lastfm_info.filter(|lfm| {
+        if !has_explicit_genre {
+            return true;
+        }
+        let lfm_blob = format!(
+            "{} {} {}",
+            lfm.tags.join(" "),
+            lfm.bio_summary,
+            lfm.bio_content
+        )
+        .to_ascii_lowercase();
+        count_keyword_hits(&lfm_blob, &explicit_profile.keywords) > 0
+    });
+
+    // Build combined verification profile: explicit genre hints + cached scene graph + aligned Last.fm tags
+    let mut combined_hints: Vec<String> = genre_hints.to_vec();
+    if let Some(graph) = cached_graph {
+        for g in &graph.genres {
+            combined_hints.push(g.clone());
+        }
+    }
+    if let Some(lfm) = lastfm_aligned {
+        for t in &lfm.tags {
+            combined_hints.push(t.clone());
+        }
+    }
+    let context_profile = build_genre_context_profile(&combined_hints);
+    let has_any_context = !context_profile.keywords.is_empty();
+
+    // Collect known similar/related artists for cross-checking Wikipedia candidate pages
+    let mut known_peers: Vec<String> = Vec::new();
+    let mut peer_seen: HashSet<String> = HashSet::new();
+    if let Some(lfm) = lastfm_aligned {
+        for s in &lfm.similar {
+            let low = s.trim().to_ascii_lowercase();
+            if low.len() >= 3 && peer_seen.insert(low) {
+                known_peers.push(s.trim().to_string());
+            }
+        }
+    }
+    if let Some(graph) = cached_graph {
+        for s in graph.related_artists.iter().chain(graph.affiliated_artists.iter()) {
+            let low = s.trim().to_ascii_lowercase();
+            if low.len() >= 3 && peer_seen.insert(low) {
+                known_peers.push(s.trim().to_string());
+            }
+        }
+    }
+
+    // 1. Build context-prioritized Wikipedia candidate titles and score ALL candidates (never blindly stop at "(band)")
+    let mut candidate_titles: Vec<String> = Vec::new();
+    let mut push_cand = |t: String| {
+        if !candidate_titles.iter().any(|x| x.eq_ignore_ascii_case(&t)) {
+            candidate_titles.push(t);
+        }
+    };
+
+    for suf in &context_profile.preferred_suffixes {
+        push_cand(format!("{display_name} {suf}"));
+    }
+    push_cand(display_name.to_string());
+
+    let search_q = if !context_profile.primary_label.is_empty() {
+        format!(
+            "\"{display_name}\" {} OR rapper OR musician OR singer OR band",
+            context_profile.primary_label
+        )
+    } else {
+        format!("\"{display_name}\" musician OR band OR singer OR rapper")
+    };
     let search_url = format!(
-        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=4&format=json",
+        "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={}&srlimit=6&format=json",
         urlencoding::encode(&search_q)
     );
     if let Ok(resp) = agent.get(&search_url).call() {
         if let Ok(val) = resp.into_json::<serde_json::Value>() {
             if let Some(arr) = val.get("query").and_then(|q| q.get("search")).and_then(|s| s.as_array()) {
+                let n_low = display_name.to_lowercase();
                 for item in arr {
                     if let Some(t) = item.get("title").and_then(|v| v.as_str()) {
                         let t_low = t.to_lowercase();
-                        let n_low = display_name.to_lowercase();
-                        if (t_low == n_low || t_low.starts_with(&format!("{n_low} (")))
-                            && !candidate_titles.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                        if t_low == n_low || t_low.starts_with(&format!("{n_low} (")) {
+                            if !candidate_titles.iter().any(|x| x.eq_ignore_ascii_case(t)) {
                                 candidate_titles.insert(0, t.to_string());
                             }
+                        }
                     }
                 }
             }
         }
     }
 
+    struct ScoredWiki {
+        score: i32,
+        explicit_hits: usize,
+        context_hits: usize,
+        peer_hits: usize,
+        desc: String,
+        extract: String,
+        thumb: String,
+        url: String,
+    }
+
+    let mut best_wiki: Option<ScoredWiki> = None;
     let mut fallback_wiki: Option<(String, String, String, String)> = None;
-    for title in &candidate_titles {
-        if let Some((_rt, desc, extract, thumb, url, is_disambig)) = fetch_wikipedia_page_details(agent, title) {
+    let top_preferred_suffix = context_profile.preferred_suffixes.first().copied().unwrap_or("");
+
+    for title in candidate_titles.iter().take(7) {
+        if let Some((rt, desc, extract, thumb, url, is_disambig)) = fetch_wikipedia_page_details(agent, title) {
             if is_disambig {
                 continue;
             }
-            let combined = format!("{desc} {extract}");
-            if looks_like_music_wiki(&combined) && !looks_like_label_only_wiki(&desc, &extract) {
-                full_extract = extract.clone();
-                summary = extract.split('\n').next().unwrap_or(&extract).trim().to_string();
-                image_url = thumb;
-                wikipedia_url = url;
-                if !desc.is_empty() {
-                    disambiguation = desc;
+            let combined = format!("{rt} {desc} {extract}");
+            let combined_low = combined.to_ascii_lowercase();
+            let is_music = looks_like_music_wiki(&combined);
+            let is_label_only = looks_like_label_only_wiki(&desc, &extract);
+
+            if is_music && !is_label_only {
+                let explicit_hits = if has_explicit_genre {
+                    count_keyword_hits(&combined_low, &explicit_profile.keywords)
+                } else {
+                    0
+                };
+                let context_hits = if has_any_context {
+                    count_keyword_hits(&combined_low, &context_profile.keywords)
+                } else {
+                    0
+                };
+                let peer_hits = known_peers
+                    .iter()
+                    .take(8)
+                    .filter(|p| combined_low.contains(&p.to_ascii_lowercase()))
+                    .count();
+
+                let mut score: i32 = 20;
+                score += (explicit_hits.min(4) as i32) * 45;
+                score += (context_hits.min(4) as i32) * 25;
+                score += (peer_hits.min(3) as i32) * 35;
+                if !top_preferred_suffix.is_empty()
+                    && rt.to_ascii_lowercase().ends_with(&top_preferred_suffix.to_ascii_lowercase())
+                {
+                    score += 30;
                 }
-                source_parts.push("Wikipedia");
-                break;
+                if !thumb.is_empty() {
+                    score += 5;
+                }
+                // Strongly penalize mismatched band/solo hits when explicit context disagrees
+                if has_explicit_genre && explicit_hits == 0 && peer_hits == 0 {
+                    score -= 40;
+                }
+
+                let cand = ScoredWiki {
+                    score,
+                    explicit_hits,
+                    context_hits,
+                    peer_hits,
+                    desc,
+                    extract,
+                    thumb,
+                    url,
+                };
+                let replace = best_wiki.as_ref().map(|b| cand.score > b.score).unwrap_or(true);
+                if replace {
+                    best_wiki = Some(cand);
+                }
+                // Fast-path exit only when we have a high-confidence genre-verified hit
+                if let Some(ref bw) = best_wiki {
+                    if (!has_any_context && bw.score >= 25)
+                        || (has_explicit_genre && bw.explicit_hits >= 2 && bw.score >= 120)
+                        || (!has_explicit_genre && has_any_context && bw.context_hits >= 2 && bw.score >= 85)
+                    {
+                        break;
+                    }
+                }
             } else if fallback_wiki.is_none() {
                 fallback_wiki = Some((desc, extract, thumb, url));
             }
         }
     }
 
-    if full_extract.is_empty() {
+    let mut genre_verified = false;
+    let mut verified_context = String::new();
+
+    if let Some(bw) = best_wiki {
+        let wiki_matches_explicit = !has_explicit_genre || bw.explicit_hits > 0 || bw.peer_hits > 0;
+        let wiki_matches_any = !has_any_context || bw.context_hits > 0 || bw.peer_hits > 0;
+
+        if wiki_matches_explicit && (wiki_matches_any || lastfm_aligned.is_none()) {
+            full_extract = bw.extract.clone();
+            summary = bw.extract.split('\n').next().unwrap_or(&bw.extract).trim().to_string();
+            image_url = bw.thumb;
+            wikipedia_url = bw.url;
+            if !bw.desc.is_empty() {
+                disambiguation = bw.desc;
+            }
+            source_parts.push("Wikipedia");
+            if has_explicit_genre && (bw.explicit_hits > 0 || bw.peer_hits > 0) {
+                genre_verified = true;
+                verified_context = title_case_genre(&explicit_profile.primary_label);
+            } else if has_any_context && (bw.context_hits > 0 || bw.peer_hits > 0) {
+                genre_verified = true;
+                verified_context = title_case_genre(&context_profile.primary_label);
+            }
+        }
+    }
+
+    if full_extract.is_empty() && !has_explicit_genre && lastfm_aligned.is_none() {
         if let Some((desc, extract, thumb, url)) = fallback_wiki {
             wiki_is_label_only = looks_like_label_only_wiki(&desc, &extract);
             full_extract = extract.clone();
@@ -5324,83 +5687,181 @@ fn fetch_artist_info_core(
         }
     }
 
-    // 2. Enrich with MusicBrainz structured artist metadata (origin, active years, type, tags)
+    // 1b. Blend / Fallback with Last.fm Artist Info (biography, verified tags, listeners, similar peers)
+    let mut lastfm_url = String::new();
+    let mut lastfm_listeners: u64 = 0;
+    let mut genres: Vec<String> = Vec::new();
+    let mut genre_seen: HashSet<String> = HashSet::new();
+    let mut related_artists: Vec<String> = Vec::new();
+    let mut related_seen: HashSet<String> = HashSet::new();
+
+    if let Some(lfm) = lastfm_aligned {
+        lastfm_url = lfm.url.clone();
+        lastfm_listeners = lfm.listeners;
+        let lfm_bio_full = if !lfm.bio_content.is_empty() {
+            lfm.bio_content.clone()
+        } else {
+            lfm.bio_summary.clone()
+        };
+        if full_extract.is_empty() && !lfm_bio_full.is_empty() {
+            full_extract = lfm_bio_full.clone();
+            summary = if !lfm.bio_summary.is_empty() {
+                lfm.bio_summary.clone()
+            } else {
+                lfm_bio_full.split('\n').next().unwrap_or(&lfm_bio_full).trim().to_string()
+            };
+            if has_explicit_genre {
+                genre_verified = true;
+                verified_context = title_case_genre(&explicit_profile.primary_label);
+            }
+        }
+        for t in &lfm.tags {
+            let formatted = title_case_genre(t);
+            if genre_seen.insert(formatted.to_ascii_lowercase()) && genres.len() < 8 {
+                genres.push(formatted);
+            }
+        }
+        for s in &lfm.similar {
+            if related_seen.insert(s.to_ascii_lowercase()) && related_artists.len() < 10 {
+                related_artists.push(s.clone());
+            }
+        }
+        if !lfm.url.is_empty() || !lfm_bio_full.is_empty() || !lfm.tags.is_empty() {
+            if !source_parts.contains(&"Last.fm") {
+                source_parts.push("Last.fm");
+            }
+        }
+    }
+
+    // 2. Enrich with MusicBrainz structured artist metadata (genre-verified across top 5 matches)
     let mut artist_type = String::new();
     let mut country = String::new();
     let mut active_years = String::new();
-    let mut genres: Vec<String> = Vec::new();
-    let mut genre_seen: HashSet<String> = HashSet::new();
     let mut mb_verified = false;
     let mut mbid = String::new();
 
     let mb_query = format!("artist:\"{}\"", display_name.replace('"', ""));
     let mb_url = format!(
-        "https://musicbrainz.org/ws/2/artist/?query={}&fmt=json&limit=1",
+        "https://musicbrainz.org/ws/2/artist/?query={}&fmt=json&limit=5",
         urlencoding::encode(&mb_query)
     );
     if let Ok(resp) = agent.get(&mb_url).call() {
         if let Ok(val) = resp.into_json::<serde_json::Value>() {
-            if let Some(first) = val.get("artists").and_then(|a| a.as_array()).and_then(|a| a.first()) {
-                let score = first.get("score").and_then(|v| v.as_u64()).unwrap_or(0);
-                if score >= 80 {
-                    mb_verified = score >= 85;
-                    source_parts.push("MusicBrainz");
-                    if let Some(id_str) = first.get("id").and_then(|v| v.as_str()) {
-                        mbid = id_str.trim().to_string();
-                    }
-                    if let Some(t) = first.get("type").and_then(|v| v.as_str()) {
-                        artist_type = t.to_string();
-                    }
-                    let area_name = first
-                        .get("begin-area")
-                        .and_then(|a| a.get("name"))
-                        .and_then(|v| v.as_str())
-                        .or_else(|| first.get("area").and_then(|a| a.get("name")).and_then(|v| v.as_str()))
-                        .unwrap_or("");
-                    let cc = first.get("country").and_then(|v| v.as_str()).unwrap_or("");
-                    country = match (area_name.is_empty(), cc.is_empty()) {
-                        (false, false) if !area_name.eq_ignore_ascii_case(cc) => format!("{area_name}, {cc}"),
-                        (false, _) => area_name.to_string(),
-                        (true, false) => cc.to_string(),
-                        _ => String::new(),
-                    };
-                    if let Some(ls) = first.get("life-span") {
-                        let begin = ls.get("begin").and_then(|v| v.as_str()).unwrap_or("").chars().take(4).collect::<String>();
-                        let end = ls.get("end").and_then(|v| v.as_str()).unwrap_or("").chars().take(4).collect::<String>();
-                        let ended = ls.get("ended").and_then(|v| v.as_bool()).unwrap_or(false);
-                        if !begin.is_empty() {
-                            active_years = if !end.is_empty() {
-                                format!("{begin} – {end}")
-                            } else if ended {
-                                begin
-                            } else {
-                                format!("{begin} – Present")
-                            };
-                        }
-                    }
-                    if disambiguation.is_empty() {
-                        if let Some(d) = first.get("disambiguation").and_then(|v| v.as_str()) {
-                            disambiguation = d.trim().to_string();
-                        }
-                    }
-                    if let Some(tags) = first.get("tags").and_then(|v| v.as_array()) {
-                        let mut sorted: Vec<(i64, String)> = tags
-                            .iter()
-                            .filter_map(|t| {
-                                let name = t.get("name")?.as_str()?.trim();
-                                let cnt = t.get("count").and_then(|c| c.as_i64()).unwrap_or(0);
-                                if is_valid_genre_tag(name) {
-                                    Some((cnt, title_case_genre(name)))
-                                } else {
-                                    None
-                                }
+            if let Some(arr) = val.get("artists").and_then(|a| a.as_array()) {
+                let chosen_mb = arr
+                    .iter()
+                    .filter(|cand| cand.get("score").and_then(|v| v.as_u64()).unwrap_or(0) >= 80)
+                    .max_by_key(|cand| {
+                        let base = cand.get("score").and_then(|v| v.as_u64()).unwrap_or(0) as i32;
+                        let dis = cand.get("disambiguation").and_then(|v| v.as_str()).unwrap_or("");
+                        let typ = cand.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                        let tag_blob: String = cand
+                            .get("tags")
+                            .and_then(|v| v.as_array())
+                            .map(|ts| {
+                                ts.iter()
+                                    .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
                             })
-                            .collect();
-                        sorted.sort_by(|a, b| b.0.cmp(&a.0));
-                        for (_cnt, g) in sorted.into_iter().take(6) {
-                            let k = g.to_lowercase();
-                            if genre_seen.insert(k) {
-                                genres.push(g);
+                            .unwrap_or_default();
+                        let blob = format!("{dis} {tag_blob}").to_ascii_lowercase();
+                        let exp_hits = if has_explicit_genre {
+                            count_keyword_hits(&blob, &explicit_profile.keywords) as i32
+                        } else {
+                            0
+                        };
+                        let ctx_hits = if has_any_context {
+                            count_keyword_hits(&blob, &context_profile.keywords) as i32
+                        } else {
+                            0
+                        };
+                        let type_bonus = if context_profile.prefer_person && typ.eq_ignore_ascii_case("Person") {
+                            20
+                        } else if context_profile.prefer_group && typ.eq_ignore_ascii_case("Group") {
+                            20
+                        } else {
+                            0
+                        };
+                        base + exp_hits * 60 + ctx_hits * 30 + type_bonus
+                    });
+
+                if let Some(first) = chosen_mb {
+                    let score = first.get("score").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let dis = first.get("disambiguation").and_then(|v| v.as_str()).unwrap_or("");
+                    let tag_blob: String = first
+                        .get("tags")
+                        .and_then(|v| v.as_array())
+                        .map(|ts| {
+                            ts.iter()
+                                .filter_map(|t| t.get("name").and_then(|n| n.as_str()))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .unwrap_or_default();
+                    let mb_blob = format!("{dis} {tag_blob}").to_ascii_lowercase();
+                    let mb_ok_for_context = !has_explicit_genre
+                        || mb_blob.trim().is_empty()
+                        || count_keyword_hits(&mb_blob, &explicit_profile.keywords) > 0;
+
+                    if score >= 80 && mb_ok_for_context {
+                        mb_verified = score >= 85;
+                        source_parts.push("MusicBrainz");
+                        if let Some(id_str) = first.get("id").and_then(|v| v.as_str()) {
+                            mbid = id_str.trim().to_string();
+                        }
+                        if let Some(t) = first.get("type").and_then(|v| v.as_str()) {
+                            artist_type = t.to_string();
+                        }
+                        let area_name = first
+                            .get("begin-area")
+                            .and_then(|a| a.get("name"))
+                            .and_then(|v| v.as_str())
+                            .or_else(|| first.get("area").and_then(|a| a.get("name")).and_then(|v| v.as_str()))
+                            .unwrap_or("");
+                        let cc = first.get("country").and_then(|v| v.as_str()).unwrap_or("");
+                        country = match (area_name.is_empty(), cc.is_empty()) {
+                            (false, false) if !area_name.eq_ignore_ascii_case(cc) => format!("{area_name}, {cc}"),
+                            (false, _) => area_name.to_string(),
+                            (true, false) => cc.to_string(),
+                            _ => String::new(),
+                        };
+                        if let Some(ls) = first.get("life-span") {
+                            let begin = ls.get("begin").and_then(|v| v.as_str()).unwrap_or("").chars().take(4).collect::<String>();
+                            let end = ls.get("end").and_then(|v| v.as_str()).unwrap_or("").chars().take(4).collect::<String>();
+                            let ended = ls.get("ended").and_then(|v| v.as_bool()).unwrap_or(false);
+                            if !begin.is_empty() {
+                                active_years = if !end.is_empty() {
+                                    format!("{begin} – {end}")
+                                } else if ended {
+                                    begin
+                                } else {
+                                    format!("{begin} – Present")
+                                };
+                            }
+                        }
+                        if disambiguation.is_empty() && !dis.trim().is_empty() {
+                            disambiguation = dis.trim().to_string();
+                        }
+                        if let Some(tags) = first.get("tags").and_then(|v| v.as_array()) {
+                            let mut sorted: Vec<(i64, String)> = tags
+                                .iter()
+                                .filter_map(|t| {
+                                    let name = t.get("name")?.as_str()?.trim();
+                                    let cnt = t.get("count").and_then(|c| c.as_i64()).unwrap_or(0);
+                                    if is_valid_genre_tag(name) {
+                                        Some((cnt, title_case_genre(name)))
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect();
+                            sorted.sort_by(|a, b| b.0.cmp(&a.0));
+                            for (_cnt, g) in sorted.into_iter().take(6) {
+                                let k = g.to_lowercase();
+                                if genre_seen.insert(k) && genres.len() < 8 {
+                                    genres.push(g);
+                                }
                             }
                         }
                     }
@@ -5607,7 +6068,6 @@ fn fetch_artist_info_core(
     let top_tracks: Vec<String> = top_track_items.iter().map(|t| t.title.clone()).collect();
 
     // 3. Merge cached FREQ Artist Scene Graph peers & genres
-    let mut related_artists: Vec<String> = Vec::new();
     let mut affiliated_artists: Vec<String> = Vec::new();
     if let Some(graph) = cached_graph {
         for g in &graph.genres {
@@ -5616,7 +6076,11 @@ fn fetch_artist_info_core(
                 genres.push(g.clone());
             }
         }
-        related_artists = graph.related_artists.iter().take(10).cloned().collect();
+        for r in &graph.related_artists {
+            if related_seen.insert(r.to_ascii_lowercase()) && related_artists.len() < 12 {
+                related_artists.push(r.clone());
+            }
+        }
         affiliated_artists = graph.affiliated_artists.iter().take(8).cloned().collect();
     }
 
@@ -5626,7 +6090,9 @@ fn fetch_artist_info_core(
         source_parts.join(" · ")
     };
 
-    let official_verified = mb_verified || (!wikipedia_url.is_empty() && !full_extract.is_empty() && !wiki_is_label_only);
+    let official_verified = mb_verified
+        || (!wikipedia_url.is_empty() && !full_extract.is_empty() && !wiki_is_label_only)
+        || (!lastfm_url.is_empty() && !full_extract.is_empty());
 
     (
         ArtistInfo {
@@ -5647,6 +6113,10 @@ fn fetch_artist_info_core(
             official_verified,
             top_tracks,
             top_track_items,
+            lastfm_url,
+            lastfm_listeners,
+            genre_verified,
+            verified_context,
         },
         wiki_is_label_only,
     )
@@ -5656,6 +6126,8 @@ pub fn fetch_artist_info(
     artist_name: &str,
     track_title: Option<&str>,
     cached_graph: Option<&CachedArtistGraph>,
+    genre_hints: &[String],
+    lastfm_info: Option<&crate::lastfm::LastfmArtistInfo>,
 ) -> ArtistInfo {
     let raw_title = track_title.unwrap_or("").trim();
     let (resolved_name, detected_label) = resolve_track_artist(artist_name, raw_title);
@@ -5672,6 +6144,8 @@ pub fn fetch_artist_info(
         &display_name,
         cached_graph,
         detected_label.clone().unwrap_or_default(),
+        genre_hints,
+        lastfm_info,
     );
 
     // Fallback: if the channel wasn't in our static label list, yet Wikipedia/MusicBrainz
@@ -5680,8 +6154,14 @@ pub fn fetch_artist_info(
     if detected_label.is_none() && !raw_title.is_empty() && (wiki_is_label_only || !info.official_verified) {
         if let Some(extracted) = extract_artist_from_title(raw_title) {
             if !extracted.eq_ignore_ascii_case(&display_name) {
-                let (alt_info, _alt_label_only) =
-                    fetch_artist_info_core(agent, &extracted, cached_graph, display_name.clone());
+                let (alt_info, _alt_label_only) = fetch_artist_info_core(
+                    agent,
+                    &extracted,
+                    cached_graph,
+                    display_name.clone(),
+                    genre_hints,
+                    None,
+                );
                 if alt_info.official_verified || !alt_info.full_extract.is_empty() {
                     return alt_info;
                 }

@@ -27,11 +27,55 @@ pub struct LocalScanResult {
     pub tracks: Vec<LocalTrack>,
 }
 
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::time::{SystemTime, UNIX_EPOCH};
+
 static FILE_REGISTRY: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
 static SERVER_PORT: OnceLock<u16> = OnceLock::new();
+static SESSION_TOKEN: OnceLock<String> = OnceLock::new();
 
 fn registry() -> &'static Mutex<HashMap<String, PathBuf>> {
     FILE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn session_token() -> &'static str {
+    SESSION_TOKEN.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = std::process::id();
+        let mut h1 = RandomState::new().build_hasher();
+        h1.write_u128(nanos);
+        h1.write_u32(pid);
+        let p1 = h1.finish();
+        let mut h2 = RandomState::new().build_hasher();
+        h2.write_u64(p1 ^ 0x9e37_79b9_7f4a_7c15);
+        h2.write_u128(nanos.rotate_left(19));
+        let p2 = h2.finish();
+        format!("{p1:016x}{p2:016x}")
+    })
+}
+
+fn allowed_cors_origin(origin: Option<&str>) -> Option<&'static str> {
+    match origin.map(|o| o.trim().to_ascii_lowercase()).as_deref() {
+        Some("http://tauri.localhost") => Some("http://tauri.localhost"),
+        Some("https://tauri.localhost") => Some("https://tauri.localhost"),
+        Some("tauri://localhost") => Some("tauri://localhost"),
+        _ => None,
+    }
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 fn fnv1a_hex(input: &str) -> String {
@@ -70,12 +114,18 @@ pub fn ensure_server_port() -> u16 {
         thread::spawn(move || {
             for request in server.incoming_requests() {
                 let url = request.url().to_string();
-                let id = url
-                    .split('?')
-                    .next()
-                    .unwrap_or("")
-                    .strip_prefix("/local/")
+                let mut url_parts = url.splitn(2, '?');
+                let path_part = url_parts.next().unwrap_or("");
+                let query_part = url_parts.next().unwrap_or("");
+                let supplied_token = query_part
+                    .split('&')
+                    .find_map(|pair| pair.strip_prefix("t="))
                     .unwrap_or("");
+                if !constant_time_eq(supplied_token.as_bytes(), session_token().as_bytes()) {
+                    let _ = request.respond(tiny_http::Response::empty(tiny_http::StatusCode(403)));
+                    continue;
+                }
+                let id = path_part.strip_prefix("/local/").unwrap_or("");
                 let path_opt = {
                     let map = registry().lock().unwrap_or_else(|e| e.into_inner());
                     map.get(id).cloned()
@@ -100,6 +150,13 @@ pub fn ensure_server_port() -> u16 {
                     .to_ascii_lowercase();
                 let mime = mime_for_ext(&ext);
 
+                let origin_hdr = request
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.equiv("Origin"))
+                    .map(|h| h.value.as_str().to_string());
+                let cors_origin = allowed_cors_origin(origin_hdr.as_deref());
+
                 let range_hdr = request
                     .headers()
                     .iter()
@@ -121,7 +178,7 @@ pub fn ensure_server_port() -> u16 {
                         if start < total_len && start <= end {
                             let chunk_len = (end - start) + 1;
                             if file.seek(SeekFrom::Start(start)).is_ok() {
-                                let headers = vec![
+                                let mut headers = vec![
                                     tiny_http::Header::from_bytes(&b"Content-Type"[..], mime.as_bytes()).unwrap(),
                                     tiny_http::Header::from_bytes(&b"Accept-Ranges"[..], &b"bytes"[..]).unwrap(),
                                     tiny_http::Header::from_bytes(
@@ -129,8 +186,12 @@ pub fn ensure_server_port() -> u16 {
                                         format!("bytes {start}-{end}/{total_len}").as_bytes(),
                                     )
                                     .unwrap(),
-                                    tiny_http::Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                                    tiny_http::Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap(),
                                 ];
+                                if let Some(origin) = cors_origin {
+                                    headers.push(tiny_http::Header::from_bytes(&b"Access-Control-Allow-Origin"[..], origin.as_bytes()).unwrap());
+                                    headers.push(tiny_http::Header::from_bytes(&b"Vary"[..], &b"Origin"[..]).unwrap());
+                                }
                                 let resp = tiny_http::Response::new(
                                     tiny_http::StatusCode(206),
                                     headers,
@@ -145,11 +206,15 @@ pub fn ensure_server_port() -> u16 {
                     }
                 }
 
-                let headers = vec![
+                let mut headers = vec![
                     tiny_http::Header::from_bytes(&b"Content-Type"[..], mime.as_bytes()).unwrap(),
                     tiny_http::Header::from_bytes(&b"Accept-Ranges"[..], &b"bytes"[..]).unwrap(),
-                    tiny_http::Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]).unwrap(),
+                    tiny_http::Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap(),
                 ];
+                if let Some(origin) = cors_origin {
+                    headers.push(tiny_http::Header::from_bytes(&b"Access-Control-Allow-Origin"[..], origin.as_bytes()).unwrap());
+                    headers.push(tiny_http::Header::from_bytes(&b"Vary"[..], &b"Origin"[..]).unwrap());
+                }
                 let resp = tiny_http::Response::new(
                     tiny_http::StatusCode(200),
                     headers,
@@ -335,10 +400,16 @@ fn walk_dir(dir: &Path, depth: usize, port: u16, out: &mut Vec<LocalTrack>, reg:
         if out.len() >= MAX_LOCAL_TRACKS {
             break;
         }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if ft.is_dir() {
             walk_dir(&path, depth + 1, port, out, reg);
-        } else if path.is_file() {
+        } else if ft.is_file() {
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -358,7 +429,7 @@ fn walk_dir(dir: &Path, depth: usize, port: u16, out: &mut Vec<LocalTrack>, reg:
             let (fb_title, fb_artist, fb_album) = parse_filename_fallback(&path);
             reg.insert(id.clone(), path);
             out.push(LocalTrack {
-                stream_url: format!("http://127.0.0.1:{port}/local/{id}"),
+                stream_url: format!("http://127.0.0.1:{port}/local/{id}?t={}", session_token()),
                 id,
                 path: path_str,
                 title: tag_title.unwrap_or(fb_title),
@@ -404,7 +475,13 @@ pub fn pick_folder_dialog() -> Result<Option<String>, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     let ps = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select a folder containing local music files'; $d.ShowNewFolderButton = $false; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
-    let output = std::process::Command::new("powershell")
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let ps_exe = PathBuf::from(sys_root)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let output = std::process::Command::new(ps_exe)
         .args(["-NoProfile", "-Sta", "-Command", ps])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
