@@ -4293,14 +4293,20 @@ fn next_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), Strin
                 (None, false)
             }
         } else {
-            (guard.pick_next_non_duplicate_idx(false), false)
+            let picked = guard.pick_next_non_duplicate_idx(false);
+            if let Some(idx) = picked {
+                guard.current_idx = idx;
+            }
+            (picked, false)
         }
     };
     if route_video_restart {
         let _ = app.emit("video-audio-control", "restart");
         emit_snapshot(&app, &state);
     } else if let Some(idx) = next_idx {
-        select_track_internal(app, state.inner().clone(), idx);
+        let app_bg = app.clone();
+        let shared = state.inner().clone();
+        std::thread::spawn(move || select_track_internal(app_bg, shared, idx));
     } else {
         emit_snapshot(&app, &state);
     }
@@ -4310,17 +4316,21 @@ fn next_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), Strin
 #[tauri::command]
 fn prev_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
     let prev_idx = {
-        let guard = state.lock().map_err(|e| e.to_string())?;
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
         if guard.tracks.is_empty() {
             return Ok(());
         }
-        if guard.current_idx == 0 {
+        let idx = if guard.current_idx == 0 {
             guard.tracks.len() - 1
         } else {
             guard.current_idx - 1
-        }
+        };
+        guard.current_idx = idx;
+        idx
     };
-    select_track_internal(app, state.inner().clone(), prev_idx);
+    let app_bg = app.clone();
+    let shared = state.inner().clone();
+    std::thread::spawn(move || select_track_internal(app_bg, shared, prev_idx));
     Ok(())
 }
 
