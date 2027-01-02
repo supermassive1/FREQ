@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.73) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.74) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.73) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.74) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -108,7 +108,6 @@
   let stageImmersionCaption = true;
   let launcherOpen = false;
   let launcherResolved = false;
-  let launcherStep = "platform";
   let launcherRevealTimer = null;
   let launcherStagingKeyHandler = null;
   let updateDismissed = false;
@@ -120,6 +119,15 @@
   let importInFlight = false;
   let newlyCreatedPlaylistIds = new Set();
   let commentsCache = {};
+  function capObjectCache(cacheObj, maxEntries) {
+    if (!cacheObj) return;
+    const keys = Object.keys(cacheObj);
+    if (keys.length <= maxEntries) return;
+    const removeCount = keys.length - maxEntries;
+    for (let i = 0; i < removeCount; i++) {
+      delete cacheObj[keys[i]];
+    }
+  }
   let searchTimer = null;
   let lastSearchResult = null;
   const STARTER_GENRES = [
@@ -1039,7 +1047,7 @@
     const snap = nerdsState.snapshot;
     const totalDisk = snap ? Number(snap.data_dir_bytes || 0) + Number(snap.cache_dir_bytes || 0) : 0;
     const lines = [
-      `=== FREQ Stats for Nerds Report (v${state?.version || "0.5.73"}) ===`,
+      `=== FREQ Stats for Nerds Report (v${state?.version || "0.5.74"}) ===`,
       `Platform: ${snap ? `${snap.os_name}/${snap.arch} (${snap.logical_cores} cores)` : "web-preview"} | Uptime: ${snap ? formatDiagUptime(snap.uptime_secs) : "—"}`,
       `CPU: FREQ ${snap ? snap.process_cpu_pct : "—"}% | System ${snap ? snap.system_cpu_pct : "—"}%`,
       `RAM: FREQ ${snap ? formatDiagBytes(snap.process_ram_bytes) : "—"} (Peak ${snap ? formatDiagBytes(snap.process_peak_ram_bytes) : "—"}) | System ${snap ? `${formatDiagBytes(snap.system_ram_used_bytes)} / ${formatDiagBytes(snap.system_ram_total_bytes)} (${snap.system_ram_pct}%)` : "—"}${nerdsState.jsHeapUsed > 0 ? ` | JS Heap ${formatDiagBytes(nerdsState.jsHeapUsed)}` : ""}`,
@@ -2182,10 +2190,6 @@
   function renderLauncherExperience() {
     const wrap = $("launcher-experience");
     if (!wrap || !state) return;
-    if (launcherStep === "import") {
-      wrap.classList.add("hidden");
-      return;
-    }
     wrap.classList.remove("hidden");
     const activeLevel = getExperienceLevel();
     const isFirstTime = state.experience_onboarding_done === false;
@@ -2808,10 +2812,7 @@
       el.classList.add("hidden");
       clearTimeout(achievementToastTimer);
       achievementToastActive = false;
-      if (stageOpen) closeLyricsStage();
-      activeTab = "stats";
-      renderAll();
-      setTimeout(() => $("stats-achievements-shelf")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+      navigateToStatsAchievements();
       drainAchievementToastQueue();
     };
     clearTimeout(achievementToastTimer);
@@ -4238,7 +4239,6 @@
   function openLauncher(opts = {}) {
     clearLauncherRevealStaging(true);
     launcherOpen = true;
-    launcherStep = "platform";
     const grid = $("launcher-grid");
     if (grid) grid.style.gridTemplateColumns = "";
     document.body.classList.add("launcher-open");
@@ -4303,7 +4303,6 @@
     }, 350);
     launcherOpen = false;
     launcherResolved = true;
-    launcherStep = "platform";
     const grid = $("launcher-grid");
     if (grid) grid.style.gridTemplateColumns = "";
     document.body.classList.remove("launcher-open");
@@ -4411,10 +4410,6 @@
     renderLauncherUpdateBar();
     renderLauncherExperience();
     renderLauncherThemePicker();
-    if (launcherStep === "import") {
-      renderLauncherImportPrompt();
-      return;
-    }
     const gridReset = $("launcher-grid");
     if (gridReset) gridReset.style.gridTemplateColumns = "";
 
@@ -4503,63 +4498,11 @@
           } else {
             openAccountModal();
           }
-        } else if (pid === "Spotify_Launcher_Disabled") {
-          invoke("update_settings", { patch: { remember_platform: remember } });
-          invoke("set_active_platform", { platform: "Spotify" }).catch(() => {});
-          if (state.spotify_signed_in) {
-            closeLauncher();
-          } else {
-            openSpotifyModal({ fromLauncher: true });
-          }
         } else {
           showToast(`${pid.replace(/([A-Z])/g, " $1").trim()} is currently in development.`, false);
         }
       });
     });
-  }
-
-  function renderLauncherImportPrompt() {
-    const grid = $("launcher-grid");
-    if (!grid) return;
-    $("launcher-experience")?.classList.add("hidden");
-    grid.style.gridTemplateColumns = "1fr";
-    grid.innerHTML = `
-      <div class="launcher-import-step">
-        <h2>Import Your Playlists?</h2>
-        <p>Moving from another music app? FREQ can match your songs on YouTube and save your playlists directly to your connected YouTube Google account for free.</p>
-        <div class="import-source-pills">
-          <span class="import-source-pill"><span class="import-source-dot" style="background:#1db954"></span>Spotify</span>
-          <span class="import-source-pill"><span class="import-source-dot" style="background:#fa243c"></span>Apple Music</span>
-          <span class="import-source-pill"><span class="import-source-dot" style="background:#d51007"></span>Last.fm</span>
-        </div>
-        <div class="launcher-import-actions">
-          <button id="btn-onboard-import-yes" class="btn-primary">Yes, Import Playlists</button>
-          <button id="btn-onboard-import-no" class="btn-secondary">No, Skip for Now</button>
-        </div>
-      </div>
-    `;
-    $("btn-onboard-import-yes").onclick = () => {
-      launcherStep = "platform";
-      grid.style.gridTemplateColumns = "";
-      closeLauncher();
-      if (state.signed_in) {
-        invoke("bootstrap_profile");
-        openPlaylistImportModal("Csv");
-      } else {
-        openPlaylistImportModal("Csv");
-        showToast("Tip: Connect your YouTube Google account in Settings when you're ready to save playlists to YouTube.", false);
-      }
-    };
-    $("btn-onboard-import-no").onclick = () => {
-      grid.style.gridTemplateColumns = "";
-      invoke("dismiss_import_onboarding");
-      closeLauncher();
-      if (state.signed_in) {
-        invoke("bootstrap_profile");
-      } else {
-        openAccountModal();
-      }
-    };
   }
 
   function renderTopAndSidebar() {
@@ -5306,6 +5249,7 @@
         genreLabel: clean
       });
       exploreGenreTracksCache[key] = Array.isArray(tracks) ? tracks : [];
+      capObjectCache(exploreGenreTracksCache, 20);
     } catch (_) {
       exploreGenreTracksCache[key] = [];
     } finally {
@@ -7416,6 +7360,7 @@
       const tracks = await loader();
       const safe = Array.isArray(tracks) ? tracks : [];
       collectionCache[key] = safe;
+      capObjectCache(collectionCache, 30);
       if (collectionView && collectionView.key === key) {
         collectionView.tracks = [...safe];
         collectionView.loading = false;
@@ -9498,8 +9443,10 @@
         sourceNote: res?.source_note || "",
         items: res?.comments || []
       };
+      capObjectCache(commentsCache, 30);
     } catch (err) {
       commentsCache[vid] = { loading: false, error: String(err), needsReauth: false, sourceNote: "", items: [] };
+      capObjectCache(commentsCache, 30);
     }
     if (activeTab === "nowplaying") renderNowPlaying();
   }
@@ -10709,6 +10656,7 @@
           artistInfoName = data.name;
         }
       }
+      capObjectCache(artistInfoCache, 40);
     } catch (err) {
       artistInfoCache[cacheKey] = { loading: false, data: null, error: String(err) };
     }
@@ -11309,7 +11257,10 @@
     main.querySelectorAll("[data-lh-mode]").forEach((btn) => {
       btn.addEventListener("click", () => { statsHoursMode = btn.dataset.lhMode; renderStats(); });
     });
-    $("lh-empty-home-btn")?.addEventListener("click", () => setTab("home"));
+    $("lh-empty-home-btn")?.addEventListener("click", () => {
+      activeTab = "home";
+      renderAll();
+    });
     window.FreqAchievements?.bindHubEvents?.($("stats-achievements-shelf"), getMergedUnlockedAchievements, computeAchievementMetrics, () => state);
 
     // Interactive Donut + Breakdown hover synchronization
@@ -14893,7 +14844,6 @@
       renderHelp();
     });
     $("help-manage-account")?.addEventListener("click", () => openAccountModal());
-    $("help-manage-spotify")?.addEventListener("click", () => openSpotifyModal({ fromLauncher: false }));
     $("help-consent-email")?.addEventListener("click", () => {
       invoke?.("start_google_signin", { readOnly: false, includeEmail: true });
     });
@@ -16635,30 +16585,6 @@
     // Wire Discord Account & FREQ Bot controls
     $("socials-btn-discord-stream")?.addEventListener("click", () => {
       toggleDiscordStream();
-    });
-
-    $("btn-dc-copy-uri")?.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(socials.discord_redirect_uri);
-        showToast("Copied Discord OAuth2 Redirect URI.", false);
-      } catch {
-        showToast(socials.discord_redirect_uri, false);
-      }
-    });
-
-    $("btn-dc-connect")?.addEventListener("click", async () => {
-      const cid = String($("dc-client-id")?.value || "").trim();
-      const secret = String($("dc-client-secret")?.value || "").trim();
-      socialDiscordBusy = true;
-      renderSocials();
-      try {
-        await invoke?.("start_discord_signin", { clientId: cid, clientSecret: secret });
-      } catch (err) {
-        showToast(String(err), true);
-      } finally {
-        socialDiscordBusy = false;
-        if (activeTab === "socials") renderSocials();
-      }
     });
 
     $("btn-dc-toggle-setup")?.addEventListener("click", () => {
@@ -18506,15 +18432,16 @@
     }
 
     function renderCloudCardIntoSettings() {
+      if (activeTab !== "settings") return;
       const main = $("main-view");
       if (!main) return;
       if (document.getElementById("freq-cloud-profile-card")) return;
 
-      const headings = main.querySelectorAll("h1, h2, h3, h4, .panel-title, .settings-card-title, strong, div");
+      const headings = main.querySelectorAll("h3");
       let profileCard = null;
       for (const el of headings) {
-        if (el.children.length === 0 && (el.textContent || "").trim() === "Profile & Display Name") {
-          profileCard = el.closest(".panel-box, .settings-card, section, div[class*='card']") || el.parentElement;
+        if ((el.textContent || "").trim() === "Profile & Display Name") {
+          profileCard = el.closest(".panel-box, .settings-card, section") || el.parentElement;
           break;
         }
       }
@@ -18579,7 +18506,17 @@
       }
 
       card.querySelector("#btn-cloud-signin")?.addEventListener("click", () => handleEmailAuth("signin"));
-      card.querySelector("#btn-cloud-signup")?.addEventListener("click", () => openFreqCloudPrivacyConfirm(() => handleEmailAuth("signup"))); card.querySelector("#btn-cloud-reset")?.addEventListener("click", async () => { const em = card.querySelector("#cloud-auth-email")?.value?.trim() || ""; const stEl = card.querySelector("#freq-cloud-status-line"); try { await window.FreqCloud?.sendPasswordReset(em); if (stEl) stEl.textContent = `Password reset email sent to ${em}.`; } catch (e) { if (stEl) stEl.textContent = e?.message || String(e); } });
+      card.querySelector("#btn-cloud-signup")?.addEventListener("click", () => handleEmailAuth("signup"));
+      card.querySelector("#btn-cloud-reset")?.addEventListener("click", async () => {
+        const em = card.querySelector("#cloud-auth-email")?.value?.trim() || "";
+        const stEl = card.querySelector("#freq-cloud-status-line");
+        try {
+          await window.FreqCloud?.sendPasswordReset(em);
+          if (stEl) stEl.textContent = `Password reset email sent to ${em}.`;
+        } catch (e) {
+          if (stEl) stEl.textContent = e?.message || String(e);
+        }
+      });
       card.querySelector("#cloud-auth-pass")?.addEventListener("keydown", (e) => {
         if (e.key === "Enter") handleEmailAuth("signin");
       });
@@ -18795,16 +18732,25 @@
       refreshCloudCard();
     });
 
-    // Observe #main-view so the Cloud Profile card appears whenever Settings -> Accounts opens
+    // Observe #main-view top-level swaps so the Cloud Profile card appears when Settings -> Accounts opens (zero subtree scan overhead)
     const mainEl = $("main-view");
     if (mainEl && typeof MutationObserver !== "undefined") {
-      const obs = new MutationObserver(() => renderCloudCardIntoSettings());
-      obs.observe(mainEl, { childList: true, subtree: true });
+      let cloudCardQueued = false;
+      const obs = new MutationObserver(() => {
+        if (activeTab !== "settings" || cloudCardQueued) return;
+        cloudCardQueued = true;
+        queueMicrotask(() => {
+          cloudCardQueued = false;
+          renderCloudCardIntoSettings();
+        });
+      });
+      obs.observe(mainEl, { childList: true });
       renderCloudCardIntoSettings();
     }
 
-    // Periodic lightweight watcher for state/playback changes
+    // Periodic lightweight watcher for state/playback changes (skipped when hidden or signed out)
     setInterval(() => {
+      if (document.hidden || !window.FreqCloud?.getUser?.()) return;
       pushAllLocalSlices(false);
     }, 5000);
   }
@@ -18827,42 +18773,35 @@
     } catch (_) {}
     syncWowAchievementQuestBadge();
   }
-  function injectV0569Styles() {
-    if (document.getElementById("freq-v0569-styles")) return;
-    const st = document.createElement("style");
-    st.id = "freq-v0569-styles";
-    st.textContent = `
-      @keyframes wowQuestBob {
-        0%, 100% { transform: translateY(0) scale(1); filter: drop-shadow(0 0 6px rgba(250, 204, 21, 0.75)); }
-        50% { transform: translateY(-2.5px) scale(1.08); filter: drop-shadow(0 0 11px rgba(250, 204, 21, 1)); }
-      }
-      .wow-ach-quest-mark {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        margin-left: 7px;
-        padding: 0 5px;
-        min-width: 18px;
-        height: 18px;
-        border-radius: 999px;
-        background: radial-gradient(circle at 30% 25%, #fef08a, #eab308 65%, #a16207);
-        color: #1c1200;
-        font-weight: 900;
-        font-family: Georgia, "Times New Roman", serif;
-        font-size: 13px;
-        line-height: 1;
-        border: 1px solid #fef9c3;
-        cursor: pointer;
-        animation: wowQuestBob 1.6s ease-in-out infinite;
-        vertical-align: middle;
-      }
-    `;
-    document.head.appendChild(st);
+  function navigateToStatsAchievements() {
+    markAllCurrentAchievementsSeen();
+    if (stageOpen) closeLyricsStage();
+    window.FreqAchievements?.closeOverlay?.();
+    $("modal-backdrop")?.classList.add("hidden");
+    $("local-files-view")?.classList.add("hidden");
+    $("main-view")?.classList.remove("hidden");
+    $("btn-nav-local")?.classList.remove("active");
+
+    activeTab = "stats";
+    renderAll();
+
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const shelf = $("stats-achievements-shelf");
+        if (!shelf) return;
+        shelf.scrollIntoView({ behavior: "smooth", block: "start" });
+        shelf.classList.remove("ach-jump-highlight");
+        void shelf.offsetWidth;
+        shelf.classList.add("ach-jump-highlight");
+      }, 60);
+    });
   }
+
   function syncWowAchievementQuestBadge() {
-    injectV0569Styles();
+    document.getElementById("freq-v0569-styles")?.remove();
     const accBtn = $("btn-account");
     if (!accBtn) return;
+    const host = accBtn.parentElement || accBtn;
     const unlockedKeys = Object.keys(typeof getMergedUnlockedAchievements === "function" ? getMergedUnlockedAchievements() : (state?.unlocked_achievements || {}));
     let seen = getSeenAchSet();
     if (!seen) {
@@ -18877,59 +18816,27 @@
       return;
     }
     if (!badge) {
-      badge = document.createElement("span");
+      badge = document.createElement("button");
+      badge.type = "button";
       badge.id = "wow-ach-quest-badge";
       badge.className = "wow-ach-quest-mark";
       badge.addEventListener("click", (e) => {
         e.stopPropagation();
         e.preventDefault();
-        markAllCurrentAchievementsSeen();
-        if (typeof openAchievementsOverlay === "function") {
-          openAchievementsOverlay();
-        } else if (window.FreqAchievements?.openOverlay) {
-          window.FreqAchievements.openOverlay(getMergedUnlockedAchievements(), state);
-        } else if ($("btn-achievements")) {
-          $("btn-achievements").click();
-        } else {
-          activeTab = "stats";
-          renderAll();
-        }
+        navigateToStatsAchievements();
       });
+    }
+    if (host !== accBtn && badge.parentElement !== host) {
+      host.insertBefore(badge, accBtn);
+    } else if (host === accBtn && badge.parentElement !== accBtn) {
       accBtn.appendChild(badge);
     }
-    badge.textContent = unseenCount > 1 ? `?${unseenCount}` : "?";
+    badge.textContent = "?";
     badge.title = `${unseenCount} newly completed achievement${unseenCount === 1 ? "" : "s"}! Click to view`;
-  }
-
-  function openFreqCloudPrivacyConfirm(onAccept) {
-    document.getElementById("freq-privacy-confirm-overlay")?.remove();
-    const wrap = document.createElement("div");
-    wrap.id = "freq-privacy-confirm-overlay";
-    wrap.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(4,6,12,0.78);backdrop-filter:blur(6px);display:grid;place-items:center;padding:20px";
-    wrap.innerHTML = `
-      <div class="panel-box" style="max-width:480px;width:100%;padding:22px;border:1px solid var(--border);box-shadow:0 24px 64px rgba(0,0,0,.6)">
-        <div class="shelf-kicker">GOOGLE FIREBASE · DATA &amp; PRIVACY DISCLOSURE</div>
-        <h3 style="margin:4px 0 10px;font-size:18px">Registering a FREQ Cloud Account</h3>
-        <p style="font-size:12.5px;color:var(--text-muted);line-height:1.6;margin:0 0 10px">
-          Before creating your account, here is what Google Firebase Auth &amp; Firestore process for cross-device stats and achievement retention:
-        </p>
-        <ul style="font-size:12px;color:var(--text);line-height:1.6;margin:0 0 14px 18px;padding:0">
-          <li><strong>Authentication (Google Firebase Auth):</strong> Stores your email and salted password hash in Google US data centers (plus temporary IP/user-agent security logs for abuse prevention).</li>
-          <li><strong>Obfuscated Sync Slices (Firestore):</strong> Listening stats, unlocked achievements, theme settings, and registration timestamp are keyed under a random non-public UID — no real name, contacts, or payment data are collected.</li>
-          <li><strong>No YouTube Access:</strong> A FREQ Cloud account does not grant access to your Google/YouTube account. You can sign out or request deletion anytime.</li>
-        </ul>
-        <div style="display:flex;justify-content:flex-end;gap:10px">
-          <button type="button" id="freq-priv-cancel" class="btn-secondary">Cancel</button>
-          <button type="button" id="freq-priv-hell-yeah" class="btn-primary" style="font-weight:800">Hell yeah — Create Account</button>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(wrap);
-    wrap.querySelector("#freq-priv-cancel")?.addEventListener("click", () => wrap.remove());
-    wrap.querySelector("#freq-priv-hell-yeah")?.addEventListener("click", () => {
-      wrap.remove();
-      if (typeof onAccept === "function") onAccept();
-    });
+    badge.setAttribute(
+      "aria-label",
+      `${unseenCount} newly completed achievement${unseenCount === 1 ? "" : "s"} — open Achievements`
+    );
   }
 
   document.addEventListener("click", async (e) => {

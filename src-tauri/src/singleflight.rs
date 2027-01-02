@@ -39,7 +39,6 @@ impl Drop for DiscoveryPermit {
 
 /// Acquires a bounded discovery slot (max 2 concurrent workers) and skips duplicate keys.
 /// Returns `None` if an identical `key` is already in flight.
-#[allow(dead_code)]
 pub fn try_acquire_discovery(key: impl Into<String>) -> Option<DiscoveryPermit> {
     let key = key.into();
     let (lock, cv) = gate();

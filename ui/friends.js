@@ -674,7 +674,7 @@
       lObs.observe(launcherEl, { attributes: true, attributeFilter: ["class", "style"] });
     }
     setInterval(() => {
-      if (!state.enabled || !state.lobbyCode) return;
+      if (document.hidden || !state.enabled || !state.lobbyCode) return;
       const npEl = document.getElementById("fr-dock-np-text");
       if (npEl) npEl.textContent = getNowPlayingText() || "Nothing playing yet";
     }, 2500);

@@ -6448,7 +6448,7 @@
       target &&
       typeof target.closest === "function" &&
       target.closest(
-        "button, a, input, select, textarea, .media-card, .qp-row, .explore-spot-card, .track-row, .nav-item, .playlist-item, .mood-chip, .search-pill, .transport-bar, .launcher-inner, .platform-card, .launcher-import-step"
+        "button, a, input, select, textarea, .media-card, .qp-row, .explore-spot-card, .track-row, .nav-item, .playlist-item, .mood-chip, .search-pill, .transport-bar, .launcher-inner, .platform-card"
       )
     ) {
       return false;

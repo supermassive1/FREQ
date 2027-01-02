@@ -4,6 +4,12 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+## [v0.5.74] — 2027-01-01
+
+- **Flat Yellow Quest-Turn-In `?` Indicator & Direct Stats Jump:** Replaced the circular top-bar badge with a clean, flat yellow WoW-style `?` beside the account pill whenever new achievements are ready. Clicking it (or an unlock toast) clears the indicator, closes any open overlay or Local Files view, opens Stats, and scrolls smoothly straight to the Achievements shelf with a brief arrival highlight.
+- **Performance & Memory Hardening:** Scoped the Settings cloud-card `MutationObserver` to Settings-only `childList` updates with microtask coalescing, paused background cloud-sync and friends-lobby timers when the window is hidden (`document.hidden`), and bounded in-memory comments, artist info, collection, and explore genre caches.
+- **Dead-Code Pruning & Bug Fixes:** Removed obsolete launcher import prompts, unused privacy confirmation helpers, dead CSS selectors, stale DOM click listeners, and unused Rust entity helpers, and fixed the empty-Stats Home button handler.
+
 ## [v0.5.73] — 2027-01-01
 
 - **Genre-Verified Artist Info & Last.fm Integration:** Explore views (Artist Orbit, Genre Iceberg, Explore feed, and related artist links) now pass genre context into Artist Info. Wikipedia and MusicBrainz candidates are scored against genre keywords and Last.fm similar artists—never blindly picking `(band)` first—and mismatched biographies are rejected in favor of Last.fm's verified biography, tags, listener counts, and direct `Last.fm ↗` link.

@@ -511,7 +511,56 @@ body[data-theme="IslandLife"] .brand-update-indicator:hover {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 14px;
+}
+
+.wow-ach-quest-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #facc15;
+  text-shadow: 0 1px 8px rgba(250, 204, 21, 0.45);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  text-decoration: none;
+  transition: color 0.15s ease, transform 0.15s ease, text-shadow 0.15s ease;
+}
+.wow-ach-quest-mark:hover,
+.wow-ach-quest-mark:focus-visible {
+  color: #fef08a;
+  text-shadow: 0 0 12px rgba(250, 204, 21, 0.85);
+  transform: translateY(-1px);
+  outline: none;
+}
+body[data-theme="Sakura"] .wow-ach-quest-mark,
+body[data-theme="Light"] .wow-ach-quest-mark,
+body[data-theme="AppleMusic"] .wow-ach-quest-mark {
+  color: #ca8a04;
+  text-shadow: 0 1px 4px rgba(202, 138, 4, 0.28);
+}
+body[data-theme="Sakura"] .wow-ach-quest-mark:hover,
+body[data-theme="Light"] .wow-ach-quest-mark:hover,
+body[data-theme="AppleMusic"] .wow-ach-quest-mark:hover {
+  color: #a16207;
+  text-shadow: 0 1px 6px rgba(161, 98, 7, 0.4);
+}
+body[data-theme="IslandLife"] .wow-ach-quest-mark {
+  color: #fde047;
+  text-shadow: 0 1px 10px rgba(250, 204, 21, 0.6);
+}
+body[data-theme="IslandLife"] .wow-ach-quest-mark:hover {
+  color: #fef9c3;
 }
 
 .nav-history-group {
@@ -4293,56 +4342,7 @@ body[data-theme="FreqStudio"] .scrub-fill {
   background: linear-gradient(90deg, #f59e0b, #e53945);
 }
 
-/* ================= PLAYLIST IMPORTER & LAUNCHER ONBOARDING ================= */
-.launcher-import-step {
-  max-width: 580px;
-  margin: 0 auto;
-  padding: 26px 28px;
-  border-radius: 16px;
-  background: #14161a;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-.launcher-import-step h2 {
-  font-size: 22px;
-  margin-bottom: 8px;
-  color: #f2f1ec;
-}
-.launcher-import-step p {
-  font-size: 13.5px;
-  color: var(--text-muted);
-  line-height: 1.5;
-  margin-bottom: 18px;
-}
-.import-source-pills {
-  display: flex;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 22px;
-}
-.import-source-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 14px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 600;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #eeede8;
-}
-.import-source-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-.launcher-import-actions {
-  display: flex;
-  justify-content: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
+/* ================= PLAYLIST IMPORTER ================= */
 
 .imp-tabs {
   display: flex;
@@ -4660,10 +4660,6 @@ body[data-theme="WinterSnow"]:not(.launcher-theme-default) .platform-card.active
   border-color: rgba(125, 211, 252, 0.55);
   box-shadow: 0 16px 36px rgba(4, 12, 28, 0.52);
 }
-body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-import-step {
-  background: rgba(14, 22, 40, 0.78);
-  border-color: rgba(186, 224, 255, 0.18);
-}
 body[data-theme="WinterSnow"]:not(.launcher-theme-default) .launcher-update-bar {
   background: rgba(18, 30, 54, 0.84);
   border-color: rgba(186, 224, 255, 0.24);
@@ -4854,10 +4850,6 @@ body[data-theme="IslandLife"]:not(.launcher-theme-default) .platform-card.active
   background: linear-gradient(180deg, rgba(28, 68, 106, 0.78) 0%, rgba(16, 42, 68, 0.84) 100%);
   border-color: #7dd3fc;
   box-shadow: 0 14px 32px rgba(4, 20, 38, 0.36);
-}
-body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-import-step {
-  background: rgba(16, 42, 68, 0.74);
-  border-color: rgba(186, 230, 253, 0.20);
 }
 body[data-theme="IslandLife"]:not(.launcher-theme-default) .launcher-update-bar {
   background: rgba(16, 42, 68, 0.82);
@@ -6149,6 +6141,14 @@ body[data-theme="AppleMusic"] .font-option-btn.active {
 /* ===== STATS ACHIEVEMENTS SHELF ===== */
 .achievements-section {
   margin-top: 22px;
+  scroll-margin-top: 18px;
+}
+@keyframes achJumpHighlight {
+  0% { border-color: var(--accent, #38bdf8); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent, #38bdf8) 55%, transparent); }
+  100% { border-color: var(--border); box-shadow: none; }
+}
+.achievements-section.ach-jump-highlight {
+  animation: achJumpHighlight 1.25s ease-out;
 }
 .ach-header-row {
   display: flex;

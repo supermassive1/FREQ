@@ -4696,20 +4696,6 @@ fn track_matches_artist_name(tr: &TrackItem, target_artist: &str) -> bool {
     }
 }
 
-#[allow(dead_code)]
-fn decode_basic_html_entities(input: &str) -> String {
-    input
-        .replace("&amp;", "&")
-        .replace("&#039;", "'")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&apos;", "'")
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
-}
-
 /// Splits multi-artist collaboration strings ("A & B", "A feat. B", "A x B", "A, B")
 /// into strictly deduplicated individual artist names while preserving band names
 /// like "Echo & The Bunnymen" or "Above & Beyond".
