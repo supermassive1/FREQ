@@ -9783,25 +9783,36 @@
     bindCarousels(main);
   }
 
+  let _commentsDebounceTimer = null;
+  let _commentsPendingVid = null;
+
   async function ensureCommentsLoaded(vid) {
     if (!vid || commentsCache[vid]) return;
-    commentsCache[vid] = { loading: true, error: null, needsReauth: false, sourceNote: "", items: [] };
-    if (activeTab === "nowplaying") renderNowPlaying();
-    try {
-      const res = await invoke("get_track_comments", { videoId: vid });
-      commentsCache[vid] = {
-        loading: false,
-        error: res?.error || null,
-        needsReauth: !!res?.needs_reauth,
-        sourceNote: res?.source_note || "",
-        items: res?.comments || []
-      };
-      capObjectCache(commentsCache, 30);
-    } catch (err) {
-      commentsCache[vid] = { loading: false, error: String(err), needsReauth: false, sourceNote: "", items: [] };
-      capObjectCache(commentsCache, 30);
-    }
-    if (activeTab === "nowplaying") renderNowPlaying();
+    if (_commentsPendingVid === vid) return;
+    _commentsPendingVid = vid;
+    if (_commentsDebounceTimer) clearTimeout(_commentsDebounceTimer);
+    _commentsDebounceTimer = setTimeout(async () => {
+      _commentsDebounceTimer = null;
+      if (_commentsPendingVid !== vid || commentsCache[vid]) return;
+      _commentsPendingVid = null;
+      commentsCache[vid] = { loading: true, error: null, needsReauth: false, sourceNote: "", items: [] };
+      if (activeTab === "nowplaying") renderNowPlaying();
+      try {
+        const res = await invoke("get_track_comments", { videoId: vid });
+        commentsCache[vid] = {
+          loading: false,
+          error: res?.error || null,
+          needsReauth: !!res?.needs_reauth,
+          sourceNote: res?.source_note || "",
+          items: res?.comments || []
+        };
+        capObjectCache(commentsCache, 30);
+      } catch (err) {
+        commentsCache[vid] = { loading: false, error: String(err), needsReauth: false, sourceNote: "", items: [] };
+        capObjectCache(commentsCache, 30);
+      }
+      if (activeTab === "nowplaying") renderNowPlaying();
+    }, 300);
   }
 
   function isNpVideoAudioActive() { return false; }

@@ -4429,13 +4429,17 @@ fn toggle_play_pause(app: AppHandle, state: State<'_, SharedState>) -> Result<()
 
 #[tauri::command]
 fn next_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
-    next_track_internal(app, state.inner().clone());
+    let app_bg = app.clone();
+    let shared = state.inner().clone();
+    std::thread::spawn(move || next_track_internal(app_bg, shared));
     Ok(())
 }
 
 #[tauri::command]
 fn prev_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
-    prev_track_internal(app, state.inner().clone());
+    let app_bg = app.clone();
+    let shared = state.inner().clone();
+    std::thread::spawn(move || prev_track_internal(app_bg, shared));
     Ok(())
 }
 
