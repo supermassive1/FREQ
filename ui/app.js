@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.74) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.75) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.74) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.75) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -1047,7 +1047,7 @@
     const snap = nerdsState.snapshot;
     const totalDisk = snap ? Number(snap.data_dir_bytes || 0) + Number(snap.cache_dir_bytes || 0) : 0;
     const lines = [
-      `=== FREQ Stats for Nerds Report (v${state?.version || "0.5.74"}) ===`,
+      `=== FREQ Stats for Nerds Report (v${state?.version || "0.5.75"}) ===`,
       `Platform: ${snap ? `${snap.os_name}/${snap.arch} (${snap.logical_cores} cores)` : "web-preview"} | Uptime: ${snap ? formatDiagUptime(snap.uptime_secs) : "—"}`,
       `CPU: FREQ ${snap ? snap.process_cpu_pct : "—"}% | System ${snap ? snap.system_cpu_pct : "—"}%`,
       `RAM: FREQ ${snap ? formatDiagBytes(snap.process_ram_bytes) : "—"} (Peak ${snap ? formatDiagBytes(snap.process_peak_ram_bytes) : "—"}) | System ${snap ? `${formatDiagBytes(snap.system_ram_used_bytes)} / ${formatDiagBytes(snap.system_ram_total_bytes)} (${snap.system_ram_pct}%)` : "—"}${nerdsState.jsHeapUsed > 0 ? ` | JS Heap ${formatDiagBytes(nerdsState.jsHeapUsed)}` : ""}`,
@@ -18747,6 +18747,116 @@
       obs.observe(mainEl, { childList: true });
       renderCloudCardIntoSettings();
     }
+
+    // === v0.5.75 Live Listening Lobby Audio Bridge (Host Telemetry + Zero-Click Guest Sync) ===
+    let _lobbySyncLockUntil = 0;
+    let _lastLobbyAppliedVideoId = "";
+
+    window.freqGetLivePlayback = () => {
+      if (!state) return null;
+      const tr = typeof currentTrack === "function" ? currentTrack() : null;
+      const vid = tr?.video_id || "";
+      const isPlaying = Boolean(state.is_playing);
+      const posSec = Math.max(0, Math.floor(Number(state.position_sec ?? state.current_time ?? 0)));
+      if (!vid) {
+        return {
+          video_id: "",
+          title: "",
+          artist: "",
+          playing: false,
+          position_sec: 0,
+          duration_sec: 0
+        };
+      }
+      return {
+        video_id: vid,
+        title: tr.title || "",
+        artist: tr.artist || "",
+        album: tr.album || "",
+        genre: tr.genre || "",
+        thumbnail: tr.thumbnail || tr.thumbnail_url || "",
+        duration_sec: Math.max(0, Math.floor(Number(tr.duration_sec) || 0)),
+        position_sec: posSec,
+        playing: isPlaying
+      };
+    };
+
+    window.freqPlayLobbyTrack = async (npObj, opts = {}) => {
+      if (!invoke || !state || !npObj) return false;
+      const force = Boolean(opts.force);
+      const meta = npObj.trackMeta || npObj;
+      const vid = String(meta?.video_id || "").trim();
+      if (!vid) return false;
+
+      const now = Date.now();
+      if (!force && now < _lobbySyncLockUntil) return false;
+
+      const hostPlaying = meta.playing !== false;
+      const basePos = Math.max(0, Number(meta.position_sec) || 0);
+      const updatedMs = Number(npObj.hostTsMs || npObj.updatedAt || 0);
+      const elapsedSec = (hostPlaying && updatedMs > 0)
+        ? Math.max(0, Math.min(30, (now - updatedMs) / 1000))
+        : 0;
+      const dur = Math.max(0, Math.floor(Number(meta.duration_sec) || 0));
+      let targetPos = Math.floor(basePos + elapsedSec);
+      if (dur > 5 && targetPos >= dur - 1) targetPos = Math.max(0, dur - 2);
+
+      const cur = typeof currentTrack === "function" ? currentTrack() : null;
+      const curVid = String(cur?.video_id || "").trim();
+      const localPlaying = Boolean(state.is_playing);
+      const localPos = Math.max(0, Number(state.position_sec ?? state.current_time ?? 0));
+
+      try {
+        // Track switch (or forced manual Re-Sync on a different/stopped track)
+        if (curVid !== vid || (force && _lastLobbyAppliedVideoId !== vid)) {
+          _lobbySyncLockUntil = now + 3200;
+          _lastLobbyAppliedVideoId = vid;
+          await invoke("play_or_inject_track", {
+            track: {
+              id: vid,
+              video_id: vid,
+              title: meta.title || "Track",
+              artist: meta.artist || "",
+              album: meta.album || "",
+              genre: meta.genre || "",
+              thumbnail_url: meta.thumbnail || meta.thumbnail_url || "",
+              duration_sec: dur,
+              lyrics: []
+            }
+          });
+          setTimeout(async () => {
+            if (targetPos > 2) {
+              await invoke("seek_to", { sec: targetPos }).catch(() => {});
+            }
+            const refreshedPlaying = Boolean(state?.is_playing);
+            if (!hostPlaying && refreshedPlaying) {
+              await invoke("toggle_play_pause").catch(() => {});
+            }
+          }, 1350);
+          return true;
+        }
+
+        // Same track: sync play/pause state
+        if (hostPlaying !== localPlaying) {
+          _lobbySyncLockUntil = now + 1500;
+          await invoke("toggle_play_pause").catch(() => {});
+        }
+
+        // Same track: drift correction (>4.5s drift, or >1.5s when user clicks Re-Sync)
+        const drift = Math.abs(localPos - targetPos);
+        const threshold = force ? 1.5 : 4.5;
+        if (dur === 0 || targetPos < dur - 2) {
+          if (drift > threshold) {
+            _lobbySyncLockUntil = now + 1500;
+            await invoke("seek_to", { sec: targetPos }).catch(() => {});
+          }
+        }
+        return true;
+      } catch (err) {
+        console.warn("[FreqLobby] Audio sync failed:", err);
+        return false;
+      }
+    };
 
     // Periodic lightweight watcher for state/playback changes (skipped when hidden or signed out)
     setInterval(() => {
