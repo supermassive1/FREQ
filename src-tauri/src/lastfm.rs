@@ -1962,12 +1962,11 @@ pub fn search_genres(custom_key: &str, raw_query: &str) -> Vec<LastfmGenreTag> {
 
     let mut out: Vec<LastfmGenreTag> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut push_unique = |item: LastfmGenreTag| -> usize {
+    let mut push_unique = |item: LastfmGenreTag| {
         let key = item.name.to_ascii_lowercase();
         if !key.is_empty() && seen.insert(key) {
             out.push(item);
         }
-        out.len()
     };
 
     // 1. Query Last.fm live across its full tag universe (exact tag + related tags)
@@ -2039,7 +2038,8 @@ pub fn search_genres(custom_key: &str, raw_query: &str) -> Vec<LastfmGenreTag> {
     }
     local_matches.sort_by_key(|(r, _)| *r);
     for (_, item) in local_matches {
-        if push_unique(item) >= 36 {
+        push_unique(item);
+        if out.len() >= 36 {
             break;
         }
     }
