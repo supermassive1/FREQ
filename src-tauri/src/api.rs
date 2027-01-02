@@ -8103,17 +8103,70 @@ pub fn fetch_artist_discography(artist_name: &str) -> Result<ArtistDiscography, 
 
     let agent = metadata_agent();
 
-    // Fetch MusicBrainz, Deezer, and iTunes in parallel for low latency
-    let (mb_list, dz_list, it_list) = std::thread::scope(|s| {
-        let h_mb = s.spawn(|| fetch_musicbrainz_discography(agent, &clean_artist, &target_norm));
-        let h_dz = s.spawn(|| fetch_deezer_discography(agent, &clean_artist, &target_norm));
-        let h_it = s.spawn(|| fetch_itunes_discography(agent, &clean_artist, &target_norm));
-        (
-            h_mb.join().unwrap_or_default(),
-            h_dz.join().unwrap_or_default(),
-            h_it.join().unwrap_or_default(),
-        )
-    });
+    // Fetch MusicBrainz, Deezer, and iTunes in parallel with a hard deadline so one slow API never stalls the drawer
+    let (mb_list, dz_list, it_list) = {
+        enum DiscoSrc {
+            Mb(Vec<DiscographyRelease>),
+            Dz(Vec<DiscographyRelease>),
+            It(Vec<DiscographyRelease>),
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<DiscoSrc>();
+        {
+            let tx_mb = tx.clone();
+            let ca = clean_artist.clone();
+            let tn = target_norm.clone();
+            std::thread::spawn(move || {
+                let a = metadata_agent();
+                let _ = tx_mb.send(DiscoSrc::Mb(fetch_musicbrainz_discography(a, &ca, &tn)));
+            });
+        }
+        {
+            let tx_dz = tx.clone();
+            let ca = clean_artist.clone();
+            let tn = target_norm.clone();
+            std::thread::spawn(move || {
+                let a = metadata_agent();
+                let _ = tx_dz.send(DiscoSrc::Dz(fetch_deezer_discography(a, &ca, &tn)));
+            });
+        }
+        {
+            let tx_it = tx;
+            let ca = clean_artist.clone();
+            let tn = target_norm.clone();
+            std::thread::spawn(move || {
+                let a = metadata_agent();
+                let _ = tx_it.send(DiscoSrc::It(fetch_itunes_discography(a, &ca, &tn)));
+            });
+        }
+
+        let mut mb_res = Vec::new();
+        let mut dz_res = Vec::new();
+        let mut it_res = Vec::new();
+        let mut received = 0u8;
+        let hard_deadline = std::time::Instant::now() + std::time::Duration::from_millis(4500);
+        let mut soft_deadline: Option<std::time::Instant> = None;
+
+        while received < 3 {
+            let now = std::time::Instant::now();
+            let limit = match soft_deadline {
+                Some(sd) if sd < hard_deadline => sd,
+                _ => hard_deadline,
+            };
+            if now >= limit {
+                break;
+            }
+            match rx.recv_timeout(limit - now) {
+                Ok(DiscoSrc::Mb(v)) => { mb_res = v; received += 1; }
+                Ok(DiscoSrc::Dz(v)) => { dz_res = v; received += 1; }
+                Ok(DiscoSrc::It(v)) => { it_res = v; received += 1; }
+                Err(_) => break,
+            }
+            if received == 2 && soft_deadline.is_none() {
+                soft_deadline = Some(std::time::Instant::now() + std::time::Duration::from_millis(1500));
+            }
+        }
+        (mb_res, dz_res, it_res)
+    };
 
     let mut sources_used: Vec<String> = Vec::new();
     if !mb_list.is_empty() {
