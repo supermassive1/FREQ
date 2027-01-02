@@ -46,7 +46,9 @@ use platform::Platform;
 use player::{PlayerEvent, YouTubePlayerBridge};
 use provider::ProviderSummary;
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -300,6 +302,8 @@ pub struct AppSnapshot {
     pub fresh_releases: Vec<FreshRelease>,
     pub selected_playlist_id: Option<String>,
     pub current_idx: usize,
+    pub prev_history_track: Option<TrackItem>,
+    pub next_history_track: Option<TrackItem>,
     pub is_playing: bool,
     pub position_sec: f32,
     pub shuffle: bool,
@@ -421,6 +425,11 @@ struct BackendState {
     artist_ref_syncing: bool,
     artist_ref_sync_progress: String,
     artist_ref_bg_running: bool,
+    skip_taste_video_id: String,
+    cached_release_notes: Option<(String, ReleaseNotesPayload)>,
+    cached_snapshot_derived: Option<(u64, DynamicHomeData, Vec<SubscribedArtist>, Vec<FreshRelease>)>,
+    play_history: Vec<TrackItem>,
+    play_history_pos: Option<usize>,
 }
 
 type SharedState = Arc<Mutex<BackendState>>;
@@ -1740,9 +1749,11 @@ impl BackendState {
                 top_genres.push(clean_seed.to_string());
             }
         }
-        for fallback_g in ["Metalcore", "Synthwave", "Hip-Hop", "Electronic", "Indie Rock", "Alternative"] {
-            if !top_genres.iter().any(|x| x.eq_ignore_ascii_case(fallback_g)) {
-                top_genres.push(fallback_g.to_string());
+        if top_genres.is_empty() {
+            for fallback_g in ["Pop", "Rock", "Hip-Hop", "Electronic", "Indie", "Alternative"] {
+                if !top_genres.iter().any(|x| x.eq_ignore_ascii_case(fallback_g)) {
+                    top_genres.push(fallback_g.to_string());
+                }
             }
         }
         let mut mixed_for_you: Vec<DynamicHomeCard> = Vec::new();
@@ -2286,7 +2297,64 @@ impl BackendState {
         (genre, context)
     }
 
-    fn snapshot(&self) -> AppSnapshot {
+    fn derived_snapshot_sig(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        std::mem::discriminant(&self.active_platform).hash(&mut h);
+        self.store.scrobbles.len().hash(&mut h);
+        if let Some(last) = self.store.scrobbles.last() {
+            last.timestamp.hash(&mut h);
+            last.video_id.hash(&mut h);
+            last.genres.len().hash(&mut h);
+        }
+        self.store.artist_graphs.len().hash(&mut h);
+        let graph_ver_sum: u64 = self
+            .store
+            .artist_graphs
+            .values()
+            .map(|g| g.updated_at.wrapping_add(g.genres.len() as u64).wrapping_add(g.community_playlists.len() as u64))
+            .fold(0u64, |acc, v| acc.wrapping_add(v));
+        graph_ver_sum.hash(&mut h);
+        self.store.taste_seeds.hash(&mut h);
+        self.liked_tracks.len().hash(&mut h);
+        if let Some(first) = self.liked_tracks.first() {
+            first.video_id.hash(&mut h);
+        }
+        if let Some(last) = self.liked_tracks.last() {
+            last.video_id.hash(&mut h);
+        }
+        self.playlists.len().hash(&mut h);
+        self.discovered_tracks.len().hash(&mut h);
+        if let Some(first) = self.discovered_tracks.first() {
+            first.video_id.hash(&mut h);
+        }
+        self.subscribed_artists.len().hash(&mut h);
+        if let Some(first) = self.subscribed_artists.first() {
+            first.name.hash(&mut h);
+        }
+        if let Some(last) = self.subscribed_artists.last() {
+            last.name.hash(&mut h);
+        }
+        self.fresh_releases.len().hash(&mut h);
+        if let Some(first) = self.fresh_releases.first() {
+            first.artist.hash(&mut h);
+            first.release_name.hash(&mut h);
+        }
+        if let Some(last) = self.fresh_releases.last() {
+            last.artist.hash(&mut h);
+            last.release_name.hash(&mut h);
+        }
+        self.store.cached_buffet.community_playlists.len().hash(&mut h);
+        self.store.spotify_playlists.len().hash(&mut h);
+        self.store.spotify_liked_tracks.len().hash(&mut h);
+        if !self.tracks.is_empty() {
+            let cur = &self.tracks[self.current_idx % self.tracks.len()];
+            cur.video_id.hash(&mut h);
+            cur.artist.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn snapshot(&mut self) -> AppSnapshot {
         let cur = self.current_track();
         let lyrics_payload = LyricsPayload {
             cache_key: self.current_lyrics_key(),
@@ -2294,48 +2362,83 @@ impl BackendState {
             lines: cur.lyrics,
             status: self.lyrics_status.clone(),
         };
-        let enriched_subscribed: Vec<SubscribedArtist> = self
-            .subscribed_artists
-            .iter()
-            .map(|a| {
-                let mut item = a.clone();
-                let (g, ctx) = self.enrich_artist_context(&item.name, false);
-                if item.genre.is_empty() {
-                    item.genre = g;
-                }
-                if item.context_note.is_empty() {
-                    item.context_note = ctx;
-                }
-                item
-            })
-            .collect();
-        let enriched_fresh: Vec<FreshRelease> = self
-            .fresh_releases
-            .iter()
-            .map(|r| {
-                let mut item = r.clone();
-                let (g, ctx) = self.enrich_artist_context(&item.artist, item.matched_taste);
-                let known_genres = self.artist_known_genres(&item.artist);
-                if item.genre.trim().is_empty() {
-                    if let Some(first_known) = known_genres.first() {
-                        item.genre = first_known.clone();
-                    } else {
-                        item.genre = g;
+
+        let derived_sig = self.derived_snapshot_sig();
+        let cached_derived = match &self.cached_snapshot_derived {
+            Some((sig, h, sub, fresh)) if *sig == derived_sig => {
+                Some((h.clone(), sub.clone(), fresh.clone()))
+            }
+            _ => None,
+        };
+        let (home_data, enriched_subscribed, enriched_fresh) = if let Some(hit) = cached_derived {
+            hit
+        } else {
+            let sub: Vec<SubscribedArtist> = self
+                .subscribed_artists
+                .iter()
+                .map(|a| {
+                    let mut item = a.clone();
+                    if item.genre.is_empty() || item.context_note.is_empty() {
+                        let (g, ctx) = self.enrich_artist_context(&item.name, false);
+                        if item.genre.is_empty() {
+                            item.genre = g;
+                        }
+                        if item.context_note.is_empty() {
+                            item.context_note = ctx;
+                        }
                     }
-                } else if !known_genres.is_empty() {
-                    // Guard against mismatched genre labels on Fresh Releases by verifying against known artist genres
-                    let item_fam = genre_family_for_label(&item.genre);
-                    let item_low = Self::normalize_genre_label(&item.genre);
-                    if Self::artist_has_conflicting_family(&known_genres, &item_low, item_fam) {
-                        item.genre = known_genres[0].clone();
+                    item
+                })
+                .collect();
+            let fresh: Vec<FreshRelease> = self
+                .fresh_releases
+                .iter()
+                .map(|r| {
+                    let mut item = r.clone();
+                    let known_genres = self.artist_known_genres(&item.artist);
+                    if item.genre.trim().is_empty() || item.context_note.is_empty() {
+                        let (g, ctx) = self.enrich_artist_context(&item.artist, item.matched_taste);
+                        if item.genre.trim().is_empty() {
+                            if let Some(first_known) = known_genres.first() {
+                                item.genre = first_known.clone();
+                            } else {
+                                item.genre = g;
+                            }
+                        }
+                        if item.context_note.is_empty() {
+                            item.context_note = ctx;
+                        }
                     }
-                }
-                if item.context_note.is_empty() {
-                    item.context_note = ctx;
-                }
-                item
-            })
-            .collect();
+                    if !item.genre.trim().is_empty() && !known_genres.is_empty() {
+                        let item_fam = genre_family_for_label(&item.genre);
+                        let item_low = Self::normalize_genre_label(&item.genre);
+                        if Self::artist_has_conflicting_family(&known_genres, &item_low, item_fam) {
+                            item.genre = known_genres[0].clone();
+                        }
+                    }
+                    item
+                })
+                .collect();
+            let h = self.build_dynamic_home();
+            self.cached_snapshot_derived = Some((derived_sig, h.clone(), sub.clone(), fresh.clone()));
+            (h, sub, fresh)
+        };
+
+        let cached_rn = match &self.cached_release_notes {
+            Some((seen_ver, payload)) if seen_ver == &self.store.last_seen_version => Some(payload.clone()),
+            _ => None,
+        };
+        let release_notes = if let Some(payload) = cached_rn {
+            payload
+        } else {
+            let payload = build_release_notes_payload(
+                &self.store.last_seen_version,
+                env!("CARGO_PKG_VERSION"),
+            );
+            self.cached_release_notes = Some((self.store.last_seen_version.clone(), payload.clone()));
+            payload
+        };
+
         AppSnapshot {
             version: env!("CARGO_PKG_VERSION").to_string(),
             active_platform: self.active_platform,
@@ -2373,6 +2476,8 @@ impl BackendState {
             fresh_releases: enriched_fresh,
             selected_playlist_id: self.selected_playlist_id.clone(),
             current_idx: self.current_idx,
+            prev_history_track: self.peek_prev_history_track(),
+            next_history_track: self.peek_next_history_track(),
             is_playing: self.is_playing,
             position_sec: self.position_sec,
             shuffle: self.shuffle,
@@ -2408,10 +2513,7 @@ impl BackendState {
             update_progress_pct: self.update_progress_pct,
             update_progress_msg: self.update_progress_msg.clone(),
             update_error: self.update_error.clone(),
-            release_notes: build_release_notes_payload(
-                &self.store.last_seen_version,
-                env!("CARGO_PKG_VERSION"),
-            ),
+            release_notes,
             scrobbles: {
                 const MAX_IPC_SCROBBLES: usize = 600;
                 let total = self.store.scrobbles.len();
@@ -2425,7 +2527,7 @@ impl BackendState {
             cabin_visits_triggered: self.store.cabin_visits_triggered,
             abyssal_treasures_found: self.store.abyssal_treasures_found,
             providers: provider::catalog_providers(),
-            home: self.build_dynamic_home(),
+            home: home_data,
             lyrics: lyrics_payload,
             artist_reference: self.artist_reference_status(),
             socials: self.socials_snapshot(),
@@ -2435,9 +2537,10 @@ impl BackendState {
 
 fn emit_snapshot(app: &AppHandle, state: &SharedState) {
     let snap = match state.lock() {
-        Ok(guard) => guard.snapshot(),
+        Ok(mut guard) => guard.snapshot(),
         Err(_) => return,
     };
+    taskbar::set_theme(snap.theme_mode);
     let _ = app.emit("state-updated", snap);
 }
 
@@ -2539,6 +2642,10 @@ fn trigger_lyrics_fetch(app: AppHandle, state: SharedState, force: bool) {
 static SELECT_TRACK_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
+    select_track_internal_opts(app, state, idx, true);
+}
+
+fn select_track_internal_opts(app: AppHandle, state: SharedState, idx: usize, record_history: bool) {
     let my_select_gen = SELECT_TRACK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     // Cancel any open discography drawer prefetch so active playback gets 100% network priority
     DISCO_PREFETCH_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2567,6 +2674,9 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
             }
         }
         let t = guard.tracks[idx].clone();
+        if record_history {
+            guard.record_play_history(&t);
+        }
         {
             let sig_vid = t.video_id.trim();
             if sig_vid.len() == 11 {
@@ -2662,6 +2772,14 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
                                 }
                             }
                         }
+                        for item in guard.play_history.iter_mut() {
+                            if item.id == target_id && item.video_id.trim().len() != 11 {
+                                item.video_id = video_id.clone();
+                                if item.thumbnail_url.trim().is_empty() && !thumb.is_empty() {
+                                    item.thumbnail_url = thumb.clone();
+                                }
+                            }
+                        }
                         // Only load and start playback if the user hasn't already clicked another track
                         if is_still_current
                             && idx < guard.tracks.len()
@@ -2698,7 +2816,7 @@ fn select_track_internal(app: AppHandle, state: SharedState, idx: usize) {
 
 #[tauri::command]
 fn get_state(state: State<'_, SharedState>) -> Result<AppSnapshot, String> {
-    let guard = state.lock().map_err(|e| e.to_string())?;
+    let mut guard = state.lock().map_err(|e| e.to_string())?;
     Ok(guard.snapshot())
 }
 
@@ -4023,7 +4141,9 @@ fn play_or_inject_track(
     state: State<'_, SharedState>,
     track: TrackItem,
     context_query: Option<String>,
+    skip_taste: Option<bool>,
 ) -> Result<(), String> {
+    let skip_taste_flag = skip_taste.unwrap_or(false);
     let raw_mood_ctx = context_query.unwrap_or_default().trim().to_string();
     let seed_artist = clean_artist_name(&track.artist);
     let seed_title = track.title.trim().to_string();
@@ -4032,6 +4152,7 @@ fn play_or_inject_track(
         let label = format!("{} — {}", track.artist, track.title);
         {
             let mut guard = state.lock().map_err(|e| e.to_string())?;
+            guard.skip_taste_video_id.clear();
             guard.tracks = vec![track];
             guard.selected_playlist_id = None;
             guard.radio_mode = true;
@@ -4066,7 +4187,9 @@ fn play_or_inject_track(
         }
     };
 
-    let radio_label = if !mood_ctx.is_empty() {
+    let radio_label = if skip_taste_flag {
+        "Listening Lobby • Synced".to_string()
+    } else if !mood_ctx.is_empty() {
         format!("Discover Radio • {mood_ctx}")
     } else if !seed_artist.is_empty() && !seed_artist.eq_ignore_ascii_case("YouTube Music") {
         format!("Vibe Radio • {seed_artist}")
@@ -4076,17 +4199,50 @@ fn play_or_inject_track(
 
     {
         let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if skip_taste_flag {
+            guard.skip_taste_video_id = track.video_id.trim().to_string();
+        } else {
+            guard.skip_taste_video_id.clear();
+        }
         guard.selected_playlist_id = None;
         guard.tracks = vec![track];
         guard.current_idx = 0;
-        guard.radio_mode = true;
+        guard.radio_mode = !skip_taste_flag;
         guard.radio_seed_label = radio_label;
-        guard.radio_mood_context = mood_ctx.clone();
+        guard.radio_mood_context = if skip_taste_flag { String::new() } else { mood_ctx.clone() };
         guard.radio_fetching = false;
     }
 
     select_track_internal(app.clone(), state.inner().clone(), 0);
-    spawn_vibe_radio_fill(app, state.inner().clone(), seed_artist, seed_title, mood_ctx);
+    if !skip_taste_flag {
+        spawn_vibe_radio_fill(app, state.inner().clone(), seed_artist, seed_title, mood_ctx);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn queue_track_next(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    track: TrackItem,
+) -> Result<(), String> {
+    let mut should_start = false;
+    {
+        let mut guard = state.lock().map_err(|e| e.to_string())?;
+        if guard.tracks.is_empty() {
+            guard.tracks.push(track);
+            guard.current_idx = 0;
+            should_start = true;
+        } else {
+            let insert_at = (guard.current_idx + 1).min(guard.tracks.len());
+            guard.tracks.insert(insert_at, track);
+        }
+    }
+    if should_start {
+        select_track_internal(app.clone(), state.inner().clone(), 0);
+    } else {
+        emit_snapshot(&app, state.inner());
+    }
     Ok(())
 }
 
@@ -4273,64 +4429,13 @@ fn toggle_play_pause(app: AppHandle, state: State<'_, SharedState>) -> Result<()
 
 #[tauri::command]
 fn next_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
-    let (next_idx, route_video_restart) = {
-        let mut guard = state.lock().map_err(|e| e.to_string())?;
-        if guard.tracks.is_empty() {
-            return Ok(());
-        }
-        if guard.repeat_one {
-            guard.position_sec = 0.0;
-            guard.listened_sec = 0.0;
-            guard.scrobbled_this_track = false;
-            if guard.video_audio_active {
-                guard.is_playing = false;
-                guard.player.pause();
-                (None, true)
-            } else {
-                guard.is_playing = true;
-                guard.player.seek_to(0.0);
-                guard.player.play();
-                (None, false)
-            }
-        } else {
-            let picked = guard.pick_next_non_duplicate_idx(false);
-            if let Some(idx) = picked {
-                guard.current_idx = idx;
-            }
-            (picked, false)
-        }
-    };
-    if route_video_restart {
-        let _ = app.emit("video-audio-control", "restart");
-        emit_snapshot(&app, &state);
-    } else if let Some(idx) = next_idx {
-        let app_bg = app.clone();
-        let shared = state.inner().clone();
-        std::thread::spawn(move || select_track_internal(app_bg, shared, idx));
-    } else {
-        emit_snapshot(&app, &state);
-    }
+    next_track_internal(app, state.inner().clone());
     Ok(())
 }
 
 #[tauri::command]
 fn prev_track(app: AppHandle, state: State<'_, SharedState>) -> Result<(), String> {
-    let prev_idx = {
-        let mut guard = state.lock().map_err(|e| e.to_string())?;
-        if guard.tracks.is_empty() {
-            return Ok(());
-        }
-        let idx = if guard.current_idx == 0 {
-            guard.tracks.len() - 1
-        } else {
-            guard.current_idx - 1
-        };
-        guard.current_idx = idx;
-        idx
-    };
-    let app_bg = app.clone();
-    let shared = state.inner().clone();
-    std::thread::spawn(move || select_track_internal(app_bg, shared, prev_idx));
+    prev_track_internal(app, state.inner().clone());
     Ok(())
 }
 
@@ -4447,6 +4552,9 @@ fn toggle_play_pause_internal(app: AppHandle, state: SharedState) {
             let track = guard.current_track();
             guard.is_playing = !guard.is_playing;
             if guard.is_playing {
+                if guard.play_history.is_empty() {
+                    guard.record_play_history(&track);
+                }
                 if !track.video_id.trim().is_empty() {
                     if guard.loaded_native_video_id != track.video_id {
                         let vol = guard.store.volume;
@@ -4495,7 +4603,7 @@ fn pause_playback_internal(app: AppHandle, state: SharedState) {
 }
 
 fn next_track_internal(app: AppHandle, state: SharedState) {
-    let (next_idx, route_video_restart) = {
+    let (next_idx, record_history, route_video_restart) = {
         let mut guard = match state.lock() {
             Ok(g) => g,
             Err(_) => return,
@@ -4510,6 +4618,51 @@ fn next_track_internal(app: AppHandle, state: SharedState) {
             if guard.video_audio_active {
                 guard.is_playing = false;
                 guard.player.pause();
+                (None, false, true)
+            } else {
+                guard.is_playing = true;
+                guard.player.seek_to(0.0);
+                guard.player.play();
+                (None, false, false)
+            }
+        } else if let Some(hist_idx) = guard.step_history_next() {
+            (Some(hist_idx), false, false)
+        } else {
+            if guard.play_history.is_empty() {
+                let cur = guard.current_track();
+                guard.record_play_history(&cur);
+            }
+            (guard.pick_fallback_next_idx(), true, false)
+        }
+    };
+    if route_video_restart {
+        let _ = app.emit("video-audio-control", "restart");
+        emit_snapshot(&app, &state);
+    } else if let Some(idx) = next_idx {
+        select_track_internal_opts(app, state, idx, record_history);
+    } else {
+        emit_snapshot(&app, &state);
+    }
+}
+
+fn prev_track_internal(app: AppHandle, state: SharedState) {
+    let (prev_idx, route_video_restart) = {
+        let mut guard = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if guard.tracks.is_empty() {
+            return;
+        }
+        if let Some(hist_idx) = guard.step_history_prev() {
+            (Some(hist_idx), false)
+        } else {
+            // Very start of playback history: cleanly restart the current song from 0:00
+            guard.position_sec = 0.0;
+            guard.listened_sec = 0.0;
+            if guard.video_audio_active {
+                guard.is_playing = false;
+                guard.player.pause();
                 (None, true)
             } else {
                 guard.is_playing = true;
@@ -4517,36 +4670,16 @@ fn next_track_internal(app: AppHandle, state: SharedState) {
                 guard.player.play();
                 (None, false)
             }
-        } else {
-            (guard.pick_next_non_duplicate_idx(false), false)
         }
     };
     if route_video_restart {
         let _ = app.emit("video-audio-control", "restart");
         emit_snapshot(&app, &state);
-    } else if let Some(idx) = next_idx {
-        select_track_internal(app, state, idx);
+    } else if let Some(idx) = prev_idx {
+        select_track_internal_opts(app, state, idx, false);
     } else {
         emit_snapshot(&app, &state);
     }
-}
-
-fn prev_track_internal(app: AppHandle, state: SharedState) {
-    let prev_idx = {
-        let guard = match state.lock() {
-            Ok(g) => g,
-            Err(_) => return,
-        };
-        if guard.tracks.is_empty() {
-            return;
-        }
-        if guard.current_idx == 0 {
-            guard.tracks.len() - 1
-        } else {
-            guard.current_idx - 1
-        }
-    };
-    select_track_internal(app, state, prev_idx);
 }
 
 fn adjust_volume_internal(app: AppHandle, state: SharedState, delta: f32) {
@@ -6177,6 +6310,33 @@ fn save_taste_seeds(
     bootstrap_profile(app, state)
 }
 
+#[tauri::command]
+async fn get_lastfm_top_genres(
+    state: State<'_, SharedState>,
+) -> Result<Vec<lastfm::LastfmGenreTag>, String> {
+    let custom_key = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.social_state.lastfm_api_key.clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || lastfm::fetch_top_genres(&custom_key, 50))
+        .await
+        .map_err(|e| format!("Failed to load Last.fm top genres: {e}"))
+}
+
+#[tauri::command]
+async fn search_lastfm_genres(
+    state: State<'_, SharedState>,
+    query: String,
+) -> Result<Vec<lastfm::LastfmGenreTag>, String> {
+    let custom_key = {
+        let guard = state.lock().map_err(|e| e.to_string())?;
+        guard.store.social_state.lastfm_api_key.clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || lastfm::search_genres(&custom_key, &query))
+        .await
+        .map_err(|e| format!("Failed to search Last.fm genres: {e}"))
+}
+
 fn spawn_scrobble_genre_backfill(app: AppHandle, shared: SharedState, notify: bool) {
     thread::spawn(move || {
         // Collect unique (artist, title, album) pairs from scrobbles missing real genres
@@ -6539,6 +6699,11 @@ fn main() {
         artist_ref_syncing: false,
         artist_ref_sync_progress: String::new(),
         artist_ref_bg_running: false,
+        skip_taste_video_id: String::new(),
+        cached_release_notes: None,
+        cached_snapshot_derived: None,
+        play_history: Vec::new(),
+        play_history_pos: None,
     }));
 
     let state_for_events = Arc::clone(&shared_state);
@@ -6547,7 +6712,11 @@ fn main() {
         .manage(shared_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
-            taskbar::init_taskbar_controls(&app_handle);
+            let initial_theme = state_for_events
+                .lock()
+                .map(|g| g.store.theme_mode)
+                .unwrap_or_default();
+            taskbar::init_taskbar_controls(&app_handle, initial_theme);
             let state_bg = Arc::clone(&state_for_events);
 
             let _ = thread::Builder::new().name("player-events".to_string()).spawn(move || {
@@ -6604,7 +6773,10 @@ fn main() {
                                         need_dur_lyrics_resync = true;
                                     }
                                 }
-                                if !guard.scrobbled_this_track && guard.listened_sec >= 30.0 && !guard.tracks.is_empty() {
+                                let skip_lobby_taste = !guard.skip_taste_video_id.is_empty()
+                                    && !guard.tracks.is_empty()
+                                    && guard.tracks[guard.current_idx % guard.tracks.len()].video_id.trim() == guard.skip_taste_video_id;
+                                if !skip_lobby_taste && !guard.scrobbled_this_track && guard.listened_sec >= 30.0 && !guard.tracks.is_empty() {
                                     guard.scrobbled_this_track = true;
                                     let t = guard.current_track();
                                     let thumb = upgrade_artwork_url(&t.thumbnail_url, &t.video_id);
@@ -6687,15 +6859,17 @@ fn main() {
                             }
                         }
                         PlayerEvent::Ended => {
-                            let (next_idx, need_radio_more) = {
+                            let (next_idx, record_history, need_radio_more) = {
                                 let mut guard = match state_bg.lock() {
                                     Ok(g) => g,
                                     Err(_) => continue,
                                 };
                                 if guard.video_audio_active || guard.tracks.is_empty() {
-                                    (None, None)
+                                    (None, false, None)
                                 } else if guard.repeat_one {
-                                    (Some(guard.current_idx), None)
+                                    (Some(guard.current_idx), false, None)
+                                } else if let Some(hist_idx) = guard.step_history_next() {
+                                    (Some(hist_idx), false, None)
                                 } else {
                                     let picked = guard.pick_next_non_duplicate_idx(true);
                                     let refill = if picked.is_none() && guard.radio_mode && !guard.radio_fetching {
@@ -6712,11 +6886,11 @@ fn main() {
                                         }
                                         None
                                     };
-                                    (picked, refill)
+                                    (picked, true, refill)
                                 }
                             };
                             if let Some(idx) = next_idx {
-                                select_track_internal(app_handle.clone(), Arc::clone(&state_bg), idx);
+                                select_track_internal_opts(app_handle.clone(), Arc::clone(&state_bg), idx, record_history);
                             } else if let Some((ra, rt, rm)) = need_radio_more {
                                 spawn_vibe_radio_fill(app_handle.clone(), Arc::clone(&state_bg), ra, rt, rm);
                             } else {
@@ -6899,6 +7073,7 @@ fn main() {
             close_session_login,
             select_track,
             play_or_inject_track,
+            queue_track_next,
             set_video_audio_mode,
             set_playback_playing,
             toggle_play_pause,
@@ -6930,6 +7105,8 @@ fn main() {
             search_dropdown,
             get_track_comments,
             save_taste_seeds,
+            get_lastfm_top_genres,
+            search_lastfm_genres,
             dismiss_release_notes,
             toggle_mute,
             dismiss_import_onboarding,
@@ -9024,6 +9201,147 @@ impl BackendState {
                 }
             }
             return Some(cand_idx);
+        }
+        None
+    }
+
+    fn is_same_track_item(a: &TrackItem, b: &TrackItem) -> bool {
+        let av = a.video_id.trim();
+        let bv = b.video_id.trim();
+        if !av.is_empty() && !bv.is_empty() {
+            return av == bv;
+        }
+        if !a.id.is_empty() && !b.id.is_empty() && a.id == b.id {
+            return true;
+        }
+        let aa = clean_artist_name(&a.artist).to_lowercase();
+        let ba = clean_artist_name(&b.artist).to_lowercase();
+        let at = canonical_base_song_title(&a.title);
+        let bt = canonical_base_song_title(&b.title);
+        !at.is_empty() && at == bt && aa == ba
+    }
+
+    fn strip_track_lyrics(t: &TrackItem) -> TrackItem {
+        let mut c = t.clone();
+        c.lyrics.clear();
+        c
+    }
+
+    fn record_play_history(&mut self, track: &TrackItem) {
+        if track.title.trim().is_empty() && track.video_id.trim().is_empty() {
+            return;
+        }
+        let clean = Self::strip_track_lyrics(track);
+        if let Some(pos) = self.play_history_pos {
+            if pos < self.play_history.len() {
+                if Self::is_same_track_item(&self.play_history[pos], &clean) {
+                    self.play_history[pos] = clean;
+                    return;
+                }
+                self.play_history.truncate(pos + 1);
+            }
+        }
+        self.play_history.push(clean);
+        const MAX_PLAY_HISTORY: usize = 120;
+        if self.play_history.len() > MAX_PLAY_HISTORY {
+            let excess = self.play_history.len() - MAX_PLAY_HISTORY;
+            self.play_history.drain(0..excess);
+        }
+        self.play_history_pos = Some(self.play_history.len() - 1);
+    }
+
+    fn ensure_track_in_queue_near(&mut self, target: TrackItem, insert_after: bool) -> usize {
+        if let Some(found) = self.tracks.iter().position(|t| Self::is_same_track_item(t, &target)) {
+            return found;
+        }
+        if self.tracks.is_empty() {
+            self.tracks.push(target);
+            return 0;
+        }
+        let insert_idx = if insert_after {
+            (self.current_idx + 1).min(self.tracks.len())
+        } else {
+            self.current_idx.min(self.tracks.len())
+        };
+        self.tracks.insert(insert_idx, target);
+        insert_idx
+    }
+
+    fn step_history_prev(&mut self) -> Option<usize> {
+        if let Some(pos) = self.play_history_pos {
+            if pos > 0 && pos - 1 < self.play_history.len() {
+                let new_pos = pos - 1;
+                self.play_history_pos = Some(new_pos);
+                let target = self.play_history[new_pos].clone();
+                let idx = self.ensure_track_in_queue_near(target, false);
+                return Some(idx);
+            }
+        }
+        if self.tracks.len() > 1 && self.current_idx > 0 {
+            let prev_idx = self.current_idx - 1;
+            let prev_track = Self::strip_track_lyrics(&self.tracks[prev_idx]);
+            self.play_history.insert(0, prev_track);
+            if self.play_history.len() > 120 {
+                self.play_history.truncate(120);
+            }
+            self.play_history_pos = Some(0);
+            return Some(prev_idx);
+        }
+        None
+    }
+
+    fn step_history_next(&mut self) -> Option<usize> {
+        if let Some(pos) = self.play_history_pos {
+            if pos + 1 < self.play_history.len() {
+                let new_pos = pos + 1;
+                self.play_history_pos = Some(new_pos);
+                let target = self.play_history[new_pos].clone();
+                let idx = self.ensure_track_in_queue_near(target, true);
+                return Some(idx);
+            }
+        }
+        None
+    }
+
+    fn pick_fallback_next_idx(&mut self) -> Option<usize> {
+        if let Some(idx) = self.pick_next_non_duplicate_idx(false) {
+            return Some(idx);
+        }
+        let len = self.tracks.len();
+        if len > 1 {
+            return Some((self.current_idx + 1) % len);
+        }
+        let cur = self.current_track();
+        let candidate = self
+            .discovered_tracks
+            .iter()
+            .chain(self.liked_tracks.iter())
+            .find(|t| !t.video_id.trim().is_empty() && !Self::is_same_track_item(t, &cur))
+            .cloned();
+        if let Some(next_track) = candidate {
+            self.tracks.push(next_track);
+            return Some(self.tracks.len() - 1);
+        }
+        None
+    }
+
+    fn peek_prev_history_track(&self) -> Option<TrackItem> {
+        if let Some(pos) = self.play_history_pos {
+            if pos > 0 && pos - 1 < self.play_history.len() {
+                return Some(Self::strip_track_lyrics(&self.play_history[pos - 1]));
+            }
+        }
+        if self.tracks.len() > 1 && self.current_idx > 0 {
+            return Some(Self::strip_track_lyrics(&self.tracks[self.current_idx - 1]));
+        }
+        None
+    }
+
+    fn peek_next_history_track(&self) -> Option<TrackItem> {
+        if let Some(pos) = self.play_history_pos {
+            if pos + 1 < self.play_history.len() {
+                return Some(Self::strip_track_lyrics(&self.play_history[pos + 1]));
+            }
         }
         None
     }

@@ -4,6 +4,38 @@ All notable feature updates, visual improvements, and bug fixes for **FREQ**.
 
 ---
 
+
+
+## [v0.5.80] — 2027-01-02
+
+### APP-WIDE AMBIENT SIGNAL DRIFT STACK
+- **Shared App-Wide RF Signal Drift Engine (`signal-drift.js`):** Added a single zero-bloat engine that sleeps at 0% CPU until a rare randomized cooldown fires, picking a visible UI module across the entire app—menu bar, profile pill, sidebar nav, transport toolbar, Now Playing art, track lists, cards, Stats tiles, and Friends dock—to briefly slip out of frequency and hunt smoothly back into dead-center crystal lock.
+- **Three Organic Subtlety Tiers & Smart Guardrails:** Balances quick chromatic micro-slips, soft feathered RF panel re-locks, and rare full tuner-scale + signal-lock halo sweeps without ever interrupting hovered controls, active typing, scrolling, Launcher Hub, or Chat Mode (which retains its own full-window RF tuning on every open and lobby switch).
+- **Ambient Signal Drift Control (Settings → Appearance):** Dial cadence between `Rare (Default)`, `Subtle`, `Frequent`, or `Off`, with a 1-click `Test Drift` button to watch it jump across random UI modules immediately.
+
+### RELIABLE CROSS-APP PREVIOUS / NEXT PLAYBACK HISTORY
+- **True Song-to-Song Playback Timeline (`⏮` / `⏭`):** Previous and Next now follow a dedicated cross-app playback history stack across Discover, Now Playing, Artist A → Artist B, Search, Playlists, and Spotify mode (strictly track playback history—never UI page navigation). Hitting Previous always returns to the exact song you played before, even after switching artists or replacing the queue, and hitting Next walks cleanly back forward through those exact tracks before continuing into Up Next or Discover peers so single-track queues never dead-end.
+
+### THEMED WINDOWS TASKBAR HOVER CONTROLS
+- **Compact Theme-Matched Taskbar Hover (`taskbar.rs`):** Removed the cluttered shrunk app-window live preview via DWM iconic thumbnail representation—replacing it with an ultra-slim (~24px) theme-colored FREQ frequency-carrier strip—and upgraded the Previous, Play/Pause, and Next taskbar hover buttons to frameless (`THBF_NOBACKGROUND`), 4×4 anti-aliased studio controls that dynamically match all 17 FREQ themes live as you switch skins.
+
+### LAST.FM GENRE ONBOARDING & TUNE MY GENRES
+- **New-User Explore Genre Prompt (No Inherited Personal Defaults):** Removed hardcoded Metalcore/Hardstyle/Death Metal starter defaults for new profiles. Brand-new accounts are now prompted to define their own genre preferences the first time they open Explore after connecting their account, without interrupting existing users.
+- **Last.fm Top 50 + Full-Scope Genre Search (`Tune My Genres`):** Pulls Last.fm's top 50 most popular genres via `chart.getTopTags` alongside a live search bar querying Last.fm's full tag universe (`tag.getInfo` + `tag.getSimilar`) so listeners can pick mainstream styles or ultra-niche microgenres (e.g., Midwest Emo, Math Rock, Shoegaze, Progressive Math Shoegaze) — accessible anytime via the **Tune My Genres** button in Explore.
+
+## [v0.5.77] — 2027-01-02
+
+### FULL-SCREEN CHAT MODE, RF SINE-WAVE TUNING BACKDROP & MULTI-TAB LOBBY SWITCHING
+- **Top Menu Chat Mode Entry & Seamless Dock Handoff:** Added a direct `Chat Mode` button right in the top desktop menu bar (alongside `File → Open Chat Mode` / `Ctrl+Shift+M` and a `⤢` expand toggle in the bottom-right dock). Switch fluidly between the compact bottom-right Messenger dock and the full-screen Chat Mode window without interrupting playback.
+- **Direct-Window RF Frequency Tuning & 60–90s Auto-Readjustment:** Applies the Launcher Hub's signature RF frequency-lock animation directly to the Chat Mode window itself (real DOM signal detune, feathered RF wash bands, micro-static shimmer, cyan/magenta chromatic ghost outlines, minimalist frequency tuner scale, and signal-lock halo) over a blurred sine-wave backdrop—locking in on open and lobby switches, and organically drifting slightly out of sync every 60–90 seconds before hunting back into crystal-clear lock (respecting `prefers-reduced-motion` and halting cleanly when closed or hidden).
+- **Multi-Tab Workspace & Dynamic Multi-Lobby Switching:** Open multiple Friend DM tabs and Listening Lobby tabs simultaneously in a studio-style tab bar. Switching between Friend DMs keeps your active Listening Lobby playing; clicking another Lobby tab or a friend's live session dynamically retunes your synced audio session with clean Firebase RTDB teardown.
+
+## [v0.5.76] — 2027-01-02
+
+- **Persistent Bottom-Right Friends & Lobby Dock:** Removed the Launcher Hub friends pill and upgraded the bottom-right Messenger-style floating dock with expanded height, compact `+` / `⚙` header setup popovers, Live Friend Cards with pure CSS `transform` EQ bars and 1-click **Tune In**, and Rich Interactive Track & Lobby Invite Cards (1-click **Play**, **Queue**, and **Join Session**).
+- **Shared Lobby Taste Opt-Out & RTDB Hygiene:** Added a guest **Don't count toward taste** toggle (`skipTaste`) so synced lobby tracks don't skew your scrobbles or taste radio, wired Firebase `onDisconnect().remove()` + clean host Leave / New Code room deletion so ghost lobbies never linger, and gated the 10s host timestamp heartbeat on having active listeners.
+- **Snapshot & Perf Trace Speedups:** Memoized `guard.snapshot()` derived Home/artist/changelog payloads in Rust to eliminate the ~441ms IPC floor on `get_state`, `toggle_play_pause`, and `update_settings`, debounced scrub-color and lyric-size sliders (`#settings-scrub-color-picker`, `#rng-fs`, `#st-fs`), and aligned Stats for Nerds Self-Test checks (`search_dropdown` tracks & `get_artist_discography` release counts).
+
 ## [v0.5.74] — 2027-01-01
 
 - **Flat Yellow Quest-Turn-In `?` Indicator & Direct Stats Jump:** Replaced the circular top-bar badge with a clean, flat yellow WoW-style `?` beside the account pill whenever new achievements are ready. Clicking it (or an unlock toast) clears the indicator, closes any open overlay or Local Files view, opens Stats, and scrolls smoothly straight to the Achievements shelf with a brief arrival highlight.
@@ -47,12 +79,14 @@ eplay_cached_eq in player.rs so active 10-band equalizer curves re-apply cleanly
 
 ## [v0.5.36] — 2026-12-30
 
-- **Updated FREQ Application Icons:** Rolled out the new high-contrast FREQ desktop icon suite across req.exe, the Windows taskbar, Dark Fluent Setup.exe, and window titlebars.
+- **Updated FREQ Application Icons:** Rolled out the new high-contrast FREQ desktop icon suite across 
+req.exe, the Windows taskbar, Dark Fluent Setup.exe, and window titlebars.
 
 ## [v0.5.2] — 2026-12-30
 
 - **Artist Orbit & Genre Iceberg Discovery (lastfm.rs):** Launched interactive **Artist Orbit** radial similarity maps and **Genre Iceberg** 4-depth strata views (sampling Last.fm tag pages 1, 4, 10, and 22) with in-memory graph caching and noise-tag filtering.
-- **Liked State Consistency:** Unified ideo_id liked-track state lookups across discovery cards and track lists.
+- **Liked State Consistency:** Unified 
+ideo_id liked-track state lookups across discovery cards and track lists.
 
 ## [v0.5.11] — 2026-12-30
 
@@ -64,7 +98,8 @@ eplay_cached_eq in player.rs so active 10-band equalizer curves re-apply cleanly
 
 ## [v0.4.96] — 2026-12-29
 
-- **Embedded OAuth Release Pipeline:** Rebuilt the Windows release pipeline to compile embedded desktop Google OAuth environment variables directly into req.exe.
+- **Embedded OAuth Release Pipeline:** Rebuilt the Windows release pipeline to compile embedded desktop Google OAuth environment variables directly into 
+req.exe.
 
 ## [v0.4.88] — 2026-12-28
 
@@ -81,7 +116,8 @@ eplay_cached_eq in player.rs so active 10-band equalizer curves re-apply cleanly
 
 ## [v0.4.83] — 2026-12-28
 
-- **Build Metadata Sync:** Synchronized Windows Tauri bundle and Cargo crate version manifests for 0.4.83.
+- **Build Metadata Sync:** Synchronized Windows Tauri bundle and Cargo crate version manifests for 
+0.4.83.
 
 ## [v0.4.82] — 2026-12-28
 

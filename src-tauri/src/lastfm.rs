@@ -1583,3 +1583,466 @@ pub fn fetch_artist_info_lastfm(custom_key: &str, artist_name: &str) -> Option<L
         similar,
     })
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LastfmGenreTag {
+    pub name: String,
+    pub reach: u64,
+    pub taggings: u64,
+    pub source: String,
+}
+
+fn top_genres_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, Vec<LastfmGenreTag>)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Vec<LastfmGenreTag>)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+fn is_non_genre_chart_tag(tag: &str) -> bool {
+    let t = tag.trim().to_ascii_lowercase();
+    if is_noise_tag(&t) || t.len() > 42 {
+        return true;
+    }
+    matches!(
+        t.as_str(),
+        "female vocalists"
+            | "male vocalists"
+            | "british"
+            | "american"
+            | "japanese"
+            | "korean"
+            | "german"
+            | "french"
+            | "swedish"
+            | "canadian"
+            | "australian"
+            | "uk"
+            | "usa"
+            | "english"
+            | "spanish"
+            | "finnish"
+            | "norwegian"
+            | "italian"
+            | "russian"
+            | "polish"
+            | "brazilian"
+            | "all"
+            | "music"
+            | "60s"
+            | "70s"
+            | "80s"
+            | "90s"
+            | "00s"
+            | "2000s"
+            | "2010s"
+            | "2020s"
+            | "singer-songwriter"
+            | "favorite"
+            | "love"
+            | "beautiful"
+            | "cool"
+            | "good"
+            | "best"
+            | "party"
+            | "happy"
+            | "sad"
+            | "mellow"
+            | "sexy"
+            | "epic"
+            | "dark"
+            | "melancholy"
+            | "relax"
+            | "chill"
+            | "relaxing"
+            | "cover"
+            | "covers"
+            | "remix"
+            | "live"
+            | "soundtrack"
+    )
+}
+
+pub fn format_genre_display_name(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    match lower.as_str() {
+        "hip-hop" | "hip hop" | "hiphop" => return "Hip-Hop".to_string(),
+        "rnb" | "r&b" | "rhythm and blues" => return "R&B".to_string(),
+        "edm" => return "EDM".to_string(),
+        "idm" => return "IDM".to_string(),
+        "dnb" | "drum and bass" | "drum & bass" | "drum n bass" => return "Drum & Bass".to_string(),
+        "lo-fi" | "lofi" => return "Lo-Fi".to_string(),
+        "lo-fi hip-hop" | "lofi hip hop" | "lo-fi hip hop" => return "Lo-Fi Hip-Hop".to_string(),
+        "k-pop" | "kpop" => return "K-Pop".to_string(),
+        "j-pop" | "jpop" => return "J-Pop".to_string(),
+        "j-rock" | "jrock" => return "J-Rock".to_string(),
+        "c-pop" | "cpop" => return "C-Pop".to_string(),
+        "uk garage" => return "UK Garage".to_string(),
+        "mpb" => return "MPB".to_string(),
+        "ebm" => return "EBM".to_string(),
+        "post-punk" => return "Post-Punk".to_string(),
+        "post-rock" => return "Post-Rock".to_string(),
+        "post-hardcore" => return "Post-Hardcore".to_string(),
+        "post-metal" => return "Post-Metal".to_string(),
+        "nu-metal" | "nu metal" => return "Nu Metal".to_string(),
+        "alt-country" => return "Alt-Country".to_string(),
+        "neo-soul" => return "Neo-Soul".to_string(),
+        "trip-hop" => return "Trip-Hop".to_string(),
+        "synth-pop" | "synthpop" => return "Synthpop".to_string(),
+        "electro-pop" | "electropop" => return "Electropop".to_string(),
+        "dream-pop" | "dream pop" => return "Dream Pop".to_string(),
+        _ => {}
+    }
+
+    let cap_part = |part: &str| -> String {
+        let lp = part.to_ascii_lowercase();
+        if matches!(lp.as_str(), "uk" | "us" | "edm" | "idm" | "ebm" | "dnb" | "r&b" | "mpb" | "ost") {
+            return lp.to_ascii_uppercase();
+        }
+        let mut chars = part.chars();
+        match chars.next() {
+            None => String::new(),
+            Some(first) => first.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase(),
+        }
+    };
+
+    trimmed
+        .split_whitespace()
+        .map(|word| {
+            if word.contains('-') {
+                word.split('-')
+                    .map(cap_part)
+                    .collect::<Vec<_>>()
+                    .join("-")
+            } else if word.contains('/') {
+                word.split('/')
+                    .map(cap_part)
+                    .collect::<Vec<_>>()
+                    .join("/")
+            } else {
+                cap_part(word)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+const NEUTRAL_TOP_50_GENRES: &[&str] = &[
+    "Rock", "Pop", "Electronic", "Alternative", "Indie",
+    "Indie Rock", "Hip-Hop", "Metal", "Jazz", "Punk",
+    "Classic Rock", "Folk", "Soul", "R&B", "Ambient",
+    "Experimental", "Progressive Rock", "House", "Hard Rock", "Dance",
+    "Acoustic", "Techno", "Blues", "Classical", "Rap",
+    "Country", "Funk", "Synthpop", "Post-Punk", "Electro",
+    "Alternative Rock", "Psychedelic", "Reggae", "Chillout", "Shoegaze",
+    "Heavy Metal", "Disco", "Post-Rock", "Trance", "New Wave",
+    "Indie Pop", "Dream Pop", "Lo-Fi", "Drum & Bass", "Dubstep",
+    "Grunge", "Punk Rock", "Hardcore", "Progressive Metal", "Trip-Hop",
+];
+
+const DEEP_MICROGENRE_CATALOG: &[&str] = &[
+    "Midwest Emo", "Math Rock", "Midwestern Emo", "Mathcore", "Blackgaze",
+    "Post-Black Metal", "Noise Pop", "Noise Rock", "Slowcore", "Sadcore",
+    "Screamo", "Skramz", "Emo", "Emo Rap", "Pop Punk", "Ska Punk", "Ska",
+    "Post-Hardcore", "Melodic Hardcore", "Metalcore", "Deathcore", "Death Metal",
+    "Melodic Death Metal", "Technical Death Metal", "Black Metal", "Atmospheric Black Metal",
+    "Doom Metal", "Sludge Metal", "Stoner Rock", "Stoner Metal", "Thrash Metal",
+    "Power Metal", "Symphonic Metal", "Folk Metal", "Viking Metal", "Djent",
+    "Nu Metal", "Grindcore", "Industrial", "Industrial Metal", "Gothic Rock",
+    "Darkwave", "Coldwave", "Minimal Wave", "Synthwave", "Retrowave", "Darksynth",
+    "Outrun", "Vaporwave", "Future Funk", "City Pop", "Hyperpop", "Bedroom Pop",
+    "Art Pop", "Chamber Pop", "Baroque Pop", "Electropop", "K-Pop", "J-Pop",
+    "J-Rock", "C-Pop", "Britpop", "Garage Rock", "Surf Rock", "Psychobilly",
+    "Rockabilly", "Krautrock", "Space Rock", "Psychedelic Rock", "Art Rock",
+    "Glam Rock", "Southern Rock", "Heartland Rock", "Soft Rock", "Yacht Rock",
+    "Hardstyle", "Rawstyle", "Frenchcore", "Gabber", "Happy Hardcore",
+    "Liquid Funk", "Neurofunk", "Jungle", "Breakcore", "Breakbeat", "Big Beat",
+    "UK Garage", "2-Step", "Grime", "Drill", "UK Drill", "Trap", "Cloud Rap",
+    "Boom Bap", "Conscious Hip-Hop", "Jazz Rap", "Phonk", "Memphis Rap",
+    "Deep House", "Tech House", "Progressive House", "Acid House", "French House",
+    "Minimal Techno", "Acid Techno", "Melodic Techno", "Psytrance", "Goa Trance",
+    "Future Bass", "Kawaii Future Bass", "Melodic Dubstep", "Riddim",
+    "IDM", "Glitch", "Glitch Hop", "Chiptune", "Dungeon Synth", "Witch House",
+    "Downtempo", "Chillwave", "Lo-Fi Hip-Hop", "Neo-Soul", "Contemporary R&B",
+    "Quiet Storm", "Gospel", "Afrobeats", "Afrobeat", "Amapiano", "Highlife",
+    "Reggaeton", "Latin Pop", "Salsa", "Bachata", "Cumbia", "Bossa Nova", "MPB",
+    "Flamenco", "Celtic", "Bluegrass", "Americana", "Outlaw Country", "Alt-Country",
+    "Delta Blues", "Chicago Blues", "Electric Blues", "Bebop", "Hard Bop",
+    "Smooth Jazz", "Acid Jazz", "Nu-Jazz", "Jazz Fusion", "Swing", "Big Band",
+    "Neo-Classical", "Contemporary Classical", "Minimalism", "Baroque", "Opera",
+    "Dub", "Dancehall", "Roots Reggae", "Funk Rock", "P-Funk", "Nu-Disco",
+    "Progressive Shoegaze", "Nu-Gaze", "Ethereal Wave", "Dark Ambient", "Drone",
+];
+
+fn parse_u64_field(obj: &Value, key: &str) -> u64 {
+    obj.get(key)
+        .and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+        })
+        .unwrap_or(0)
+}
+
+pub fn fetch_top_genres(custom_key: &str, limit: usize) -> Vec<LastfmGenreTag> {
+    let want = limit.clamp(10, 100);
+    if let Ok(guard) = top_genres_cache().lock() {
+        if let Some((ts, cached)) = guard.as_ref() {
+            if ts.elapsed().as_secs() < 6 * 3600 && cached.len() >= want {
+                return cached.iter().take(want).cloned().collect();
+            }
+        }
+    }
+
+    let mut out: Vec<LastfmGenreTag> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    if let Some(api_key) = resolve_api_key_only(custom_key) {
+        // Primary: Last.fm global chart.getTopTags (most popular tags worldwide)
+        let urls = [
+            format!(
+                "{LASTFM_API_URL}?method=chart.gettoptags&limit=100&api_key={}&format=json",
+                urlencoding::encode(&api_key)
+            ),
+            format!(
+                "{LASTFM_API_URL}?method=tag.gettoptags&api_key={}&format=json",
+                urlencoding::encode(&api_key)
+            ),
+        ];
+
+        for url in urls {
+            if let Ok(resp) = lastfm_agent().get(&url).call() {
+                if let Ok(val) = resp.into_json::<Value>() {
+                    let arr = val
+                        .get("tags")
+                        .and_then(|t| t.get("tag"))
+                        .and_then(|a| a.as_array())
+                        .or_else(|| {
+                            val.get("toptags")
+                                .and_then(|t| t.get("tag"))
+                                .and_then(|a| a.as_array())
+                        });
+                    if let Some(items) = arr {
+                        for item in items {
+                            let raw_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                            if raw_name.is_empty() || is_non_genre_chart_tag(raw_name) {
+                                continue;
+                            }
+                            let display = format_genre_display_name(raw_name);
+                            let key = display.to_ascii_lowercase();
+                            if display.is_empty() || !seen.insert(key) {
+                                continue;
+                            }
+                            let reach = parse_u64_field(item, "reach");
+                            let taggings = parse_u64_field(item, "taggings")
+                                .max(parse_u64_field(item, "count"));
+                            out.push(LastfmGenreTag {
+                                name: display,
+                                reach,
+                                taggings,
+                                source: "lastfm_top".to_string(),
+                            });
+                            if out.len() >= want {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if out.len() >= want {
+                break;
+            }
+        }
+    }
+
+    // Fill any remaining slots (or full offline fallback) with neutral global Top 50 genres
+    for &g in NEUTRAL_TOP_50_GENRES {
+        if out.len() >= want {
+            break;
+        }
+        let key = g.to_ascii_lowercase();
+        if seen.insert(key) {
+            out.push(LastfmGenreTag {
+                name: g.to_string(),
+                reach: 0,
+                taggings: 0,
+                source: "popular_fallback".to_string(),
+            });
+        }
+    }
+
+    if let Ok(mut guard) = top_genres_cache().lock() {
+        *guard = Some((std::time::Instant::now(), out.clone()));
+    }
+    out
+}
+
+fn fetch_single_lastfm_tag_info(api_key: &str, tag_query: &str) -> Option<LastfmGenreTag> {
+    let q = tag_query.trim();
+    if q.len() < 2 {
+        return None;
+    }
+    let url = format!(
+        "{LASTFM_API_URL}?method=tag.getinfo&tag={}&api_key={}&format=json",
+        urlencoding::encode(q),
+        urlencoding::encode(api_key)
+    );
+    let resp = lastfm_agent().get(&url).call().ok()?;
+    let val = resp.into_json::<Value>().ok()?;
+    let tag_obj = val.get("tag")?;
+    let name = tag_obj.get("name").and_then(|v| v.as_str()).unwrap_or(q).trim();
+    let reach = parse_u64_field(tag_obj, "reach");
+    let taggings = parse_u64_field(tag_obj, "total");
+    if reach == 0 && taggings == 0 {
+        return None;
+    }
+    let display = format_genre_display_name(name);
+    if display.is_empty() {
+        return None;
+    }
+    Some(LastfmGenreTag {
+        name: display,
+        reach,
+        taggings,
+        source: "lastfm_verified".to_string(),
+    })
+}
+
+fn fetch_lastfm_similar_tags(api_key: &str, tag_query: &str, limit: usize) -> Vec<LastfmGenreTag> {
+    let q = tag_query.trim();
+    if q.len() < 2 {
+        return Vec::new();
+    }
+    let url = format!(
+        "{LASTFM_API_URL}?method=tag.getsimilar&tag={}&api_key={}&format=json",
+        urlencoding::encode(q),
+        urlencoding::encode(api_key)
+    );
+    let mut out = Vec::new();
+    if let Ok(resp) = lastfm_agent().get(&url).call() {
+        if let Ok(val) = resp.into_json::<Value>() {
+            if let Some(arr) = val
+                .get("similartags")
+                .and_then(|s| s.get("tag"))
+                .and_then(|a| a.as_array())
+            {
+                for item in arr {
+                    let raw = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+                    if raw.is_empty() || is_non_genre_chart_tag(raw) {
+                        continue;
+                    }
+                    let display = format_genre_display_name(raw);
+                    if !display.is_empty() {
+                        out.push(LastfmGenreTag {
+                            name: display,
+                            reach: parse_u64_field(item, "reach"),
+                            taggings: parse_u64_field(item, "taggings"),
+                            source: "lastfm_similar".to_string(),
+                        });
+                        if out.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn search_genres(custom_key: &str, raw_query: &str) -> Vec<LastfmGenreTag> {
+    let q = raw_query.trim();
+    if q.is_empty() {
+        return fetch_top_genres(custom_key, 50);
+    }
+    let q_low = q.to_ascii_lowercase();
+    let tokens: Vec<&str> = q_low.split_whitespace().filter(|w| w.len() >= 2).collect();
+
+    let mut out: Vec<LastfmGenreTag> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut push_unique = |item: LastfmGenreTag| {
+        let key = item.name.to_ascii_lowercase();
+        if !key.is_empty() && seen.insert(key) {
+            out.push(item);
+        }
+    };
+
+    // 1. Query Last.fm live across its full tag universe (exact tag + related tags)
+    if let Some(api_key) = resolve_api_key_only(custom_key) {
+        if let Some(exact) = fetch_single_lastfm_tag_info(&api_key, q) {
+            push_unique(exact);
+            for sim in fetch_lastfm_similar_tags(&api_key, q, 14) {
+                push_unique(sim);
+            }
+        } else if tokens.len() >= 2 {
+            // Compound microgenre query (e.g., "midwestern progressive math shoegaze"):
+            // probe last two words & anchor head noun against Last.fm so real related scenes surface!
+            let tail2 = format!("{} {}", tokens[tokens.len() - 2], tokens[tokens.len() - 1]);
+            let tail1 = tokens[tokens.len() - 1];
+            if let Some(info2) = fetch_single_lastfm_tag_info(&api_key, &tail2) {
+                push_unique(info2);
+                for sim in fetch_lastfm_similar_tags(&api_key, &tail2, 10) {
+                    push_unique(sim);
+                }
+            }
+            if let Some(info1) = fetch_single_lastfm_tag_info(&api_key, tail1) {
+                push_unique(info1);
+                for sim in fetch_lastfm_similar_tags(&api_key, tail1, 10) {
+                    push_unique(sim);
+                }
+            }
+        }
+    }
+
+    // 2. Local fast match across cached Last.fm Top 50 + deep microgenre catalog
+    let cached_top = if let Ok(guard) = top_genres_cache().lock() {
+        guard.as_ref().map(|(_, list)| list.clone()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut local_matches: Vec<(u8, LastfmGenreTag)> = Vec::new();
+    for item in cached_top {
+        let low = item.name.to_ascii_lowercase();
+        if low == q_low {
+            local_matches.push((0, item));
+        } else if low.starts_with(&q_low) || low.contains(&q_low) {
+            local_matches.push((1, item));
+        } else if !tokens.is_empty() && tokens.iter().any(|t| low.contains(t)) {
+            local_matches.push((2, item));
+        }
+    }
+    for &g in NEUTRAL_TOP_50_GENRES.iter().chain(DEEP_MICROGENRE_CATALOG.iter()) {
+        let low = g.to_ascii_lowercase();
+        let rank = if low == q_low {
+            Some(0u8)
+        } else if low.starts_with(&q_low) || low.contains(&q_low) {
+            Some(1u8)
+        } else if !tokens.is_empty() && tokens.iter().any(|t| low.contains(t)) {
+            Some(2u8)
+        } else {
+            None
+        };
+        if let Some(r) = rank {
+            local_matches.push((
+                r,
+                LastfmGenreTag {
+                    name: g.to_string(),
+                    reach: 0,
+                    taggings: 0,
+                    source: "catalog".to_string(),
+                },
+            ));
+        }
+    }
+    local_matches.sort_by_key(|(r, _)| *r);
+    for (_, item) in local_matches {
+        push_unique(item);
+        if out.len() >= 36 {
+            break;
+        }
+    }
+
+    out
+}

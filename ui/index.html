@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FREQ v0.5.75</title>
+  <title>FREQ v0.5.80</title>
   <link rel="icon" type="image/png" href="freq-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -20,6 +20,7 @@
           <button type="button" class="mb-item" data-cmd="new-folder"><span>New Playlist Folder...</span><kbd>Ctrl+Shift+N</kbd></button>
           <div class="mb-sep"></div>
           <button type="button" class="mb-item" data-cmd="open-launcher"><span>Open Launcher Hub</span><kbd></kbd></button>
+          <button type="button" class="mb-item" data-cmd="open-chat-mode"><span>Open Chat Mode</span><kbd>Ctrl+Shift+M</kbd></button>
           <button type="button" class="mb-item" data-cmd="toggle-fullscreen"><span>Toggle Fullscreen</span><kbd>F11</kbd></button>
           <button type="button" class="mb-item" data-cmd="preferences"><span>Preferences</span><kbd>Ctrl+P</kbd></button>
           <button type="button" class="mb-item" data-cmd="reload-app"><span>Reload Application</span><kbd>Ctrl+Shift+R</kbd></button>
@@ -71,6 +72,10 @@
           <button type="button" class="mb-item" data-cmd="help-changelog"><span>What's New</span><kbd></kbd></button>
         </div>
       </div>
+
+      <div class="mb-group mb-direct-group" data-menu="chat-mode">
+        <button type="button" id="btn-menubar-chat-mode" class="mb-trigger mb-chat-mode-trigger" data-cmd="open-chat-mode" title="Open full-screen Chat Mode (Ctrl+Shift+M)">Chat Mode</button>
+      </div>
     </nav>
 
     <!-- UPDATE AVAILABLE BANNER -->
@@ -94,7 +99,7 @@
           <div class="brand" id="btn-brand-home" role="button" tabindex="0" aria-label="Go to Home">
             <img src="freq-icon.png" alt="" class="brand-logo-img" width="28" height="28" aria-hidden="true" />
             <span class="brand-name">FREQ</span>
-            <span class="brand-ver" id="app-version">v0.5.75</span>
+            <span class="brand-ver" id="app-version">v0.5.80</span>
           </div>
           <button type="button" id="brand-update-indicator" class="brand-update-indicator hidden" title="An update is available — click for details">(update available)</button>
         </div>
@@ -369,7 +374,7 @@
         <div class="launcher-brand">
           <img src="freq-icon.png" alt="" class="launcher-logo-img" width="54" height="54" aria-hidden="true" />
           <span class="launcher-title">FREQ</span>
-          <span class="launcher-ver" id="launcher-version">v0.5.75</span>
+          <span class="launcher-ver" id="launcher-version">v0.5.80</span>
         </div>
         <p class="launcher-sub" id="launcher-sub">Choose a platform</p>
       </div>
@@ -402,27 +407,56 @@
     <div id="modal-card" class="modal-card" role="dialog" aria-modal="true"></div>
   </div>
 
-  <div id="modal-taste" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Personalize FREQ">
-    <div class="modal-card" style="max-width:580px">
+  <div id="modal-taste" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Tune My Genres">
+    <div class="modal-card taste-modal-card">
       <div class="modal-header">
-        <h2>Welcome to FREQ</h2>
+        <div class="taste-modal-heading">
+          <h2 id="taste-modal-title">Tune My Genres</h2>
+          <span id="taste-selected-count" class="taste-count-pill">0 selected</span>
+        </div>
         <button class="icon-btn" data-close-modal="modal-taste" aria-label="Close">✕</button>
       </div>
-      <div class="modal-body">
-        <div class="onboard-name-block">
+      <div class="modal-body taste-modal-body">
+        <p id="taste-modal-subtitle" class="modal-note" style="margin:0 0 12px">Pick from Last.fm's top 50 genres or search any niche subgenre across Last.fm's full tag library to shape your Explore feed.</p>
+
+        <div id="taste-name-block" class="onboard-name-block">
           <label class="field-label" for="taste-display-name">What should we call you? <span class="field-optional">(optional)</span></label>
           <input id="taste-display-name" class="text-input" maxlength="40" placeholder="Enter your name or nickname..." autocomplete="off" />
-          <p class="field-hint">Used to greet you inside FREQ. Stored only on your device and never shared.</p>
         </div>
 
-        <label class="field-label" style="margin-top:16px">Pick genres you enjoy</label>
-        <p class="modal-note" style="margin-bottom:10px">Select any styles or add favorite artists so FREQ can shape your Home genres and discovery shelves right away.</p>
-        <div id="taste-genre-chips" class="chip-row" style="margin-bottom:14px"></div>
-        <label class="field-label" for="taste-custom-input">Favorite Bands / Artists (comma-separated)</label>
-        <input id="taste-custom-input" class="text-input" placeholder="e.g. Sub Zero Project, Pendulum, Knocked Loose, Lorna Shore, Kendrick Lamar..." />
-        <div class="modal-actions" style="margin-top:18px">
-          <button id="btn-save-taste" class="btn-primary">Save &amp; Personalize</button>
-          <button class="btn-secondary" data-close-modal="modal-taste">Skip for Now</button>
+        <div class="taste-selected-section">
+          <div class="taste-section-bar">
+            <label class="field-label" style="margin:0">Your Genre Preferences</label>
+            <button type="button" id="btn-taste-clear-all" class="taste-clear-btn hidden">Clear all</button>
+          </div>
+          <div id="taste-selected-tray" class="taste-selected-tray"></div>
+        </div>
+
+        <div class="taste-search-block">
+          <label class="field-label" for="taste-genre-search">Search Last.fm's full genre scope</label>
+          <div class="taste-search-input-wrap">
+            <input id="taste-genre-search" class="text-input" type="search" maxlength="80" placeholder="Search any genre or microgenre (e.g. Midwest Emo, Math Rock, Shoegaze, Breakcore...)" autocomplete="off" />
+            <span id="taste-search-status" class="taste-search-status"></span>
+          </div>
+          <div id="taste-search-results" class="taste-search-results hidden"></div>
+        </div>
+
+        <div class="taste-top50-block">
+          <div class="taste-section-bar">
+            <label class="field-label" style="margin:0">Last.fm Top 50 Popular Genres</label>
+            <span id="taste-top50-meta" class="taste-meta-hint">Powered by Last.fm</span>
+          </div>
+          <div id="taste-genre-chips" class="chip-row taste-top50-grid"></div>
+        </div>
+
+        <div class="taste-artists-block">
+          <label class="field-label" for="taste-custom-input">Favorite Bands / Artists <span class="field-optional">(optional, comma-separated)</span></label>
+          <input id="taste-custom-input" class="text-input" placeholder="e.g. Radiohead, Daft Punk, Kendrick Lamar, Fleet Foxes, Deftones..." />
+        </div>
+
+        <div class="modal-actions" style="margin-top:16px">
+          <button id="btn-save-taste" class="btn-primary">Save Genre Preferences</button>
+          <button id="btn-taste-skip" class="btn-secondary" data-close-modal="modal-taste">Skip for Now</button>
         </div>
       </div>
     </div>
@@ -448,6 +482,7 @@
   <script src="eq.js" defer></script>
   <script src="local.js" defer></script>
   <script src="friends.js" defer></script>
+  <script src="signal-drift.js" defer></script>
   <script src="iceberg-scene.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>

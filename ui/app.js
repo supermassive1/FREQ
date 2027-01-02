@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.75) ---
+  // --- FREQ Performance & Startup Trace Ring Buffer (v0.5.80) ---
   const __freqPerf = (window.__freqPerf = {
     t0: performance.now(),
     events: [],
@@ -17,7 +17,7 @@
       const invs = this.events.filter((e) => e.kind === "invoke").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const clicks = this.events.filter((e) => e.kind === "click-paint").sort((a, b) => b.ms - a.ms).slice(0, 8);
       const lines = [
-        `FREQ Perf Trace (v0.5.75) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
+        `FREQ Perf Trace (v0.5.80) | uptime=${Math.round(performance.now() - this.t0)}ms | events=${this.events.length} | longTasks=${longTasks.length} | snapshots=${snaps.length}`,
         `DOM nodes=${document.getElementsByTagName("*").length} | activeTab=${typeof activeTab === "string" ? activeTab : "?"}`,
       ];
       if (invs.length) {
@@ -131,10 +131,18 @@
   let searchTimer = null;
   let lastSearchResult = null;
   const STARTER_GENRES = [
-    "Hardstyle", "Drum & Bass", "Metalcore", "Death Metal", "Deathcore",
-    "Hip-Hop / Rap", "Synthwave", "Electronic", "Indie Rock", "Lo-Fi",
-    "Techno", "Dubstep", "Pop", "R&B", "Rock", "Ambient"
+    "Pop", "Rock", "Hip-Hop", "Electronic", "Indie",
+    "Alternative", "R&B", "Jazz", "Metal", "Folk",
+    "Soul", "Ambient", "Punk", "Funk", "Blues", "Classical"
   ];
+  let cachedLastfmTopGenres = null;
+  let tasteModalState = {
+    selectedMap: new Map(), // lower -> display label
+    fromExploreFirstRun: false,
+    searchTimer: null,
+    searchReqId: 0
+  };
+  let exploreGenrePromptedThisSession = false;
   let lastActiveLyricIdx = -1;
   let toastTimer = null;
   let lastStageFrameMs = 0; // Hard 60 FPS cap (>= 16.6ms)
@@ -993,7 +1001,7 @@
         name: `Live Search ("${seedArtist}")`,
         run: async () => {
           const res = await invoke("search_dropdown", { query: seedArtist });
-          const songs = (res?.songs || []).length;
+          const songs = (res?.tracks || res?.songs || []).length;
           const artists = (res?.artists || []).length;
           return `${songs} songs · ${artists} artists`;
         }
@@ -1002,9 +1010,10 @@
         name: `Discography ("${seedArtist}")`,
         run: async () => {
           const res = await invoke("get_artist_discography", { artistName: seedArtist });
-          const top = (res?.top_songs || []).length;
           const albums = (res?.albums || []).length;
-          return `${top} top songs · ${albums} albums`;
+          const singles = (res?.singles || []).length;
+          const collabs = (res?.collaborations || []).length;
+          return `${albums} albums · ${singles} singles · ${collabs} collabs`;
         }
       },
       {
@@ -1047,7 +1056,7 @@
     const snap = nerdsState.snapshot;
     const totalDisk = snap ? Number(snap.data_dir_bytes || 0) + Number(snap.cache_dir_bytes || 0) : 0;
     const lines = [
-      `=== FREQ Stats for Nerds Report (v${state?.version || "0.5.75"}) ===`,
+      `=== FREQ Stats for Nerds Report (v${state?.version || "0.5.80"}) ===`,
       `Platform: ${snap ? `${snap.os_name}/${snap.arch} (${snap.logical_cores} cores)` : "web-preview"} | Uptime: ${snap ? formatDiagUptime(snap.uptime_secs) : "—"}`,
       `CPU: FREQ ${snap ? snap.process_cpu_pct : "—"}% | System ${snap ? snap.system_cpu_pct : "—"}%`,
       `RAM: FREQ ${snap ? formatDiagBytes(snap.process_ram_bytes) : "—"} (Peak ${snap ? formatDiagBytes(snap.process_peak_ram_bytes) : "—"}) | System ${snap ? `${formatDiagBytes(snap.system_ram_used_bytes)} / ${formatDiagBytes(snap.system_ram_total_bytes)} (${snap.system_ram_pct}%)` : "—"}${nerdsState.jsHeapUsed > 0 ? ` | JS Heap ${formatDiagBytes(nerdsState.jsHeapUsed)}` : ""}`,
@@ -2260,6 +2269,8 @@
   // Isolated Spotify Mode ("application within an application" — ZERO YouTube Music calls or data)
   let spQueue = [];
   let spIdx = 0;
+  let spHistory = [];
+  let spHistoryPos = -1;
   let spPlaying = false;
   let spPos = 0;
   let spDur = 0;
@@ -2380,7 +2391,58 @@
     }).catch(() => {});
   }
 
-  function spLoadCurrentTrack(autoPlay = true) {
+  function spIsSameTrack(a, b) {
+    if (!a || !b) return false;
+    if (a.id && b.id && String(a.id) === String(b.id)) return true;
+    if (a.spotify_uri && b.spotify_uri && String(a.spotify_uri) === String(b.spotify_uri)) return true;
+    return (
+      String(a.title || "").trim().toLowerCase() === String(b.title || "").trim().toLowerCase() &&
+      String(a.artist || "").trim().toLowerCase() === String(b.artist || "").trim().toLowerCase()
+    );
+  }
+
+  function spRecordHistory(track) {
+    if (!track || (!track.title && !track.id)) return;
+    const clean = { ...track };
+    if (spHistoryPos >= 0 && spHistoryPos < spHistory.length) {
+      if (spIsSameTrack(spHistory[spHistoryPos], clean)) {
+        spHistory[spHistoryPos] = clean;
+        return;
+      }
+      spHistory = spHistory.slice(0, spHistoryPos + 1);
+    }
+    spHistory.push(clean);
+    if (spHistory.length > 120) spHistory.splice(0, spHistory.length - 120);
+    spHistoryPos = spHistory.length - 1;
+  }
+
+  function spEnsureInQueueNear(target, insertAfter) {
+    const found = spQueue.findIndex((t) => spIsSameTrack(t, target));
+    if (found >= 0) return found;
+    if (!spQueue.length) {
+      spQueue.push({ ...target });
+      return 0;
+    }
+    const insertIdx = insertAfter
+      ? Math.min(spIdx + 1, spQueue.length)
+      : Math.min(Math.max(0, spIdx), spQueue.length);
+    spQueue.splice(insertIdx, 0, { ...target });
+    return insertIdx;
+  }
+
+  function spPeekPrevTrack() {
+    if (spHistoryPos > 0 && spHistory[spHistoryPos - 1]) return spHistory[spHistoryPos - 1];
+    if (spQueue.length > 1 && spIdx > 0) return spQueue[spIdx - 1];
+    return null;
+  }
+
+  function spPeekNextTrack() {
+    if (spHistoryPos >= 0 && spHistoryPos + 1 < spHistory.length) return spHistory[spHistoryPos + 1];
+    if (spQueue.length > 1) return spQueue[(spIdx + 1) % spQueue.length];
+    return null;
+  }
+
+  function spLoadCurrentTrack(autoPlay = true, recordHistory = true) {
     spClearTimers();
     const t = spCurrentTrack();
     if (!t) {
@@ -2388,6 +2450,7 @@
       renderTransport();
       return;
     }
+    if (recordHistory) spRecordHistory(t);
     spPos = 0;
     spDur = Math.max(1, Number(t.duration_sec) || 30);
     spRecordPlayIfNeeded(t);
@@ -2427,7 +2490,7 @@
     spQueueLabel = label || "Spotify Playlist";
     spActivePlaylistId = playlistId || null;
     spScrobbledKey = "";
-    spLoadCurrentTrack(true);
+    spLoadCurrentTrack(true, true);
   }
 
   function spTogglePlay() {
@@ -2453,6 +2516,14 @@
 
   function spNext() {
     if (!spQueue.length) return;
+    if (spHistoryPos >= 0 && spHistoryPos + 1 < spHistory.length) {
+      spHistoryPos += 1;
+      const target = spHistory[spHistoryPos];
+      spIdx = spEnsureInQueueNear(target, true);
+      spScrobbledKey = "";
+      spLoadCurrentTrack(true, false);
+      return;
+    }
     if (spShuffle && spQueue.length > 1) {
       let nextIdx = Math.floor(Math.random() * spQueue.length);
       if (nextIdx === spIdx) nextIdx = (spIdx + 1) % spQueue.length;
@@ -2461,18 +2532,29 @@
       spIdx = (spIdx + 1) % spQueue.length;
     }
     spScrobbledKey = "";
-    spLoadCurrentTrack(true);
+    spLoadCurrentTrack(true, true);
   }
 
   function spPrev() {
     if (!spQueue.length) return;
-    if (spPos > 4) {
-      spSeek(0);
+    if (spHistoryPos > 0 && spHistory[spHistoryPos - 1]) {
+      spHistoryPos -= 1;
+      const target = spHistory[spHistoryPos];
+      spIdx = spEnsureInQueueNear(target, false);
+      spScrobbledKey = "";
+      spLoadCurrentTrack(true, false);
       return;
     }
-    spIdx = (spIdx - 1 + spQueue.length) % spQueue.length;
-    spScrobbledKey = "";
-    spLoadCurrentTrack(true);
+    if (spQueue.length > 1 && spIdx > 0) {
+      spIdx -= 1;
+      spHistory.unshift({ ...spQueue[spIdx] });
+      if (spHistory.length > 120) spHistory.length = 120;
+      spHistoryPos = 0;
+      spScrobbledKey = "";
+      spLoadCurrentTrack(true, false);
+      return;
+    }
+    spSeek(0);
   }
 
   function spSeek(sec) {
@@ -4194,24 +4276,270 @@
     });
   }
 
-  function openTasteModal() {
-    const selected = new Set((state?.taste_seeds || []).map((s) => s.toLowerCase()));
-    const starterSet = new Set(STARTER_GENRES.map((g) => g.toLowerCase()));
-    const nameInput = $("taste-display-name");
-    if (nameInput) nameInput.value = (state?.display_name || "").trim();
-    const customInput = $("taste-custom-input");
-    if (customInput) {
-      const customSeeds = (state?.taste_seeds || []).filter((s) => !starterSet.has(String(s).toLowerCase()));
-      customInput.value = customSeeds.join(", ");
+  function formatCompactGenreReach(n) {
+    const v = Number(n) || 0;
+    if (v >= 1000000) return `${(v / 1000000).toFixed(1)}M`;
+    if (v >= 1000) return `${Math.round(v / 1000)}k`;
+    return v > 0 ? String(v) : "";
+  }
+
+  function formatCustomGenreInput(raw) {
+    const clean = String(raw || "").trim().replace(/\s+/g, " ");
+    if (!clean) return "";
+    return clean
+      .split(" ")
+      .map((w) => {
+        if (/^(r&b|edm|idm|dnb|uk|us|mpb|ebm)$/i.test(w)) return w.toUpperCase();
+        return w.split("-").map((p) => (p ? p[0].toUpperCase() + p.slice(1) : "")).join("-");
+      })
+      .join(" ");
+  }
+
+  function renderTasteSelectedTray() {
+    const tray = $("taste-selected-tray");
+    const countEl = $("taste-selected-count");
+    const clearBtn = $("btn-taste-clear-all");
+    const entries = [...tasteModalState.selectedMap.values()];
+    if (countEl) {
+      countEl.textContent = `${entries.length} selected`;
     }
-    const chipsEl = $("taste-genre-chips");
-    chipsEl.innerHTML = STARTER_GENRES.map((g) => `
-      <button type="button" class="mood-chip ${selected.has(g.toLowerCase()) ? "active" : ""}" data-taste-chip="${esc(g)}">${esc(g)}</button>
-    `).join("");
-    chipsEl.querySelectorAll("[data-taste-chip]").forEach((btn) => {
-      btn.onclick = () => btn.classList.toggle("active");
+    if (clearBtn) {
+      clearBtn.classList.toggle("hidden", entries.length === 0);
+    }
+    if (!tray) return;
+    if (!entries.length) {
+      tray.innerHTML = `<span class="taste-empty-hint">No genres picked yet — click any popular genre below or search Last.fm for niche subgenres.</span>`;
+    } else {
+      tray.innerHTML = entries.map((g) => `
+        <button type="button" class="taste-selected-chip" data-remove-taste="${esc(g)}" title="Remove ${esc(g)}">
+          <span>${esc(g)}</span>
+          <span class="taste-chip-x" aria-hidden="true">×</span>
+        </button>
+      `).join("");
+      tray.querySelectorAll("[data-remove-taste]").forEach((btn) => {
+        btn.onclick = () => {
+          const key = String(btn.dataset.removeTaste || "").toLowerCase();
+          tasteModalState.selectedMap.delete(key);
+          renderTasteSelectedTray();
+          syncTasteModalChipStates();
+        };
+      });
+    }
+  }
+
+  function syncTasteModalChipStates() {
+    document.querySelectorAll("#modal-taste [data-taste-chip]").forEach((btn) => {
+      const key = String(btn.dataset.tasteChip || "").toLowerCase();
+      btn.classList.toggle("active", tasteModalState.selectedMap.has(key));
     });
-    $("modal-taste").classList.remove("hidden");
+  }
+
+  function toggleTasteGenreSelection(label) {
+    const clean = String(label || "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (tasteModalState.selectedMap.has(key)) {
+      tasteModalState.selectedMap.delete(key);
+    } else {
+      tasteModalState.selectedMap.set(key, clean);
+    }
+    renderTasteSelectedTray();
+    syncTasteModalChipStates();
+  }
+
+  function renderTasteTop50Grid(items) {
+    const chipsEl = $("taste-genre-chips");
+    const metaEl = $("taste-top50-meta");
+    if (!chipsEl) return;
+    const list = Array.isArray(items) && items.length
+      ? items
+      : STARTER_GENRES.map((name) => ({ name, reach: 0, source: "fallback" }));
+    const fromLastfm = list.some((it) => it && it.source === "lastfm_top");
+    if (metaEl) {
+      metaEl.textContent = fromLastfm ? `Top ${list.length} on Last.fm` : `Popular ${list.length} genres`;
+    }
+    chipsEl.innerHTML = list.map((it) => {
+      const name = String(it?.name || it || "").trim();
+      const isSelected = tasteModalState.selectedMap.has(name.toLowerCase());
+      return `<button type="button" class="mood-chip ${isSelected ? "active" : ""}" data-taste-chip="${esc(name)}">${esc(name)}</button>`;
+    }).join("");
+    chipsEl.querySelectorAll("[data-taste-chip]").forEach((btn) => {
+      btn.onclick = () => toggleTasteGenreSelection(btn.dataset.tasteChip);
+    });
+  }
+
+  function renderTasteSearchResults(query, items, loading = false) {
+    const resEl = $("taste-search-results");
+    const statusEl = $("taste-search-status");
+    if (!resEl) return;
+    const q = String(query || "").trim();
+    if (!q) {
+      resEl.classList.add("hidden");
+      resEl.innerHTML = "";
+      if (statusEl) statusEl.textContent = "";
+      return;
+    }
+    if (statusEl) {
+      statusEl.textContent = loading ? "Searching Last.fm..." : `${items.length} match${items.length === 1 ? "" : "es"}`;
+    }
+    const formattedQuery = formatCustomGenreInput(q);
+    const hasExactMatch = items.some((it) => String(it?.name || "").toLowerCase() === formattedQuery.toLowerCase());
+
+    let html = "";
+    if (!hasExactMatch && formattedQuery.length >= 2) {
+      const activeExact = tasteModalState.selectedMap.has(formattedQuery.toLowerCase());
+      html += `
+        <button type="button" class="mood-chip taste-custom-add-chip ${activeExact ? "active" : ""}" data-taste-chip="${esc(formattedQuery)}">
+          <span>${activeExact ? "✓" : "+"} ${esc(formattedQuery)}</span>
+          <span class="taste-tag-reach">Custom genre</span>
+        </button>
+      `;
+    }
+    html += items.map((it) => {
+      const name = String(it?.name || "").trim();
+      if (!name) return "";
+      const active = tasteModalState.selectedMap.has(name.toLowerCase());
+      const reachText = formatCompactGenreReach(it?.reach || it?.taggings);
+      const badge = reachText
+        ? `<span class="taste-tag-reach">${esc(reachText)}</span>`
+        : it?.source === "lastfm_verified" || it?.source === "lastfm_similar"
+          ? `<span class="taste-tag-reach">Last.fm</span>`
+          : "";
+      return `
+        <button type="button" class="mood-chip taste-search-chip ${active ? "active" : ""}" data-taste-chip="${esc(name)}">
+          <span>${esc(name)}</span>${badge}
+        </button>
+      `;
+    }).join("");
+
+    if (!html && loading) {
+      html = `<span class="taste-empty-hint">Searching Last.fm's full tag scope...</span>`;
+    } else if (!html) {
+      html = `<span class="taste-empty-hint">No Last.fm matches yet — press Enter to add "${esc(formattedQuery)}".</span>`;
+    }
+
+    resEl.innerHTML = html;
+    resEl.classList.remove("hidden");
+    resEl.querySelectorAll("[data-taste-chip]").forEach((btn) => {
+      btn.onclick = () => toggleTasteGenreSelection(btn.dataset.tasteChip);
+    });
+  }
+
+  function runTasteGenreSearch(rawQuery) {
+    const q = String(rawQuery || "").trim();
+    if (tasteModalState.searchTimer) {
+      clearTimeout(tasteModalState.searchTimer);
+      tasteModalState.searchTimer = null;
+    }
+    if (!q) {
+      renderTasteSearchResults("", [], false);
+      return;
+    }
+    // Instant local filter across cached Last.fm Top 50 while live Last.fm query resolves
+    const qLow = q.toLowerCase();
+    const localPool = Array.isArray(cachedLastfmTopGenres) ? cachedLastfmTopGenres : [];
+    const instantMatches = localPool.filter((it) => String(it?.name || "").toLowerCase().includes(qLow));
+    renderTasteSearchResults(q, instantMatches, Boolean(invoke));
+
+    if (!invoke) return;
+    const reqId = ++tasteModalState.searchReqId;
+    tasteModalState.searchTimer = setTimeout(async () => {
+      try {
+        const res = await invoke("search_lastfm_genres", { query: q });
+        if (reqId !== tasteModalState.searchReqId) return;
+        const curInput = String($("taste-genre-search")?.value || "").trim();
+        if (!curInput) return;
+        renderTasteSearchResults(curInput, Array.isArray(res) ? res : instantMatches, false);
+      } catch {
+        if (reqId !== tasteModalState.searchReqId) return;
+        renderTasteSearchResults(q, instantMatches, false);
+      }
+    }, 220);
+  }
+
+  function openTasteModal(opts = {}) {
+    const fromExplore = Boolean(opts && opts.fromExplore);
+    tasteModalState.fromExploreFirstRun = fromExplore;
+    tasteModalState.selectedMap = new Map();
+    for (const seed of (state?.taste_seeds || [])) {
+      const clean = String(seed || "").trim();
+      if (clean) tasteModalState.selectedMap.set(clean.toLowerCase(), clean);
+    }
+
+    const titleEl = $("taste-modal-title");
+    const subEl = $("taste-modal-subtitle");
+    const skipBtn = $("btn-taste-skip");
+    if (titleEl) {
+      titleEl.textContent = fromExplore ? "Define Your Genre Preferences" : "Tune My Genres";
+    }
+    if (subEl) {
+      subEl.textContent = fromExplore
+        ? "Welcome to Explore! Pick from Last.fm's top 50 popular genres or search any niche microgenre so FREQ tailors your discovery feed to your actual taste."
+        : "Pick from Last.fm's top 50 popular genres or search Last.fm's full genre library to dial in your Explore feed.";
+    }
+    if (skipBtn) {
+      skipBtn.textContent = fromExplore ? "Skip for Now" : "Cancel";
+    }
+
+    const nameBlock = $("taste-name-block");
+    const nameInput = $("taste-display-name");
+    const existingName = (state?.display_name || "").trim();
+    if (nameInput) nameInput.value = existingName;
+    if (nameBlock) {
+      // Only show display-name prompt when unset or during first-time setup
+      nameBlock.classList.toggle("hidden", Boolean(existingName) && !fromExplore);
+    }
+
+    const customInput = $("taste-custom-input");
+    if (customInput) customInput.value = "";
+
+    const searchInput = $("taste-genre-search");
+    if (searchInput) searchInput.value = "";
+    renderTasteSearchResults("", [], false);
+    renderTasteSelectedTray();
+
+    const chipsEl = $("taste-genre-chips");
+    if (Array.isArray(cachedLastfmTopGenres) && cachedLastfmTopGenres.length) {
+      renderTasteTop50Grid(cachedLastfmTopGenres);
+    } else {
+      if (chipsEl) {
+        chipsEl.innerHTML = `<span class="taste-empty-hint">Loading Last.fm Top 50 popular genres...</span>`;
+      }
+      if (invoke) {
+        invoke("get_lastfm_top_genres")
+          .then((list) => {
+            if (Array.isArray(list) && list.length) {
+              cachedLastfmTopGenres = list;
+              renderTasteTop50Grid(list);
+            } else {
+              renderTasteTop50Grid([]);
+            }
+          })
+          .catch(() => renderTasteTop50Grid([]));
+      } else {
+        renderTasteTop50Grid([]);
+      }
+    }
+
+    $("modal-taste")?.classList.remove("hidden");
+    setTimeout(() => $("taste-genre-search")?.focus(), 40);
+  }
+
+  function maybePromptNewUserGenresOnExplore() {
+    if (exploreGenrePromptedThisSession) return;
+    if (!state) return;
+    const isConnected = Boolean(state.signed_in || state.spotify_signed_in);
+    if (!isConnected) return;
+    const hasSeeds = Array.isArray(state.taste_seeds) && state.taste_seeds.length > 0;
+    const hasScrobbles = Array.isArray(state.scrobbles) && state.scrobbles.length > 0;
+    if (!state.taste_onboarding_done && !hasSeeds && !hasScrobbles) {
+      exploreGenrePromptedThisSession = true;
+      setTimeout(() => {
+        if (activeTab === "explore" && $("modal-taste")?.classList.contains("hidden")) {
+          openTasteModal({ fromExplore: true });
+        }
+      }, 160);
+    }
   }
 
   function clearLauncherRevealStaging(stopCanvas = false) {
@@ -4727,7 +5055,7 @@
     });
     $("sb-suggested")?.addEventListener("click", () => {
       const t = currentTrack();
-      const seed = t?.artist ? resolveTrackArtist(t.artist, t.title).artist : ((state.taste_seeds && state.taste_seeds[0]) || "Synthwave");
+      const seed = t?.artist ? resolveTrackArtist(t.artist, t.title).artist : ((state.taste_seeds && state.taste_seeds[0]) || "Indie");
       openGenreView(`Suggested (${seed})`, `${seed} official audio`, currentOriginTab || "library", "AUTO PLAYLIST", "suggested");
     });
     plWrap.querySelectorAll("[data-folder-toggle]").forEach((el) => {
@@ -4780,6 +5108,22 @@
     for (const id of disableIfEmpty) {
       const el = $(id);
       if (el) el.disabled = !hasTrack;
+    }
+    const prevBtnEl = $("btn-prev");
+    const nextBtnEl = $("btn-next");
+    if (prevBtnEl) {
+      const prevHint = spotifyMode ? spPeekPrevTrack() : (state.prev_history_track || null);
+      prevBtnEl.title = prevHint
+        ? `Previous: ${formatTrackDisplay(prevHint).title}`
+        : "Previous / Restart Track";
+    }
+    if (nextBtnEl) {
+      const nextHint = spotifyMode
+        ? spPeekNextTrack()
+        : (state.next_history_track || (state.tracks.length > 1 ? state.tracks[(state.current_idx + 1) % state.tracks.length] : null));
+      nextBtnEl.title = nextHint
+        ? `Next: ${formatTrackDisplay(nextHint).title}`
+        : "Next";
     }
     const scrubEl = $("scrub-bar");
     if (scrubEl) scrubEl.setAttribute("tabindex", hasTrack ? "0" : "-1");
@@ -5437,9 +5781,9 @@
       for (const r of (state?.fresh_releases || [])) pushGenre(r?.genre);
     }
 
-    // 4. Diverse starter fallback when history hasn't been tagged yet
-    if (out.length < 4) {
-      for (const g of STARTER_GENRES.slice(0, 10)) pushGenre(g);
+    // 4. Neutral broad starter fallback ONLY when user has no scrobbles, no genre preferences, and no library genres yet
+    if (out.length === 0) {
+      for (const g of STARTER_GENRES.slice(0, 8)) pushGenre(g);
     }
 
     return out.slice(0, 12);
@@ -5853,7 +6197,7 @@
         </div>
         <div class="home-welcome-actions">
           <button type="button" class="home-action-btn" id="btn-home-edit-name">${customNameSet ? "Change name" : "Set your name"}</button>
-          <button type="button" class="home-action-btn" id="btn-home-tune-genres">Tune genres</button>
+          <button type="button" class="home-action-btn" id="btn-home-tune-genres">Tune My Genres</button>
         </div>
       </section>
 
@@ -7786,7 +8130,10 @@
           <div class="shelf-kicker" style="color:#4ade80">SPOTIFY DISCOVERY</div>
           <h1 class="shelf-title">Explore Spotify</h1>
         </div>
-        <button type="button" class="btn-spotify" id="btn-sp-exp-import" style="height:34px;padding:0 14px;font-size:12.5px">Import Spotify Playlist</button>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <button type="button" class="more-btn taste-explore-btn" id="btn-sp-exp-tune-genres">Tune My Genres</button>
+          <button type="button" class="btn-spotify" id="btn-sp-exp-import" style="height:34px;padding:0 14px;font-size:12.5px">Import Spotify Playlist</button>
+        </div>
       </div>
 
       <section class="panel-box" style="margin-bottom:24px;padding:20px;border-color:rgba(29,185,84,0.25)">
@@ -7848,6 +8195,7 @@
     `;
 
     $("btn-sp-exp-import")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
+    $("btn-sp-exp-tune-genres")?.addEventListener("click", () => openTasteModal({ fromExplore: false }));
     $("btn-sp-exp-url")?.addEventListener("click", () => openSpotifyPlaylistImportModal("url"));
     $("btn-sp-exp-csv")?.addEventListener("click", () => openSpotifyPlaylistImportModal("csv"));
     main.querySelectorAll("[data-sp-exp-genre]").forEach((btn) => {
@@ -9002,6 +9350,7 @@
       loadGenreIceberg(defaultGenre);
     }
     renderAll();
+    maybePromptNewUserGenresOnExplore();
   }
 
   document.addEventListener("click", (ev) => {
@@ -9158,6 +9507,7 @@
         </div>
         <div class="explore-header-actions">
           ${renderDiscoverModeTabs()}
+          <button type="button" class="more-btn taste-explore-btn" id="btn-exp-tune-genres" title="Choose from Last.fm Top 50 genres or search any microgenre">Tune My Genres</button>
           <button class="more-btn" id="btn-exp-refresh">Refresh Feed</button>
         </div>
       </div>
@@ -9166,6 +9516,7 @@
         ${genreChips.map((g) => `
           <button type="button" class="mood-chip ${g.toLowerCase() === genreKey ? "active" : ""}" data-exp-genre="${esc(g)}">${esc(g)}</button>
         `).join("")}
+        <button type="button" class="mood-chip taste-strip-add-chip" id="btn-exp-strip-tune" title="Adjust your preferred genres from Last.fm">+ Tune My Genres</button>
       </div>
     `;
 
@@ -9331,6 +9682,8 @@
     main.innerHTML = html;
 
     $("btn-exp-refresh")?.addEventListener("click", () => invoke("bootstrap_profile"));
+    $("btn-exp-tune-genres")?.addEventListener("click", () => openTasteModal({ fromExplore: false }));
+    $("btn-exp-strip-tune")?.addEventListener("click", () => openTasteModal({ fromExplore: false }));
     $("btn-exp-toggle-artists")?.addEventListener("click", () => {
       exploreShowAllArtists = !exploreShowAllArtists;
       renderExplore();
@@ -9430,36 +9783,25 @@
     bindCarousels(main);
   }
 
-  let _commentsDebounceTimer = null;
-  let _commentsPendingVid = null;
-
   async function ensureCommentsLoaded(vid) {
     if (!vid || commentsCache[vid]) return;
-    if (_commentsPendingVid === vid) return;
-    _commentsPendingVid = vid;
-    if (_commentsDebounceTimer) clearTimeout(_commentsDebounceTimer);
-    _commentsDebounceTimer = setTimeout(async () => {
-      _commentsDebounceTimer = null;
-      if (_commentsPendingVid !== vid || commentsCache[vid]) return;
-      _commentsPendingVid = null;
-      commentsCache[vid] = { loading: true, error: null, needsReauth: false, sourceNote: "", items: [] };
-      if (activeTab === "nowplaying") renderNowPlaying();
-      try {
-        const res = await invoke("get_track_comments", { videoId: vid });
-        commentsCache[vid] = {
-          loading: false,
-          error: res?.error || null,
-          needsReauth: !!res?.needs_reauth,
-          sourceNote: res?.source_note || "",
-          items: res?.comments || []
-        };
-        capObjectCache(commentsCache, 30);
-      } catch (err) {
-        commentsCache[vid] = { loading: false, error: String(err), needsReauth: false, sourceNote: "", items: [] };
-        capObjectCache(commentsCache, 30);
-      }
-      if (activeTab === "nowplaying") renderNowPlaying();
-    }, 300);
+    commentsCache[vid] = { loading: true, error: null, needsReauth: false, sourceNote: "", items: [] };
+    if (activeTab === "nowplaying") renderNowPlaying();
+    try {
+      const res = await invoke("get_track_comments", { videoId: vid });
+      commentsCache[vid] = {
+        loading: false,
+        error: res?.error || null,
+        needsReauth: !!res?.needs_reauth,
+        sourceNote: res?.source_note || "",
+        items: res?.comments || []
+      };
+      capObjectCache(commentsCache, 30);
+    } catch (err) {
+      commentsCache[vid] = { loading: false, error: String(err), needsReauth: false, sourceNote: "", items: [] };
+      capObjectCache(commentsCache, 30);
+    }
+    if (activeTab === "nowplaying") renderNowPlaying();
   }
 
   function isNpVideoAudioActive() { return false; }
@@ -11561,7 +11903,7 @@
           id: "launcher-weather",
           tab: "appearance",
           tabLabel: "Appearance",
-          keywords: "fullscreen window borderless title bar desktop display f11 launcher hub theme preview regional weather sky open-meteo forecast winter snow island life location privacy",
+          keywords: "fullscreen window borderless title bar desktop display f11 launcher hub theme preview regional weather sky open-meteo forecast winter snow island life location privacy signal drift frequency glitch tune ambient",
           html: `
             <div class="panel-box">
               <div class="settings-section-head">
@@ -11580,6 +11922,29 @@
                     <input type="checkbox" id="settings-fullscreen-mode" ${state.fullscreen_mode ? "checked" : ""} />
                     <span class="settings-switch-track"></span>
                   </label>
+                </div>
+              </div>
+
+              <div class="settings-divider"></div>
+
+              <div class="settings-toggle-row">
+                <div class="settings-toggle-copy">
+                  <label class="settings-toggle-title" for="settings-signal-drift-mode">Ambient Signal Drift</label>
+                  <span class="settings-toggle-sub">Rare, eye-catching RF frequency slips &amp; auto-relocks on random UI modules (menus, profile, track lists, cards, and transport bar).</span>
+                </div>
+                <div class="settings-toggle-right" style="gap:8px;flex-wrap:wrap">
+                  <select id="settings-signal-drift-mode" class="text-input" style="width:auto;min-width:138px;height:30px;padding:0 10px;font-size:12px" aria-label="Ambient Signal Drift frequency">
+                    ${(() => {
+                      const curDrift = window.FreqSignalDrift?.getMode?.() || "rare";
+                      return [
+                        ["rare", "Rare (Default)"],
+                        ["subtle", "Subtle"],
+                        ["frequent", "Frequent"],
+                        ["off", "Off"]
+                      ].map(([val, lbl]) => `<option value="${val}" ${curDrift === val ? "selected" : ""}>${lbl}</option>`).join("");
+                    })()}
+                  </select>
+                  <button type="button" class="btn-secondary" id="settings-signal-drift-test" style="height:30px;font-size:12px;white-space:nowrap" title="Trigger a random RF signal drift on an on-screen UI element right now">Test Drift</button>
                 </div>
               </div>
 
@@ -12282,13 +12647,23 @@
         }
       };
 
+      let scrubColorTimer = null;
       $("settings-scrub-color-picker")?.addEventListener("input", (e) => {
         const val = String(e.target.value || "").trim();
         applyCustomScrubColor(val);
         const lbl = $("settings-scrub-color-label");
         if (lbl) lbl.textContent = val;
+        if (scrubColorTimer) clearTimeout(scrubColorTimer);
+        scrubColorTimer = setTimeout(() => {
+          scrubColorTimer = null;
+          commitScrubColor(val, false);
+        }, 220);
       });
       $("settings-scrub-color-picker")?.addEventListener("change", (e) => {
+        if (scrubColorTimer) {
+          clearTimeout(scrubColorTimer);
+          scrubColorTimer = null;
+        }
         commitScrubColor(e.target.value, true);
       });
       host.querySelectorAll("[data-scrub-swatch]").forEach((dot) => {
@@ -12306,6 +12681,16 @@
 
       $("settings-fullscreen-btn")?.addEventListener("click", () => {
         toggleAppFullscreen(!state?.fullscreen_mode);
+      });
+
+      $("settings-signal-drift-mode")?.addEventListener("change", (e) => {
+        const nextMode = window.FreqSignalDrift?.setMode?.(e.target.value) || e.target.value;
+        const labels = { rare: "Rare (~2.5–5.5 min)", subtle: "Subtle (~1–2 min)", frequent: "Frequent (~20–35s)", off: "Off" };
+        showToast(`Ambient Signal Drift: ${labels[nextMode] || nextMode}.`, false);
+      });
+
+      $("settings-signal-drift-test")?.addEventListener("click", () => {
+        window.FreqSignalDrift?.trigger?.({ force: true });
       });
 
       $("settings-apply-theme-launcher")?.addEventListener("change", (e) => {
@@ -12402,9 +12787,24 @@
         b.addEventListener("click", () => invoke("update_settings", { patch: { stage_effect: b.dataset.setEffect } }));
       });
       $("chk-glow")?.addEventListener("change", (e) => invoke("update_settings", { patch: { lyric_glow: e.target.checked } }));
+      let rngFsTimer = null;
       $("rng-fs")?.addEventListener("input", (e) => {
+        const val = Number(e.target.value);
         const lbl = $("lbl-fs");
-        if (lbl) lbl.textContent = `${e.target.value}px`;
+        if (lbl) lbl.textContent = `${val}px`;
+        if (state) state.lyric_font_size = val;
+        document.documentElement.style.setProperty("--lyric-font-size", `${val}px`);
+        if (rngFsTimer) clearTimeout(rngFsTimer);
+        rngFsTimer = setTimeout(() => {
+          rngFsTimer = null;
+          invoke("update_settings", { patch: { lyric_font_size: val } });
+        }, 180);
+      });
+      $("rng-fs")?.addEventListener("change", (e) => {
+        if (rngFsTimer) {
+          clearTimeout(rngFsTimer);
+          rngFsTimer = null;
+        }
         invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
       });
 
@@ -12858,14 +13258,16 @@
       updateActiveLyric(true);
     }
 
-    // HUD Previous / Center / Next
+    // HUD Previous / Center / Next (reflecting real cross-app playback history timeline)
     const queueSrc = isSpotifyMode() ? spQueue : state.tracks;
     const activeIdx = isSpotifyMode() ? spIdx : state.current_idx;
     const len = queueSrc.length;
-    const prevIdx = len > 0 ? (activeIdx === 0 ? len - 1 : activeIdx - 1) : 0;
-    const nextIdx = len > 0 ? (activeIdx + 1) % len : 0;
-    const pt = len > 1 ? queueSrc[prevIdx] : null;
-    const nt = len > 1 ? queueSrc[nextIdx] : null;
+    const pt = isSpotifyMode()
+      ? spPeekPrevTrack()
+      : (state.prev_history_track || (len > 1 && activeIdx > 0 ? queueSrc[activeIdx - 1] : null));
+    const nt = isSpotifyMode()
+      ? spPeekNextTrack()
+      : (state.next_history_track || (len > 1 ? queueSrc[(activeIdx + 1) % len] : null));
     const ptDisp = pt ? formatTrackDisplay(pt) : null;
     const ntDisp = nt ? formatTrackDisplay(nt) : null;
 
@@ -13029,7 +13431,24 @@
         b.onclick = () => invoke("update_settings", { patch: { stage_effect: b.dataset.stEff } });
       });
       $("st-glow").onchange = (e) => invoke("update_settings", { patch: { lyric_glow: e.target.checked } });
-      $("st-fs").oninput = (e) => invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
+      let stFsTimer = null;
+      $("st-fs").oninput = (e) => {
+        const val = Number(e.target.value);
+        if (state) state.lyric_font_size = val;
+        document.documentElement.style.setProperty("--lyric-font-size", `${val}px`);
+        if (stFsTimer) clearTimeout(stFsTimer);
+        stFsTimer = setTimeout(() => {
+          stFsTimer = null;
+          invoke("update_settings", { patch: { lyric_font_size: val } });
+        }, 180);
+      };
+      $("st-fs").onchange = (e) => {
+        if (stFsTimer) {
+          clearTimeout(stFsTimer);
+          stFsTimer = null;
+        }
+        invoke("update_settings", { patch: { lyric_font_size: Number(e.target.value) } });
+      };
       $("st-off-minus").onclick = () => { lyricSyncOffsetSec = Math.round((lyricSyncOffsetSec - 0.5) * 10) / 10; updateActiveLyric(true); renderStageDrawers(); };
       $("st-off-reset").onclick = () => { lyricSyncOffsetSec = 0; updateActiveLyric(true); renderStageDrawers(); };
       $("st-off-plus").onclick = () => { lyricSyncOffsetSec = Math.round((lyricSyncOffsetSec + 0.5) * 10) / 10; updateActiveLyric(true); renderStageDrawers(); };
@@ -17073,19 +17492,64 @@
       }
     };
 
+    $("taste-genre-search")?.addEventListener("input", (e) => {
+      runTasteGenreSearch(e.target.value);
+    });
+    $("taste-genre-search")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const raw = String(e.target.value || "").trim();
+        if (!raw) return;
+        const formatted = formatCustomGenreInput(raw);
+        if (formatted) {
+          tasteModalState.selectedMap.set(formatted.toLowerCase(), formatted);
+          renderTasteSelectedTray();
+          syncTasteModalChipStates();
+          e.target.value = "";
+          renderTasteSearchResults("", [], false);
+        }
+      }
+    });
+    $("btn-taste-clear-all")?.addEventListener("click", () => {
+      tasteModalState.selectedMap.clear();
+      renderTasteSelectedTray();
+      syncTasteModalChipStates();
+    });
+
     $("btn-save-taste").onclick = () => {
-      const chosen = [];
-      $("taste-genre-chips").querySelectorAll(".mood-chip.active").forEach((b) => chosen.push(b.dataset.tasteChip));
-      const custom = ($("taste-custom-input").value || "").split(",").map((s) => s.trim()).filter(Boolean);
-      const seeds = [...new Set([...chosen, ...custom])];
+      const chosen = [...tasteModalState.selectedMap.values()];
+      const custom = ($("taste-custom-input")?.value || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const seenSeeds = new Set();
+      const seeds = [];
+      for (const item of [...chosen, ...custom]) {
+        const k = item.toLowerCase();
+        if (!seenSeeds.has(k)) {
+          seenSeeds.add(k);
+          seeds.push(item);
+        }
+      }
       const displayName = String($("taste-display-name")?.value || "").trim().slice(0, 40);
       $("modal-taste").classList.add("hidden");
       clearGuideSpotlight();
-      invoke("save_taste_seeds", { seeds, displayName });
-      showToast(displayName ? `Welcome, ${displayName}! Personalizing FREQ...` : "Personalizing your music buffet...", false);
+      if (exploreGenreFilter !== "All" && !seeds.some((s) => s.toLowerCase() === exploreGenreFilter.toLowerCase())) {
+        exploreGenreFilter = "All";
+      }
+      invoke("save_taste_seeds", { seeds, displayName: displayName || null });
+      showToast(
+        seeds.length
+          ? `Saved ${seeds.length} genre preference${seeds.length === 1 ? "" : "s"} — tuning Explore...`
+          : "Genre preferences updated.",
+        false
+      );
     };
     document.querySelectorAll('[data-close-modal="modal-taste"]').forEach((btn) => {
-      btn.addEventListener("click", () => clearGuideSpotlight());
+      btn.addEventListener("click", () => {
+        clearGuideSpotlight();
+        if (tasteModalState.fromExploreFirstRun && !state?.taste_onboarding_done && invoke) {
+          tasteModalState.fromExploreFirstRun = false;
+          invoke("save_taste_seeds", { seeds: state?.taste_seeds || [], displayName: null }).catch(() => {});
+        }
+      });
     });
 
     function hideSearchDropdown() {
@@ -17313,6 +17777,7 @@
           exploreSubMode = "feed";
           if (!isSpotifyMode()) exploreDropdownOpen = true;
           renderAll();
+          maybePromptNewUserGenresOnExplore();
           return;
         }
         activeTab = nextTab;
@@ -17725,7 +18190,12 @@
           break;
         case "open-launcher":
           if (stageOpen) closeLyricsStage();
+          window.FreqChatMode?.close?.();
           openLauncher();
+          break;
+        case "open-chat-mode":
+          if (stageOpen) closeLyricsStage();
+          window.FreqChatMode?.toggle?.();
           break;
         case "preferences":
           if (stageOpen) closeLyricsStage();
@@ -17767,6 +18237,13 @@
     document.querySelectorAll("#app-menubar .mb-group").forEach((group) => {
       const name = group.dataset.menu;
       const trig = group.querySelector(".mb-trigger");
+      if (trig?.dataset?.cmd) {
+        trig.addEventListener("click", (e) => {
+          e.stopPropagation();
+          runAppCommand(trig.dataset.cmd);
+        });
+        return;
+      }
       trig?.addEventListener("click", (e) => {
         e.stopPropagation();
         if (openMenuName === name) closeAllMenus();
@@ -17781,6 +18258,12 @@
         e.stopPropagation();
         runAppCommand(btn.dataset.cmd);
       });
+    });
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || "").toLowerCase() === "m") {
+        e.preventDefault();
+        runAppCommand("open-chat-mode");
+      }
     });
 
     document.addEventListener("click", (e) => {
@@ -18303,9 +18786,6 @@
       } else if (state.signed_in) {
         renderAll();
         invoke("bootstrap_profile");
-        if (!state.taste_onboarding_done && (!state.scrobbles || state.scrobbles.length === 0) && (!state.taste_seeds || state.taste_seeds.length === 0)) {
-          setTimeout(() => openTasteModal(), 900);
-        }
       } else if (!state.onboarding_dismissed) {
         renderAll();
         openAccountModal();
@@ -18630,7 +19110,7 @@
           video_id: t.video_id,
           title: t.title || "",
           artist: t.artist || "",
-          thumbnail: t.thumbnail || "",
+          thumbnail: t.thumbnail || t.thumbnail_url || "",
           playing: isPlaying
         } : null);
 
@@ -18795,6 +19275,7 @@
     window.freqPlayLobbyTrack = async (npObj, opts = {}) => {
       if (!invoke || !state || !npObj) return false;
       const force = Boolean(opts.force);
+      const skipTaste = Boolean(opts.skipTaste);
       const meta = npObj.trackMeta || npObj;
       const vid = String(meta?.video_id || "").trim();
       if (!vid) return false;
@@ -18833,7 +19314,8 @@
               thumbnail_url: meta.thumbnail || meta.thumbnail_url || "",
               duration_sec: dur,
               lyrics: []
-            }
+            },
+            skipTaste
           });
           setTimeout(async () => {
             if (targetPos > 2) {
@@ -18865,6 +19347,74 @@
         return true;
       } catch (err) {
         console.warn("[FreqLobby] Audio sync failed:", err);
+        return false;
+      }
+    };
+
+    window.freqPlaySharedTrack = async (meta) => {
+      if (!invoke || !meta) return false;
+      const vid = String(meta.video_id || "").trim();
+      if (!vid) {
+        const q = [meta.title, meta.artist].filter(Boolean).join(" ").trim();
+        if (q) {
+          const searchInp = document.querySelector('#search-input, input[placeholder*="Search songs"]');
+          if (searchInp) {
+            searchInp.value = q;
+            searchInp.dispatchEvent(new Event("input", { bubbles: true }));
+            searchInp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }));
+            searchInp.focus();
+          }
+        }
+        return false;
+      }
+      try {
+        await invoke("play_or_inject_track", {
+          track: {
+            id: vid,
+            video_id: vid,
+            title: meta.title || "Track",
+            artist: meta.artist || "",
+            album: meta.album || "",
+            genre: meta.genre || "",
+            thumbnail_url: meta.thumbnail || meta.thumbnail_url || "",
+            duration_sec: Math.max(0, Math.floor(Number(meta.duration_sec) || 0)),
+            lyrics: []
+          },
+          skipTaste: false
+        });
+        return true;
+      } catch (err) {
+        console.warn("[FreqSocial] Play shared track failed:", err);
+        return false;
+      }
+    };
+
+    window.freqQueueSharedTrack = async (meta) => {
+      if (!invoke || !meta) return false;
+      const vid = String(meta.video_id || "").trim();
+      if (!vid) {
+        showToast("Track metadata unavailable to queue directly.", true);
+        return false;
+      }
+      try {
+        await invoke("queue_track_next", {
+          track: {
+            id: vid,
+            video_id: vid,
+            title: meta.title || "Track",
+            artist: meta.artist || "",
+            album: meta.album || "",
+            genre: meta.genre || "",
+            thumbnail_url: meta.thumbnail || meta.thumbnail_url || "",
+            duration_sec: Math.max(0, Math.floor(Number(meta.duration_sec) || 0)),
+            lyrics: []
+          }
+        });
+        showToast(`Queued next: ${meta.title || "Track"}`, false);
+        return true;
+      } catch (err) {
+        console.warn("[FreqSocial] Queue shared track failed:", err);
+        showToast("Could not queue track.", true);
         return false;
       }
     };
